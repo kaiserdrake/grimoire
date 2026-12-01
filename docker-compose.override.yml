@@ -1,9 +1,10 @@
+# Dev only: build from source. Local tags keep dev builds apart from the GHCR prod images.
 services:
   grimoire-backend:
     build: ./backend
-    image: null
+    image: grimoire-backend:dev
 
   grimoire-frontend:
     build:
       context: ./frontend
-    image: null
+    image: grimoire-frontend:dev

@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, ModalFooter, Button, HStack, VStack, Text, Image,
-  Box, Divider, useToast, IconButton, Tooltip, Spinner,
+  Box, Divider, useToast, IconButton, Tooltip, Spinner, Flex, useBreakpointValue,
 } from '@chakra-ui/react';
 import { DeleteIcon, AddIcon, ChevronRightIcon, ChevronDownIcon } from '@chakra-ui/icons';
 import { FiFileText, FiMap, FiTrash2, FiEdit2, FiRefreshCw, FiPaperclip, FiTarget } from 'react-icons/fi';
@@ -336,9 +336,9 @@ function SessionRow({ session, index, ptId, onUpdated, onDeleted }) {
 
 // ── Add session row ───────────────────────────────────────────────────────────
 
-function AddSessionRow({ ptId, onAdded }) {
+// The add-session form. Opened from the playthrough footer's "+ Add session".
+function AddSessionRow({ ptId, onAdded, onClose }) {
   const toast = useToast();
-  const [open,      setOpen]      = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate,   setEndDate]   = useState('');
   const [status,    setStatus]    = useState('playing');
@@ -358,33 +358,13 @@ function AddSessionRow({ ptId, onAdded }) {
 
       });
       onAdded(session);
-      setOpen(false);
-      setStartDate(''); setEndDate(''); setStatus('playing');
+      onClose();
     } catch (err) {
       toast({ title: 'Error adding session', description: err.message, status: 'error', duration: 3000 });
     } finally {
       setSaving(false);
     }
   };
-
-  if (!open) {
-    return (
-      <tr>
-        <td colSpan={6} style={{ padding: '6px 8px' }}>
-          <button
-            onClick={() => setOpen(true)}
-            style={{
-              fontSize: '0.7rem', color: 'var(--color-accent)', background: 'none',
-              border: '1px dashed var(--color-accent)', borderRadius: '4px',
-              padding: '3px 10px', cursor: 'pointer',
-            }}
-          >
-            + Add session
-          </button>
-        </td>
-      </tr>
-    );
-  }
 
   // Open state: inputs on first row, buttons on second row
   return (
@@ -413,7 +393,7 @@ function AddSessionRow({ ptId, onAdded }) {
           <HStack spacing={2}>
             <Button size="xs" variant="ghost" bg="transparent" border="none" boxShadow="none"
               _hover={{ bg: 'transparent', opacity: 0.75 }}
-              onClick={() => { setOpen(false); setStartDate(''); setEndDate(''); setStatus('playing'); }}>Cancel</Button>
+              onClick={onClose}>Cancel</Button>
             <Button size="xs" bg="var(--color-accent)" color="white" _hover={{ opacity: 0.85 }} isLoading={saving} onClick={handleAdd}>Add</Button>
           </HStack>
         </td>
@@ -426,7 +406,10 @@ function AddSessionRow({ ptId, onAdded }) {
 function PlaythroughRow({ pt, allPlaythroughs, gameId, onUpdated, onDeleted }) {
   const toast  = useToast();
   const router = useRouter();
+  // Bigger touch targets on phones, kept on the same row as the label.
+  const isMobile = useBreakpointValue({ base: true, md: false }, { ssr: false });
   const [open, setOpen] = useState(pt.status === 'playing' || pt.status === 'pend');
+  const [addingSession, setAddingSession] = useState(false);
   const [sessions, setSessions] = useState(pt.sessions || []);
   const [editingLabel, setEditingLabel] = useState(false);
   const [labelDraft, setLabelDraft]     = useState(pt.label || '');
@@ -479,9 +462,9 @@ function PlaythroughRow({ pt, allPlaythroughs, gameId, onUpdated, onDeleted }) {
     <Box borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="md" overflow="hidden" mb={2}>
       {/* Header */}
       <HStack
-        px={3} py={1} justify="space-between" align="flex-start" cursor="pointer"
+        px={3} py={1} justify="space-between" align={isMobile ? 'center' : 'flex-start'} cursor="pointer"
         bg="var(--color-bg-subtle)" _hover={{ bg: 'var(--color-bg-hover)' }}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => { if (open) setAddingSession(false); setOpen(!open); }}
       >
         <HStack spacing={2} flex={1} minW={0}>
           <Box color="var(--color-text-muted)" flexShrink={0}>
@@ -528,28 +511,24 @@ function PlaythroughRow({ pt, allPlaythroughs, gameId, onUpdated, onDeleted }) {
                 </Tooltip>
               </div>
             )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              {pt.platform && <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>{pt.platform}</span>}
-              {summary && <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>{pt.platform ? `· ${summary}` : summary}</span>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0, overflow: 'hidden' }}>
+              {pt.platform && <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>{pt.platform}</span>}
+              {summary && <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{pt.platform ? `· ${summary}` : summary}</span>}
             </div>
           </div>
         </HStack>
 
         <HStack spacing={1} flexShrink={0} onClick={(e) => e.stopPropagation()}>
-          <StatusBadge status={currentStatus} />
-          <RatingPopover pt={pt} onUpdated={onUpdated} />
           <Tooltip label="Notes" hasArrow placement="top" openDelay={400}>
-            <IconButton size="xs" variant="ghost" aria-label="Notes" icon={<FiFileText size={11} />}
+            <IconButton size={isMobile ? 'sm' : 'xs'} variant="ghost" aria-label="Notes" icon={<FiFileText size={isMobile ? 18 : 11} />}
               color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
               onClick={() => router.push(`/game/${gameId}/${pt.id}/notes`)} />
           </Tooltip>
           <Tooltip label="Maps" hasArrow placement="top" openDelay={400}>
-            <IconButton size="xs" variant="ghost" aria-label="Maps" icon={<FiMap size={11} />}
+            <IconButton size={isMobile ? 'sm' : 'xs'} variant="ghost" aria-label="Maps" icon={<FiMap size={isMobile ? 18 : 11} />}
               color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
-
               onClick={() => router.push(`/game/${gameId}/${pt.id}/map`)} />
           </Tooltip>
-          <HoldToDelete onDelete={handleDeletePT} label="" size="xs" icon={<FiTrash2 size={11} />} />
         </HStack>
       </HStack>
 
@@ -577,11 +556,38 @@ function PlaythroughRow({ pt, allPlaythroughs, gameId, onUpdated, onDeleted }) {
                   onDeleted={handleSessionDeleted}
                 />
               ))}
-              <AddSessionRow ptId={pt.id} onAdded={handleSessionAdded} />
+              {addingSession && (
+                <AddSessionRow ptId={pt.id} onAdded={handleSessionAdded} onClose={() => setAddingSession(false)} />
+              )}
             </tbody>
           </table>
         </Box>
       )}
+
+      {/* Footer: status + rating left, add session + delete right; shown collapsed or expanded */}
+      <HStack px={3} py={1.5} justify="space-between"
+        borderTopWidth="1px" borderColor="var(--color-border-subtle)" bg="var(--color-bg-subtle)">
+        <HStack spacing={2}>
+          <StatusBadge status={currentStatus} />
+          <RatingPopover pt={pt} onUpdated={onUpdated} />
+        </HStack>
+        <HStack spacing={1}>
+          {!addingSession && (
+            <button
+              // Expands the card too, since the form lives in the sessions table
+              onClick={() => { setOpen(true); setAddingSession(true); }}
+              style={{
+                fontSize: '0.7rem', color: 'var(--color-accent)', background: 'none',
+                border: '1px dashed var(--color-accent)', borderRadius: '4px',
+                padding: isMobile ? '5px 10px' : '3px 10px', cursor: 'pointer', whiteSpace: 'nowrap',
+              }}
+            >
+              + Add session
+            </button>
+          )}
+          <HoldToDelete onDelete={handleDeletePT} label="" size={isMobile ? 'sm' : 'xs'} icon={<FiTrash2 size={isMobile ? 14 : 11} />} />
+        </HStack>
+      </HStack>
     </Box>
   );
 }
@@ -1157,11 +1163,14 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
         borderColor="var(--color-border)"
         borderWidth="1px"
         color="var(--color-text-primary)"
-        maxH="90vh"
+        // dvh tracks iOS Safari's visible area (vh includes the space under its
+        // bottom toolbar, which clipped the footer); vh stays as the fallback.
+        sx={{ maxHeight: '90vh', '@supports (height: 100dvh)': { maxHeight: '90dvh' } }}
       >
         {/* Header */}
         <ModalHeader borderBottomWidth="1px" borderColor="var(--color-border-subtle)" pr={12}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+        <Flex align={{ base: 'stretch', md: 'center' }} direction={{ base: 'column', md: 'row' }}
+          gap={2} minW={0}>
           {editingTitle ? (
             <HStack flex={1} minW={0} spacing={1}>
               <input
@@ -1198,7 +1207,7 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
             </HStack>
           ) : (
             <HStack flex={1} minW={0} spacing={1}>
-              <Text noOfLines={1} flex={1} minW={0}>{localTitle}</Text>
+              <Text noOfLines={{ base: 2, md: 1 }} flex={1} minW={0}>{localTitle}</Text>
               {(() => {
                 const derivedStatus = playthroughs.some(pt => pt.status === 'playing') ? 'playing'
                   : playthroughs.some(pt => pt.status === 'pend') ? 'pend'
@@ -1289,7 +1298,7 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
               })()}
             </div>
           )}
-          </div>
+        </Flex>
         </ModalHeader>
         <ModalCloseButton />
 
@@ -1547,7 +1556,8 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
             </Box>
           </VStack>
         </ModalBody>
-        <ModalFooter borderTopWidth="1px" borderColor="var(--color-border-subtle)">
+        <ModalFooter borderTopWidth="1px" borderColor="var(--color-border-subtle)"
+          pb="calc(var(--chakra-space-4) + env(safe-area-inset-bottom, 0px))">
           <HStack justify="space-between" w="full">
             <HStack spacing={2}>
               <HoldToDelete onDelete={handleDelete} />
