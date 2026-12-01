@@ -9,6 +9,7 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import { query } from './db.js';
+import { safeFetch, SafeFetchError } from './safeFetch.js';
 import { isAuthenticated, isAdmin, requireSession, optionalBearer, generateApiToken } from './auth.js';
 
 dotenv.config();
@@ -36,6 +37,8 @@ const DATA_PATH = '/data';
 const UPLOADS_ROOT = path.join(DATA_PATH, 'uploads');
 fs.mkdirSync(UPLOADS_ROOT, { recursive: true });
 
+const UPLOAD_MAX_BYTES = 50 * 1024 * 1024; // 50 MB, shared by multer and URL fetch
+
 // multer instance — destination resolved per-request in the route handlers
 const upload = multer({
   storage: multer.diskStorage({
@@ -50,7 +53,7 @@ const upload = multer({
       cb(null, `${crypto.randomUUID()}${ext}`);
     },
   }),
-  limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB
+  limits: { fileSize: UPLOAD_MAX_BYTES },
   fileFilter: (_req, file, cb) => {
     if (!file.mimetype.startsWith('image/')) {
       return cb(new Error('Only image files are allowed.'));
@@ -1416,16 +1419,15 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
       return res.status(400).json({ message: 'Either a file or a url is required.' });
     }
 
-    const fetchRes = await fetch(sourceUrl);
-    if (!fetchRes.ok) {
-      return res.status(422).json({ message: `Could not fetch image from URL (${fetchRes.status}).` });
+    // SSRF-safe: public hosts only, pinned connection, size/time caps, sniffed image type.
+    let fetched;
+    try {
+      fetched = await safeFetch(sourceUrl, { accept: 'image', maxBytes: UPLOAD_MAX_BYTES });
+    } catch (err) {
+      if (err instanceof SafeFetchError) return res.status(422).json({ message: err.message });
+      throw err;
     }
-    const contentType = fetchRes.headers.get('content-type') || 'image/jpeg';
-    if (!contentType.startsWith('image/')) {
-      return res.status(422).json({ message: 'URL does not point to an image.' });
-    }
-
-    const buffer = await fetchRes.arrayBuffer();
+    const { buffer, contentType } = fetched;
     const fileSize = buffer.byteLength;
 
     const remaining = await checkQuota(fileSize);
@@ -1440,7 +1442,7 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
     fs.mkdirSync(dir, { recursive: true });
     const filePath = path.join(dir, filename);
 
-    fs.writeFileSync(filePath, Buffer.from(buffer));
+    fs.writeFileSync(filePath, buffer);
 
     const url = `/uploads/games/${gameId}/${set}/${filename}`;
     const originalName = path.basename(new URL(sourceUrl).pathname) || filename;
