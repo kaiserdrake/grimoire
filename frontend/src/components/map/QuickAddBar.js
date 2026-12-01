@@ -4,49 +4,34 @@
 // Presentational: the page owns the selection and what a map click does with it.
 //
 // <QuickAddBar> props:
-//   defaults     array, the game's map defaults [{ icon, color, label, category, trackable }].
-//                Duplicates of the same "color:icon" are collapsed (first wins).
-//   selected     string | null. The selected chip's key ("color:icon"), or null for
+//   categories   array, the game's map categories (API shape, with `icon_src`). Chips come from
+//                categoryChips() in sort_order. (Replaces the old `defaults` prop.)
+//   selected     string | null. The selected chip's key (`c:<id>`), or null for
 //                "None (ask)" (a map click opens the pin dialog).
 //   onSelect     (key: string | null) => void.
 //   showHints    bool, default true. Shows the 1–9 keyboard hint on the first nine chips.
 //
 // Helpers for the page (same chip order as the bar):
-//   quickAddChips(defaults)          -> [{ key, color, icon, label, category, trackable }]
-//   quickAddKeyForDigit(defaults, d) -> chip key for digit '1'..'9', or undefined
+//   quickAddChips(categories)          -> [{ key:'c:<id>', id, label, group, color, icon, iconSrc, trackable }]
+//   quickAddKeyForDigit(categories, d) -> chip key for digit '1'..'9', or undefined
 //                                       (digits pick categories; "None" has no digit)
 //   loadQuickAdd(gameId)             -> stored key | null (localStorage grimoire:mapQuickAdd:<gameId>)
 //   saveQuickAdd(gameId, key)        -> persists key, or removes it for null
 
 import { Box, Flex, Text, Kbd } from '@chakra-ui/react';
-import { PinIcon, pinTypeLabel } from '@/constants/pins';
+import CategoryIcon from './CategoryIcon';
+import { categoryChips } from '@/utils/mapCategories.mjs';
 
 const storageKey = (gameId) => `grimoire:mapQuickAdd:${gameId}`;
 
-export function quickAddChips(defaults = []) {
-  const seen = new Set();
-  const chips = [];
-  (Array.isArray(defaults) ? defaults : []).forEach((d) => {
-    if (!d || !d.color || !d.icon) return;
-    const key = `${d.color}:${d.icon}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    chips.push({
-      key,
-      color: d.color,
-      icon: d.icon,
-      label: d.label || pinTypeLabel(d.icon),
-      category: d.category || '',
-      trackable: !!d.trackable,
-    });
-  });
-  return chips;
+export function quickAddChips(categories = []) {
+  return categoryChips(categories);
 }
 
-export function quickAddKeyForDigit(defaults, digit) {
+export function quickAddKeyForDigit(categories, digit) {
   const n = Number(digit);
   if (!Number.isInteger(n) || n < 1 || n > 9) return undefined;
-  return quickAddChips(defaults)[n - 1]?.key;
+  return categoryChips(categories)[n - 1]?.key;
 }
 
 export function loadQuickAdd(gameId) {
@@ -83,8 +68,8 @@ function Chip({ active, onClick, title, children }) {
   );
 }
 
-export default function QuickAddBar({ defaults = [], selected = null, onSelect, showHints = true }) {
-  const chips = quickAddChips(defaults);
+export default function QuickAddBar({ categories = [], selected = null, onSelect, showHints = true }) {
+  const chips = quickAddChips(categories);
   const select = (key) => onSelect?.(key);
 
   return (
@@ -106,9 +91,9 @@ export default function QuickAddBar({ defaults = [], selected = null, onSelect, 
           key={c.key}
           active={selected === c.key}
           onClick={() => select(c.key)}
-          title={`${c.label}${c.category ? ` (${c.category})` : ''}${showHints && i < 9 ? `, key ${i + 1}` : ''}`}
+          title={`${c.label}${c.group ? ` (${c.group})` : ''}${showHints && i < 9 ? `, key ${i + 1}` : ''}`}
         >
-          <PinIcon color={c.color} icon={c.icon} size={16} />
+          <CategoryIcon color={c.color} icon={c.icon} iconSrc={c.iconSrc} size={16} />
           <Text as="span">{c.label}</Text>
           {showHints && i < 9 && (
             <Kbd fontSize="0.6rem" lineHeight="1.2" px="4px" py={0}
@@ -121,7 +106,7 @@ export default function QuickAddBar({ defaults = [], selected = null, onSelect, 
       ))}
       {chips.length === 0 && (
         <Text fontSize="0.7rem" color="var(--color-text-muted)" whiteSpace="nowrap">
-          Add categories in Map Defaults to quick-add.
+          Add pin types in Settings to quick-add.
         </Text>
       )}
     </Flex>

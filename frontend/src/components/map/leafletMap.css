@@ -170,3 +170,7 @@
   0%, 100% { transform: translate(-50%, -50%) scale(1);   opacity: 0.5; }
   50%      { transform: translate(-50%, -50%) scale(1.6); opacity: 0; }
 }
+
+/* Image icon pins (a category's attachment image): coloured disc with the picture inside. */
+.map-pin-body--img { border-radius: 50%; background: var(--pin-ring); padding: 2px; box-sizing: border-box; position: relative; }
+.map-pin-img { width: 100%; height: 100%; object-fit: contain; border-radius: 50%; pointer-events: none; display: block; }

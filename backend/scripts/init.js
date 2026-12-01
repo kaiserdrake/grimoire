@@ -27,6 +27,8 @@ const createTables = async () => {
 
   await query('DROP TABLE IF EXISTS bulletin_posts CASCADE;');
   await query('DROP TABLE IF EXISTS map_pins CASCADE;');
+  await query('DROP TABLE IF EXISTS map_categories CASCADE;');
+  await query('DROP TABLE IF EXISTS app_migrations;');
   await query('DROP TABLE IF EXISTS game_maps CASCADE;');
   await query('DROP TABLE IF EXISTS game_attachments CASCADE;');
   await query('DROP TABLE IF EXISTS note_files CASCADE;');
@@ -171,6 +173,31 @@ const createTables = async () => {
     );
   `);
 
+  // Map pin types (mirrors MAP_CATEGORY_DDL in src/mapCategories.js; created before map_pins for the FK).
+  await query(`
+    CREATE TABLE app_migrations (
+      name       TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await query(`
+    CREATE TABLE map_categories (
+      id          SERIAL PRIMARY KEY,
+      user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      game_id     INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      label       TEXT NOT NULL CHECK (char_length(label) BETWEEN 1 AND 80),
+      group_name  TEXT NOT NULL DEFAULT '' CHECK (char_length(group_name) <= 60),
+      color       TEXT NOT NULL DEFAULT 'blue' CHECK (color ~ '^[a-z]{1,16}$'),
+      icon        TEXT NOT NULL DEFAULT 'location'
+                  CHECK (icon ~ '^[a-z]{1,32}$' OR icon ~ '^att:[1-9][0-9]{0,8}$'),
+      trackable   BOOLEAN NOT NULL DEFAULT false,
+      min_zoom    INTEGER NOT NULL DEFAULT 0 CHECK (min_zoom BETWEEN 0 AND 800),
+      sort_order  INTEGER NOT NULL DEFAULT 0,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await query('CREATE INDEX IF NOT EXISTS map_categories_user_game_idx ON map_categories(user_id, game_id, sort_order);');
+
   await query(`
     CREATE TABLE map_pins (
       id          SERIAL PRIMARY KEY,
@@ -180,9 +207,14 @@ const createTables = async () => {
       label       TEXT NOT NULL,
       description TEXT,
       color       TEXT NOT NULL DEFAULT 'blue',
+      found       BOOLEAN NOT NULL DEFAULT false,
+      category_id INTEGER REFERENCES map_categories(id) ON DELETE SET NULL,
       created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  await query('CREATE INDEX IF NOT EXISTS map_pins_map_id_idx ON map_pins(map_id);');
+  await query('CREATE INDEX IF NOT EXISTS map_pins_category_id_idx ON map_pins(category_id);');
+  await query('CREATE INDEX IF NOT EXISTS game_maps_user_game_idx ON game_maps(user_id, game_id);');
 
     // ── Bulletin board ─────────────────────────────────────────────────────────
   await query(`

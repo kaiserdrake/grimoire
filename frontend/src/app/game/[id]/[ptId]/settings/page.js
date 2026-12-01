@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   Flex, HStack, VStack, Box, Text, Heading, Button, IconButton, Spinner,
-  Input, Select, Tooltip, useToast,
+  Input, Tooltip, useToast,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalCloseButton,
 } from '@chakra-ui/react';
 import { FiPlus, FiTrash2, FiSettings, FiMap, FiTag, FiLink, FiCheck, FiCamera, FiHardDrive, FiSearch } from 'react-icons/fi';
@@ -14,7 +14,7 @@ import RecentDrawer from '@/components/RecentDrawer';
 import { SnapshotCameraSetting } from '@/components/CameraCapture';
 import { useAuth } from '@/context/AuthContext';
 import { api, getApiBase } from '@/utils/api';
-import { PIN_COLORS, PIN_TYPES, PinIcon } from '@/constants/pins';
+import MapCategoriesEditor from '@/components/settings/MapCategoriesEditor';
 import { slugifyGroup, normalizeIcon, resolveGroupCodes } from '@/utils/noteIcons';
 
 // ── Section wrapper ────────────────────────────────────────────────────────────
@@ -39,28 +39,6 @@ function Section({ id, icon: Icon, title, description, children }) {
       )}
       {children}
     </Box>
-  );
-}
-
-// ── Color swatch picker ─────────────────────────────────────────────────────────
-function ColorPicker({ value, onChange }) {
-  return (
-    <HStack spacing={1}>
-      {PIN_COLORS.map(c => (
-        <Box
-          key={c}
-          as="button"
-          w="16px" h="16px" borderRadius="full"
-          background={`var(--color-pin-${c})`}
-          onClick={() => onChange(c)}
-          style={{
-            outline: value === c ? '2px solid var(--color-accent)' : '2px solid transparent',
-            outlineOffset: '1px',
-            cursor: 'pointer',
-          }}
-        />
-      ))}
-    </HStack>
   );
 }
 
@@ -177,8 +155,6 @@ export default function GameSettingsPage({ params }) {
   const [saveState, setSaveState] = useState('idle');
   const skipNextSave = useRef(true); // skip the state change caused by initial load
 
-  // ── Map defaults: [{ icon, color, label }] ──────────────────────────────────
-  const [mapDefaults, setMapDefaults] = useState([]);
   // ── Note icon groups: [{ name, icons: [url] }] ──────────────────────────────
   const [iconGroups, setIconGroups]   = useState([]);
 
@@ -195,15 +171,13 @@ export default function GameSettingsPage({ params }) {
     if (!user) return;
     const load = async () => {
       try {
-        const [g, pts, mapDef, iconDef] = await Promise.all([
+        const [g, pts, iconDef] = await Promise.all([
           api.games.get(id),
           api.playthroughs.list(id),
-          api.settings.get(`map_defaults_${id}`).catch(() => null),
           api.settings.get(`note_icons_${id}`).catch(() => null),
         ]);
         setGame(g);
         setPlaythroughs(pts);
-        setMapDefaults(Array.isArray(mapDef) ? mapDef : []);
         // Normalize stored icons (legacy bare URL strings → { url, name, code }).
         setIconGroups((Array.isArray(iconDef) ? iconDef : []).map(g => ({
           name: g.name,
@@ -232,18 +206,6 @@ export default function GameSettingsPage({ params }) {
     setSaveState('saving');
     const t = setTimeout(async () => {
       try {
-        const cleanedDefaults = mapDefaults
-          .map(d => ({
-            icon: d.icon,
-            color: d.color,
-            label: (d.label || '').trim(),
-            category: (d.category || '').trim(),
-            trackable: !!d.trackable,
-            // 0 / absent means "always shown"; anything else is the zoom
-            // percentage this type starts appearing at.
-            minZoom: Number(d.minZoom) > 0 ? Number(d.minZoom) : 0,
-          }))
-          .filter(d => d.label);
         const cleanedGroups = iconGroups
           .map(g => {
             const valid = (g.icons || []).filter(ic => ic.url);
@@ -258,10 +220,7 @@ export default function GameSettingsPage({ params }) {
             };
           })
           .filter(g => g.name);
-        await Promise.all([
-          api.settings.set(`map_defaults_${id}`, cleanedDefaults),
-          api.settings.set(`note_icons_${id}`, cleanedGroups),
-        ]);
+        await api.settings.set(`note_icons_${id}`, cleanedGroups);
         setSaveState('saved');
       } catch (err) {
         setSaveState('idle');
@@ -269,15 +228,7 @@ export default function GameSettingsPage({ params }) {
       }
     }, 800);
     return () => clearTimeout(t);
-  }, [mapDefaults, iconGroups, loading]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Map defaults ────────────────────────────────────────────────────────────
-  const addDefault = () =>
-    setMapDefaults(prev => [...prev, { icon: PIN_TYPES[0].id, color: PIN_COLORS[0], label: '', category: '', trackable: false, minZoom: 0 }]);
-  const updateDefault = (idx, patch) =>
-    setMapDefaults(prev => prev.map((d, i) => (i === idx ? { ...d, ...patch } : d)));
-  const removeDefault = (idx) =>
-    setMapDefaults(prev => prev.filter((_, i) => i !== idx));
+  }, [iconGroups, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Icon groups ───────────────────────────────────────────────────────────
   const addGroup = () =>
@@ -495,141 +446,14 @@ export default function GameSettingsPage({ params }) {
             <SnapshotCameraSetting />
           </Section>
 
-          {/* ── Map Defaults ── */}
+          {/* ── Map pin types ── */}
           <Section
             id="map-defaults"
             icon={FiMap}
-            title="Map Defaults"
-            description="Map a pin type + color to a default label and category. In the map editor these appear as one-click markers and as the legend. Enable Track to count found/total progress for that type, and set From zoom to keep a dense type hidden until the map is zoomed in that far."
+            title="Map pin types"
+            description="Pin types for this game's maps: an icon (built-in or an uploaded image), a color, a label and an optional group. They appear as one-click markers, in the legend and in the pin editor. Enable Track to count found/total progress for a type, and set From zoom to keep a dense type hidden until the map is zoomed in that far. Use the arrows to set the order."
           >
-            {mapDefaults.length === 0 ? (
-              <Text fontSize="xs" mb={2} style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                No defaults yet.
-              </Text>
-            ) : (
-              <VStack spacing={1.5} align="stretch" mb={2}>
-                {/* Header row */}
-                <HStack spacing={2.5} px={1} style={{ color: 'var(--color-text-muted)' }}>
-                  <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" style={{ width: '140px' }}>Type</Text>
-                  <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" style={{ width: '110px' }}>Color</Text>
-                  <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" flex={1}>Label</Text>
-                  <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" style={{ width: '130px' }}>Category</Text>
-                  <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" style={{ width: '70px', textAlign: 'center' }}>From zoom</Text>
-                  <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" style={{ width: '40px', textAlign: 'center' }}>Track</Text>
-                  <Box style={{ width: '24px' }} />
-                </HStack>
-
-                {/* Reusable list of existing category names for quick reuse */}
-                <datalist id="map-default-categories">
-                  {[...new Set(mapDefaults.map(d => (d.category || '').trim()).filter(Boolean))].map(c => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-
-                {mapDefaults.map((d, idx) => (
-                  <HStack key={idx} spacing={2.5} align="center">
-                    {/* Type */}
-                    <HStack spacing={1} style={{ width: '140px' }}>
-                      <PinIcon color={d.color} icon={d.icon} size={18} />
-                      <Select
-                        size="xs"
-                        value={d.icon}
-                        onChange={e => updateDefault(idx, { icon: e.target.value })}
-                        style={{ background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}
-                      >
-                        {PIN_TYPES.map(t => (
-                          <option key={t.id} value={t.id} style={{ background: 'var(--color-bg-surface)' }}>
-                            {t.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </HStack>
-                    {/* Color */}
-                    <Box style={{ width: '110px' }}>
-                      <ColorPicker value={d.color} onChange={c => updateDefault(idx, { color: c })} />
-                    </Box>
-                    {/* Label */}
-                    <Input
-                      size="xs"
-                      flex={1}
-                      value={d.label}
-                      onChange={e => updateDefault(idx, { label: e.target.value })}
-                      placeholder="e.g. Rare Item A"
-                      style={{ background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}
-                    />
-                    {/* Category */}
-                    <Input
-                      size="xs"
-                      style={{ width: '130px', background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}
-                      list="map-default-categories"
-                      value={d.category || ''}
-                      onChange={e => updateDefault(idx, { category: e.target.value })}
-                      placeholder="e.g. Items"
-                    />
-                    {/* Minimum zoom — keeps a dense type off the map until the
-                        camera is close enough for it to be readable. */}
-                    <Tooltip
-                      label="Hide this type until the map is zoomed to at least this percentage. Blank or 0 always shows it."
-                      hasArrow placement="top" openDelay={300}
-                    >
-                      <Input
-                        size="xs"
-                        type="number"
-                        min={0}
-                        max={800}
-                        step={10}
-                        style={{ width: '70px', background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)', textAlign: 'center' }}
-                        value={d.minZoom || ''}
-                        onChange={e => updateDefault(idx, { minZoom: Number(e.target.value) || 0 })}
-                        placeholder="any"
-                      />
-                    </Tooltip>
-                    {/* Track progress toggle */}
-                    <Tooltip label={d.trackable ? 'Tracking found/total' : 'Track found/total progress'} hasArrow placement="top" openDelay={300}>
-                      <Box
-                        as="button"
-                        type="button"
-                        onClick={() => updateDefault(idx, { trackable: !d.trackable })}
-                        aria-label="Toggle progress tracking"
-                        style={{
-                          width: '40px', height: '24px',
-                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                          borderRadius: '6px',
-                          cursor: 'pointer',
-                          border: d.trackable ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
-                          background: d.trackable ? 'var(--color-accent)' : 'var(--color-bg-subtle)',
-                          color: d.trackable ? 'white' : 'var(--color-text-muted)',
-                          transition: 'background 0.1s, border-color 0.1s, color 0.1s',
-                        }}
-                      >
-                        <FiCheck size={13} />
-                      </Box>
-                    </Tooltip>
-                    {/* Delete */}
-                    <Tooltip label="Remove" hasArrow placement="top" openDelay={300}>
-                      <IconButton
-                        icon={<FiTrash2 size={12} />}
-                        size="xs"
-                        variant="ghost"
-                        aria-label="Remove default"
-                        onClick={() => removeDefault(idx)}
-                        style={{ color: 'var(--color-text-muted)', minWidth: '24px' }}
-                      />
-                    </Tooltip>
-                  </HStack>
-                ))}
-              </VStack>
-            )}
-
-            <Button
-              size="xs"
-              leftIcon={<FiPlus size={12} />}
-              onClick={addDefault}
-              variant="ghost"
-              style={{ color: 'var(--color-accent)', border: '1px dashed var(--color-border)' }}
-            >
-              Add default
-            </Button>
+            <MapCategoriesEditor gameId={id} apiBase={apiBase} />
           </Section>
 
           {/* ── Unused Images ── */}

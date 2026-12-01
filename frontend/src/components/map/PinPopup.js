@@ -8,16 +8,17 @@
 //
 // <PinPopupContent> props:
 //   pin                 object, required. Uses id, label, displayLabel, description,
-//                       color ("color:icon"), found.
-//   categoryLabel       string, optional. Category / type name shown under the title
-//                       (falls back to the icon's type label).
+//                       color ("color:icon"), found, and iconSrc (from decoratePins; the
+//                       category's vetted image URL or null, drawn by CategoryIcon).
+//   categoryLabel       string, optional. Shown under the title, e.g. "Group · Label" or
+//                       "Chest · Uncategorised" (falls back to the icon's type label).
 //   trackable           bool. Shows the full-width "Mark found" / "Found ✓" button.
 //   isLocked            bool. Phone lock: hides note editing, Edit and Delete
 //                       (found and link stay available).
 //   onSaveDescription   (pin, text) => void. Called on textarea blur or Ctrl/Cmd+Enter.
 //   onToggleFound       (pin) => void.
-//   onToggleTrackable   (pin) => void. Flips "track progress" for the pin's type
-//                       (color+icon); `trackable` is the current state. The switch
+//   onToggleTrackable   (pin) => void. Flips "track progress" for the pin's category
+//                       (the page decides with planTrackToggle); `trackable` is the current state. The switch
 //                       is shown only when not `isLocked`.
 //   onCopyLink          (pin) => void.
 //   onEdit              (pin) => void. Opens the full pin editor.
@@ -41,7 +42,8 @@ import {
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { FiCheck, FiLink, FiEdit2, FiTrash2 } from 'react-icons/fi';
-import { PinIcon, parsePinStyle, pinTypeLabel } from '@/constants/pins';
+import { parsePinStyle, pinTypeLabel } from '@/constants/pins';
+import CategoryIcon from './CategoryIcon';
 
 // ── Safe markdown ────────────────────────────────────────────────────────────
 const SAFE_SCHEME = /^(https?|mailto):/i;
@@ -188,7 +190,7 @@ export function PinPopupContent({
     <Box minW="200px" maxW="320px" onClick={stop} onDoubleClick={stop} onWheel={stop}>
       {/* Header: icon, title, category */}
       <Flex align="center" gap={2} mb={2} pr={4}>
-        <Box flexShrink={0}><PinIcon color={color} icon={icon} size={26} /></Box>
+        <Box flexShrink={0}><CategoryIcon color={color} icon={icon} iconSrc={pin.iconSrc || null} size={26} /></Box>
         <Box minW={0}>
           <Text fontWeight={600} fontSize="0.9rem" lineHeight={1.3} color="var(--color-text-primary)"
             noOfLines={2} title={title}>

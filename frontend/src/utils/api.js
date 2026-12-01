@@ -1,3 +1,5 @@
+import { withIconSrc } from './mapCategories.mjs';
+
 let API_BASE = null;
 
 export async function getApiBase() {
@@ -92,20 +94,20 @@ export const api = {
     list: (gameId, set) => apiFetch(`/api/games/${gameId}/attachments${set ? `?set=${set}` : ''}`),
 
     // Upload a local file — returns the attachment record
-    upload: (gameId, set, file) => {
+    upload: async (gameId, set, file) => {
       const form = new FormData();
       form.append('file', file);
-      return fetch(`${API_BASE}/api/games/${gameId}/attachments/${set}`, {
+      const base = await getApiBase();
+      const res = await fetch(`${base}/api/games/${gameId}/attachments/${set}`, {
         method: 'POST',
         credentials: 'include',
         body: form, // no Content-Type header — browser sets multipart boundary
-      }).then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({ message: res.statusText }));
-          throw new APIError(body.message || 'Upload failed', res.status);
-        }
-        return res.json();
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ message: res.statusText }));
+        throw new APIError(body.message || 'Upload failed', res.status);
+      }
+      return res.json();
     },
 
     // Fetch a remote URL server-side — returns the attachment record
@@ -134,8 +136,42 @@ export const api = {
     delete: (mapId)              => apiFetch(`/api/maps/${mapId}`, { method: 'DELETE' }),
   },
 
+  // Map categories (pin types), game-scoped. Every returned category carries `icon_src`
+  // (a vetted absolute URL for an image icon, else null) via withIconSrc.
+  mapCategories: {
+    // -> category[]
+    list:    async (gameId) => {
+      const [base, rows] = await Promise.all([getApiBase(), apiFetch(`/api/games/${gameId}/map-categories`)]);
+      return rows.map((c) => withIconSrc(c, base));
+    },
+    // data = { label, group_name?, color, icon, trackable?, min_zoom? } -> category
+    create:  async (gameId, data) => {
+      const cat = await apiFetch(`/api/games/${gameId}/map-categories`, { method: 'POST', body: JSON.stringify(data) });
+      return withIconSrc(cat, await getApiBase());
+    },
+    // data = any subset of the create fields -> category
+    update:  async (id, data) => {
+      const cat = await apiFetch(`/api/map-categories/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
+      return withIconSrc(cat, await getApiBase());
+    },
+    // -> { uncategorised: n }
+    delete:  (id) => apiFetch(`/api/map-categories/${id}`, { method: 'DELETE' }),
+    // ids = int[] in the new order -> category[]
+    reorder: async (gameId, ids) => {
+      const [base, rows] = await Promise.all([
+        getApiBase(),
+        apiFetch(`/api/games/${gameId}/map-categories/order`, { method: 'PUT', body: JSON.stringify({ ids }) }),
+      ]);
+      return rows.map((c) => withIconSrc(c, base));
+    },
+    // -> { adopted: n }
+    adopt:   (id) => apiFetch(`/api/map-categories/${id}/adopt`, { method: 'POST' }),
+  },
+
   // Pins
   pins: {
+    // Every pin of the game's maps in one request (same row shape as list)
+    listForGame: (gameId)        => apiFetch(`/api/games/${gameId}/map-pins`),
     list:   (mapId)              => apiFetch(`/api/maps/${mapId}/pins`),
     create: (mapId, data)        => apiFetch(`/api/maps/${mapId}/pins`, { method: 'POST', body: JSON.stringify(data) }),
     update: (mapId, pinId, data) => apiFetch(`/api/maps/${mapId}/pins/${pinId}`, { method: 'PUT', body: JSON.stringify(data) }),

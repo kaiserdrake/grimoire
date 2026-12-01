@@ -6,8 +6,9 @@ import {
   Drawer, DrawerOverlay, DrawerContent, DrawerHeader, DrawerBody, DrawerCloseButton,
 } from '@chakra-ui/react';
 import { FiEye, FiEyeOff } from 'react-icons/fi';
-import { PinIcon } from '@/constants/pins';
-import { groupLegend, legendProgress, visibilityState } from '@/utils/mapPins.mjs';
+import CategoryIcon from './CategoryIcon';
+import { legendProgress, visibilityState } from '@/utils/mapPins.mjs';
+import { groupCategoryLegend } from '@/utils/mapCategories.mjs';
 
 // The map legend: pin types grouped by category, with show/hide per type, per
 // group and for everything, "only this", hide found, search, Map/Playthrough
@@ -22,11 +23,13 @@ import { groupLegend, legendProgress, visibilityState } from '@/utils/mapPins.mj
 // still the only one shown) restores it.
 //
 // Props (MapLegend):
-//   entries           legend entries for the current scope (buildLegend from mapPins.mjs)
-//   defaults          the game's map defaults (category order), default []
+//   entries           legend entries for the current scope (buildCategoryLegend from
+//                     mapCategories.mjs: {key, name, group, color, icon, iconSrc, trackable,
+//                     count, found}; keys are `c:<id>` / `u:<color:icon>`)
+//                     (the old `defaults` prop is removed; order comes from the entries)
 //   progress          optional { found, total, percent } (legendProgress); computed
 //                     from `entries` when omitted
-//   hiddenTypes       Set of hidden "color:icon" keys
+//   hiddenTypes       Set of hidden legend keys (`c:<id>` / `u:<color:icon>`)
 //   query / onQueryChange(text)
 //   scope ('map' | 'pt') / onScopeChange(scope)
 //   hideFound / onToggleHideFound()
@@ -35,19 +38,17 @@ import { groupLegend, legendProgress, visibilityState } from '@/utils/mapPins.mj
 //   onSolo(key)                      "only this"; again on the same key restores
 //   onShowAll() / onHideAll()
 //   settingsHref                     optional; "Manage pin types" link at the bottom
-//                                    (the game's Settings → Map Defaults)
+//                                    (the game's Settings → Map pin types)
 //   showTip                          the right-click hint (desktop, unlocked), default true
 //
 // Props (MapLegendDrawer): isOpen, onClose, title (default "Filters"), plus every
 // MapLegend prop (showTip defaults to false there).
-const NO_DEFAULTS = [];
-
 function MapLegend({
-  entries, defaults = NO_DEFAULTS, progress: progressProp, hiddenTypes, query, onQueryChange,
+  entries, progress: progressProp, hiddenTypes, query, onQueryChange,
   scope, onScopeChange, hideFound, onToggleHideFound, onToggleType, onSetTypesHidden,
   onSolo, onShowAll, onHideAll, settingsHref, showTip = true,
 }) {
-  const groups   = useMemo(() => groupLegend(entries, defaults, query), [entries, defaults, query]);
+  const groups   = useMemo(() => groupCategoryLegend(entries, query), [entries, query]);
   const computed = useMemo(() => (progressProp ? null : legendProgress(entries)), [progressProp, entries]);
   const progress = progressProp || computed;
 
@@ -100,25 +101,25 @@ function MapLegend({
       <div className="map-legend-body">
         {groups.length === 0 ? (
           <div className="map-legend-empty">
-            No pin types yet. Configure default markers in Settings, or place pins on the map.
+            No pin types yet. Add pin types in Settings, or place pins on the map.
           </div>
         ) : groups.map(group => {
           const keys  = group.rows.map(r => r.key);
           const state = visibilityState(keys, hiddenTypes);
           const gp    = legendProgress(group.rows);
           return (
-            <div key={group.category} className="map-legend-group">
+            <div key={group.group} className="map-legend-group">
               <button
                 type="button"
                 className={`map-legend-cat map-legend-cat--${state}`}
                 onClick={() => onSetTypesHidden(keys, state !== 'none')}
                 title={state === 'none' ? 'Show this group' : 'Hide this group'}
-                aria-label={`${group.category}: ${state === 'none' ? 'show' : 'hide'} group`}
+                aria-label={`${group.group}: ${state === 'none' ? 'show' : 'hide'} group`}
               >
                 <span className="map-legend-cat-eye" aria-hidden>
                   {state === 'none' ? <FiEyeOff size={11} /> : <FiEye size={11} />}
                 </span>
-                <span className="map-legend-cat-name">{group.category}</span>
+                <span className="map-legend-cat-name">{group.group}</span>
                 {gp.total > 0 && <span className="map-legend-cat-count">{gp.found}/{gp.total}</span>}
               </button>
               {group.rows.map(row => {
@@ -131,7 +132,7 @@ function MapLegend({
                       title={hidden ? 'Hidden — click to show' : 'Click to hide'}
                     >
                       <span className="map-legend-row-icon">
-                        <PinIcon color={row.color} icon={row.icon} size={16} />
+                        <CategoryIcon color={row.color} icon={row.icon} iconSrc={row.iconSrc} size={16} />
                       </span>
                       <span className="map-legend-row-name">{row.name || '(unnamed)'}</span>
                       <span className="map-legend-row-count">

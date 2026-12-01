@@ -424,28 +424,46 @@ Upload a game map image, then place pins on it. Open a game, expand a playthroug
 
 ### Legend and filters
 
-The legend lists every pin type, grouped by category. The categories come from **Map Defaults** in the game's Settings. On desktop the legend sits in the sidebar (toggle it with `L`). On phones it opens from the **Filters** button.
+The legend lists every pin type, grouped by its **group** name. Pins without a type are listed last, under **Uncategorised**. The types come from **Map pin types** in the game's Settings. On desktop the legend sits in the sidebar (toggle it with `L`). On phones it opens from the **Filters** button.
 
-- Click a type to hide or show it. Click a category header to hide or show the whole group.
+- Click a type to hide or show it. Click a group header to hide or show the whole group.
 - **only** (or Alt-click a type) shows just that type. Click it again to restore what was shown before.
 - **Show all** and **Hide all** set every type at once.
 - **Hide found** (`H`) hides the markers you have marked as found.
 - The search box filters the list. **Map** or **Playthrough** chooses which counts the legend shows.
-- Types with **Track** turned on in Map Defaults show `found/total` on each row, and a progress bar sits at the top of the legend.
-- Tracking is per pin type (color + icon). Switch it on from an unlocked pin's popup (**Track progress for this type**), or manage it under Settings → Map Defaults. The legend's **Manage pin types** link goes there.
+- Types with **Track** turned on show `found/total` on each row, and a progress bar sits at the top of the legend.
+- Tracking is per pin type. Switch it on from an unlocked pin's popup (**Track progress for this type**), or in Settings → Map pin types. The legend's **Manage pin types** link goes there.
+
+### Pin types in Settings
+
+Open a game's **Settings** and find **Map pin types** (the `#map-defaults` section). Each type has:
+
+- **Label**, **Group**, **Color** and **Icon**. The icon is a built-in one or an image (see below).
+- **From zoom**: a percent. The type's pins stay hidden until the map is zoomed in that far. Leave it empty to always show them.
+- **Track**: counts found/total for the type.
+- **Up** / **Down** arrows to set the order, and a **Remove** button. Removing a type doesn't delete its pins. They become **Uncategorised** and keep their colour.
+
+A game can have up to 200 types. Types are shared by all of the game's playthroughs.
+
+**Custom icons:** a type can use an image from the game's `icons` set, either **Upload**ed or fetched with **From URL**. Images must be PNG, JPEG, GIF or WebP, at most 2 MB and 2048 px per side. SVG and other formats are rejected. An image that a type uses can't be deleted from the icon picker until the type uses a different icon.
+
+**Uncategorised:** below the list, Settings shows the pins that have no type, one row per style. Each row has either **Add to "<type>"** (if a type with that colour and icon exists, it links those pins to it) or **Create type** (it makes a new type from that style).
+
+**Upgrading:** on the first start after an upgrade, the old Map Defaults are converted to pin types. Pins are linked to a type when their colour and icon match exactly. Any other pins stay Uncategorised. The old settings are kept, so the previous version still works.
 
 ### Pin popups
 
 - On desktop, click a pin to open its popup. It shows the label, the description (markdown), **Mark found** for tracked types, **Copy link**, **Edit** and a hold-to-delete button.
 - On a phone, the same content opens as a bottom sheet.
+- **Track progress for this type**: if the pin has a type, the switch turns tracking on or off for that type. If the pin is Uncategorised, the switch links it to the type with the same colour and icon (or creates one), then turns tracking on.
 - Phones open the map **locked**: you can view pins, mark them found and copy links, but adding, editing, moving and deleting are off. Edit and Delete are hidden, and so is note editing. Use the lock button in the toolbar to unlock for this visit. The lock is not saved.
 
 ### Adding and moving pins
 
-Adding and moving need the map unlocked. Click **Add Pin** in the toolbar to enter pin mode. A bar of category chips appears. The chips come from Map Defaults.
+Adding and moving need the map unlocked. Click **Add Pin** in the toolbar to enter pin mode. A bar of chips appears, one per pin type, with **None (ask)** first.
 
-- **Quick-add:** pick a category chip, then click the map. The pin is created at once, with that type's label. A 5-second **Undo** toast follows.
-- **Full dialog:** pick **None (ask)**, or hold Shift and click with a chip selected. The pin dialog opens for the label, description, type and colour.
+- **Quick-add:** pick a type chip, then click the map. The pin is created at once, with that type's label. A 5-second **Undo** toast follows.
+- **Full dialog:** pick **None (ask)**, or hold Shift and click with a chip selected. The pin dialog opens for the label, description, pin type and colour. The **Pin type** picker lists the types, and **Custom** gives a free colour and icon.
 - **Right-click** the map, or **long-press** on a phone, to add a pin at that spot. This opens the pin dialog and works outside pin mode.
 - In pin mode, click an existing pin to edit it.
 - **Drag a pin** to move it. This works in pin mode, and for the pin whose popup is open.
@@ -466,7 +484,7 @@ Press `?` on the map page to see this list in the app. Shortcuts are ignored whi
 | `H` | Hide / show found pins |
 | `/` or `Ctrl+K` | Find a pin |
 | `Q` | Pin mode (toggle) |
-| `1` to `9` | Pick a quick-add category, in the chip bar's order (in pin mode; the digits don't zoom there) |
+| `1` to `9` | Pick a quick-add pin type, in the chip bar's order (in pin mode; the digits don't zoom there) |
 | `0` | Pick **None (ask)** (in pin mode) |
 | Shift + click | Add a pin and open its details (in pin mode) |
 | Right-click / long-press | Add a pin here (unlocked only) |
@@ -483,7 +501,7 @@ cd frontend
 npm test
 ```
 
-This runs `node --test test/*.test.mjs`.
+This runs `node --test test/*.test.mjs`. The backend has its own tests for pin type validation, the upgrade backfill and icon checks in `backend/test/`, run with `cd backend && npm test` (`node --test test/*.test.js`).
 
 ---
 

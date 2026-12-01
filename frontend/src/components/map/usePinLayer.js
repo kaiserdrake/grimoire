@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet.markercluster'; // attaches L.markerClusterGroup to the global L set by leaflet
 import { percentToLatLng, latLngToPercent, minZoomPercentToZoom } from '@/utils/mapGeo.mjs';
+import { typeKey } from '@/utils/mapPins.mjs';
 import { pinDivIcon, clusterDivIcon, safeStyle } from './pinIcons';
 
 if (typeof L.markerClusterGroup !== 'function') {
@@ -54,10 +55,11 @@ function iconCreateFunction(cluster) {
  * @param {L.Map|null} map
  * @param {object} o
  * @param {{w:number,h:number}|null} o.imageSize natural image size
- * @param {Array} o.pins pins of the map ({id, x_percent, y_percent, color, found, label, displayLabel?})
- * @param {Set<string>} [o.hiddenKeys] hidden "color:icon" types
+ * @param {Array} o.pins pins of the map, decorated by decoratePins ({id, x_percent, y_percent, color, found,
+ *   label, displayLabel?, legendKey, categoryId, iconSrc}); legendKey falls back to `u:<color:icon>`
+ * @param {Set<string>} [o.hiddenKeys] hidden legend keys (`c:<id>` / `u:<color:icon>`)
  * @param {boolean} [o.hideFound]
- * @param {Map<string,number>} [o.minZoomByKey] "color:icon" → min zoom percent
+ * @param {Map<string,number>} [o.minZoomByKey] legend key → min zoom percent (minZoomByCategory)
  * @param {{size:number, scaleWithMap:boolean, cluster:boolean}} o.markerPrefs
  * @param {number|null} [o.openPinId]
  * @param {boolean} [o.editable] markers may be dragged (see MapCanvas)
@@ -193,7 +195,8 @@ export function usePinLayer(map, o) {
     for (const pin of pins || []) {
       seen.add(pin.id);
       const style = safeStyle(pin.color);
-      const key = `${style.color}:${style.icon}`;
+      const key = pin.legendKey || `u:${typeKey(style.color, style.icon)}`;
+      const iconSrc = pin.iconSrc || null;
       const isOpen = pin.id === openPinId;
       const minZ = minZoomPercentToZoom(minZoomByKey?.get(key));
       const visible = !hiddenKeys?.has(key)
@@ -214,7 +217,7 @@ export function usePinLayer(map, o) {
 
       if (!e) {
         const marker = L.marker(latlng, {
-          icon: pinDivIcon(pin.color, size, { found, open: isOpen }),
+          icon: pinDivIcon(pin.color, size, { found, open: isOpen, iconSrc }),
           keyboard: false,
           riseOnHover: true,
           autoPanOnFocus: false,
@@ -269,12 +272,12 @@ export function usePinLayer(map, o) {
         if (e.label && e.label.textContent !== label) e.label.textContent = label;
       }
 
-      const look = `${style.color}:${style.icon}:${found}:${isOpen}:${size}`;
+      const look = `${style.color}:${style.icon}:${iconSrc || ''}:${found}:${isOpen}:${size}`;
       if (look !== e.look) {
         e.look = look;
         e.marker.options.pinColor = style.color;
         e.marker.options.pinFound = found;
-        e.marker.setIcon(pinDivIcon(pin.color, size, { found, open: isOpen }));
+        e.marker.setIcon(pinDivIcon(pin.color, size, { found, open: isOpen, iconSrc }));
         e.marker.setZIndexOffset(isOpen ? OPEN_Z : 0);
         const tip = e.marker.getTooltip();
         if (tip) tip.options.offset = L.point(0, -size / 2);

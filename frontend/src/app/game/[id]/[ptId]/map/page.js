@@ -26,9 +26,12 @@ import MapLegend, { MapLegendDrawer } from '@/components/map/MapLegend';
 import { PinPopupContent, PinSheet } from '@/components/map/PinPopup';
 import QuickAddBar, { quickAddChips, quickAddKeyForDigit, loadQuickAdd, saveQuickAdd } from '@/components/map/QuickAddBar';
 import ShortcutHelp from '@/components/map/ShortcutHelp';
+import CategoryIcon from '@/components/map/CategoryIcon';
+import { disambiguatePinLabels, refitPins, legendProgress } from '@/utils/mapPins.mjs';
 import {
-  disambiguatePinLabels, refitPins, buildLegend, legendProgress, typeKey, pinTypeKey, toggleTrackable,
-} from '@/utils/mapPins.mjs';
+  decoratePins, buildCategoryLegend, minZoomByCategory, trackableKeySet, translateHiddenTypes,
+  migrateQuickKey, groupPinsByMap, planTrackToggle, legendKeyOf, styleString,
+} from '@/utils/mapCategories.mjs';
 import { encodeCamera, parseCameraHash } from '@/utils/mapGeo.mjs';
 import MapSearch from '@/components/MapSearch';
 import { api, getApiBase } from '@/utils/api';
@@ -36,7 +39,7 @@ import { useRouter } from 'next/navigation';
 import { ptSidebarLabel } from '@/utils/playthroughs';
 import { copyText } from '@/utils/clipboard';
 import {
-  PIN_COLORS, PIN_TYPES, parsePinStyle, pinTypeLabel, encodePinStyle, PinIcon,
+  PIN_COLORS, PIN_TYPES, parsePinStyle, pinTypeLabel, encodePinStyle,
 } from '@/constants/pins';
 
 // ── Deep-link encoding ────────────────────────────────────────────────────────
@@ -225,52 +228,65 @@ function UndoToast({ text, onUndo, onClose }) {
 }
 
 // ── Pin Modal (Add & Edit) ────────────────────────────────────────────────────
-function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, mapDefaults = [] }) {
+function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, categories = [] }) {
   const [label,  setLabel]  = useState('');
   const [desc,   setDesc]   = useState('');
   const [color,  setColor]  = useState('blue');
   const [icon,   setIcon]   = useState('location');
+  // The picked category's id, or null for "Custom" (a free colour and icon).
+  const [categoryId, setCategoryId] = useState(null);
   const [saving, setSaving] = useState(false);
   const labelRef = useRef(null);
 
   const isEdit = Boolean(pin);
+  const picked = categoryId !== null ? categories.find(c => c.id === categoryId) : null;
 
   useEffect(() => {
     if (isOpen) {
       if (isEdit) {
         const { color: c, icon: ic } = parsePinStyle(pin.color);
+        const cid = pin.category_id != null && categories.some(x => x.id === pin.category_id) ? pin.category_id : null;
         setLabel(pin.label || '');
         setDesc(pin.description || '');
         setColor(c);
         setIcon(ic);
+        setCategoryId(cid);
       } else {
         setLabel(defaultLabel || '');
         setDesc('');
-
         setColor('blue');
         setIcon('location');
+        setCategoryId(null);
       }
       setSaving(false);
       setTimeout(() => labelRef.current?.focus(), 50);
     }
   }, [isOpen, pin]);
 
-  // Clicking a configured default marker fills in its label, type and color.
-  // The user can freely tweak any of them afterwards.
-  const applyDefault = (d) => {
-    setLabel(d.label);
-    setColor(d.color);
-    setIcon(d.icon);
+  // Picking a category sets the pin's type; the label follows only while it is
+  // empty or still the previous category's label. "Custom" keeps the current
+  // colour and icon as a free style.
+  const pickCategory = (c) => {
+    if (c === null) {
+      if (picked) { const s = parsePinStyle(styleString(picked)); setColor(s.color); setIcon(s.icon); }
+      setCategoryId(null);
+      return;
+    }
+    if (!label.trim() || (picked && label === picked.label)) setLabel(c.label);
+    setCategoryId(c.id);
   };
 
   const handleSave = async () => {
     if (!label.trim()) return;
     setSaving(true);
     try {
-
-      await onSave({ label: label.trim(), description: desc.trim() || null, color: encodePinStyle(color, icon) });
+      await onSave({
+        label: label.trim(),
+        description: desc.trim() || null,
+        color: picked ? styleString(picked) : encodePinStyle(color, icon),
+        category_id: picked ? picked.id : null,
+      });
     } finally {
-
       setSaving(false);
     }
   };
@@ -278,6 +294,18 @@ function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, mapDef
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSave(); }
   };
+
+  const chipStyle = (active) => ({
+    display: 'inline-flex', alignItems: 'center', gap: '5px',
+    padding: '3px 8px 3px 5px',
+    borderRadius: '999px',
+    border: active ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
+    background: active ? 'var(--color-accent-subtle)' : 'var(--color-bg-subtle)',
+    color: 'var(--color-text-primary)',
+    cursor: 'pointer',
+    fontSize: '11px',
+    transition: 'border-color 0.1s, background 0.1s',
+  });
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="sm" isCentered closeOnEsc closeOnOverlayClick={false}>
@@ -291,36 +319,33 @@ function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, mapDef
         <ModalCloseButton />
         <ModalBody>
           <VStack spacing={3} align="stretch">
-            {/* Default markers — one click sets label, type and color */}
-            {mapDefaults.length > 0 && (
+            {/* Pin types: pick one, or Custom for a free colour and icon */}
+            {categories.length > 0 && (
               <FormControl>
-                <FormLabel fontSize="xs" style={{ color: 'var(--color-text-secondary)' }}>Default markers</FormLabel>
+                <FormLabel fontSize="xs" style={{ color: 'var(--color-text-secondary)' }}>Pin type</FormLabel>
                 <Box display="flex" flexWrap="wrap" gap={1.5}>
-                  {mapDefaults.map((d, i) => {
-                    const active = label === d.label && color === d.color && icon === d.icon;
-                    return (
-                      <Box
-                        as="button"
-                        key={`${d.color}:${d.icon}:${i}`}
-                        type="button"
-                        onClick={() => applyDefault(d)}
-                        style={{
-                          display: 'inline-flex', alignItems: 'center', gap: '5px',
-                          padding: '3px 8px 3px 5px',
-                          borderRadius: '999px',
-                          border: active ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
-                          background: active ? 'var(--color-accent-subtle)' : 'var(--color-bg-subtle)',
-                          color: 'var(--color-text-primary)',
-                          cursor: 'pointer',
-                          fontSize: '11px',
-                          transition: 'border-color 0.1s, background 0.1s',
-                        }}
-                      >
-                        <PinIcon color={d.color} icon={d.icon} size={16} />
-                        <span>{d.label}</span>
-                      </Box>
-                    );
-                  })}
+                  {categories.map(c => (
+                    <Box
+                      as="button"
+                      key={c.id}
+                      type="button"
+                      aria-pressed={categoryId === c.id}
+                      onClick={() => pickCategory(c)}
+                      style={chipStyle(categoryId === c.id)}
+                    >
+                      <CategoryIcon color={c.color} icon={c.icon} iconSrc={c.icon_src} size={16} />
+                      <span>{c.label}</span>
+                    </Box>
+                  ))}
+                  <Box
+                    as="button"
+                    type="button"
+                    aria-pressed={categoryId === null}
+                    onClick={() => pickCategory(null)}
+                    style={chipStyle(categoryId === null)}
+                  >
+                    <span>Custom</span>
+                  </Box>
                 </Box>
               </FormControl>
             )}
@@ -349,6 +374,8 @@ function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, mapDef
               />
             </FormControl>
 
+            {categoryId === null && (
+              <>
             {/* Pin type selector */}
             <FormControl>
               <FormLabel fontSize="xs" style={{ color: 'var(--color-text-secondary)' }}>Type</FormLabel>
@@ -397,6 +424,8 @@ function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, mapDef
                 ))}
               </HStack>
             </FormControl>
+              </>
+            )}
           </VStack>
         </ModalBody>
         <ModalFooter gap={2} pt={2}>
@@ -772,11 +801,14 @@ export default function MapPage({ params }) {
       return next;
     });
   };
-  const [mapDefaults,  setMapDefaults]  = useState([]); // [{ icon, color, label, category, trackable }]
+  // The game's pin types (API rows with `icon_src`). [] when the load failed: every pin then shows as Uncategorised.
+  const [categories,   setCategories]   = useState([]);
+  const [categoriesState, setCategoriesState] = useState('loading'); // 'loading' | 'ok' | 'failed'
+  const categoriesById = useMemo(() => new Map(categories.map(c => [c.id, c])), [categories]);
   const [loading,      setLoading]      = useState(true);
 
   // ── Legend / visibility state ───────────────────────────────────────────────
-  const [hiddenTypes, setHiddenTypes] = useState(() => new Set()); // "color:icon" keys hidden on the map
+  const [hiddenTypes, setHiddenTypes] = useState(() => new Set()); // legend keys (c:<id> / u:<color:icon>) hidden on the map
   const [legendScope, setLegendScope] = useState('map');  // 'map' | 'pt' — which counts the legend shows
   const [legendQuery, setLegendQuery] = useState('');     // legend search text
   const [mapsOpen,    setMapsOpen]    = useState(true);   // sidebar "Maps" section expanded
@@ -785,7 +817,7 @@ export default function MapPage({ params }) {
   const soloRef = useRef(null);                             // { key, saved: Set } for "Only this"
   const [filtersOpen, setFiltersOpen]   = useState(false);  // phones: the legend drawer
   const [helpOpen,    setHelpOpen]      = useState(false);  // keyboard shortcut help
-  const [quickKey,    setQuickKey]      = useState(null);   // quick-add category ("color:icon") or null = ask
+  const [quickKey,    setQuickKey]      = useState(null);   // quick-add key (`c:<id>`) or null = ask
 
   // ── Active selection (persisted via TabStateContext) ────────────────────────
   const [openPinId, setOpenPinId] = useState(null);
@@ -945,6 +977,15 @@ export default function MapPage({ params }) {
         setGame(g);
         setPlaythroughs(pts);
 
+        // Pin types: a failure leaves [] (all pins Uncategorised) and keeps the hidden set unmigrated.
+        try {
+          setCategories(await api.mapCategories.list(id));
+          setCategoriesState('ok');
+        } catch {
+          setCategories([]);
+          setCategoriesState('failed');
+        }
+
         const mapLists = await Promise.all(pts.map(pt => api.maps.list(pt.id)));
         const byPt = {};
         pts.forEach((pt, i) => { byPt[pt.id] = mapLists[i]; });
@@ -954,9 +995,18 @@ export default function MapPage({ params }) {
 
         // Eager-load pins for every map so the sidebar tree and the per-game
         // pin statistics are accurate without waiting for each map to be opened.
-        const pinLists = await Promise.all(allMaps.map(m => api.pins.list(m.id).catch(() => [])));
-        const pinsObj = {};
-        allMaps.forEach((m, i) => { pinsObj[m.id] = pinLists[i]; });
+        // One request for the whole game. A 404 means a backend that predates it:
+        // fall back to one call per map.
+        const allMapIds = allMaps.map(m => m.id);
+        let pinsObj;
+        try {
+          pinsObj = groupPinsByMap(await api.pins.listForGame(id), allMapIds);
+        } catch (err) {
+          if (err?.status !== 404) throw err;
+          const pinLists = await Promise.all(allMaps.map(m => api.pins.list(m.id).catch(() => [])));
+          pinsObj = {};
+          allMaps.forEach((m, i) => { pinsObj[m.id] = pinLists[i]; });
+        }
         setPinsByMap(pinsObj);
 
         const ptOf = (mapId) => Object.keys(byPt).find((ptId) =>
@@ -1004,24 +1054,39 @@ export default function MapPage({ params }) {
     getApiBase().then(setApiBase).catch(() => {}).finally(() => setApiBaseReady(true));
   }, []);
 
-  // The remembered quick-add category for this game.
-  useEffect(() => { setQuickKey(loadQuickAdd(id)); }, [id]);
-
-  // ── Load the per-game map defaults (type:color:label:category:trackable) ─────
+  // The remembered quick-add category for this game, migrated to a `c:<id>` key
+  // once the categories are known (an old "color:icon" maps to the first type
+  // with that style; anything stale becomes "ask").
   useEffect(() => {
-    if (!user) return;
-    api.settings.get(`map_defaults_${id}`)
-      .then(val => setMapDefaults(Array.isArray(val) ? val : []))
-      .catch(() => {});
-  }, [id, user]);
+    const stored = loadQuickAdd(id);
+    if (categoriesState === 'loading') { setQuickKey(stored); return; }
+    if (categoriesState === 'failed') { setQuickKey(null); return; }
+    const migrated = migrateQuickKey(stored, categories);
+    setQuickKey(migrated);
+    if (migrated !== stored) saveQuickAdd(id, migrated);
+  }, [id, categoriesState]);
 
-  // ── Load the per-game hidden pin types from settings ────────────────────────
+  // ── Hidden legend keys, per game ─────────────────────────────────────────────
+  // `map_hidden_categories_<id>`. When it has never been written, translate the
+  // old `map_hidden_types_<id>` ("color:icon" keys) once and save the result. The
+  // old key is left alone (a rollback reads it).
   useEffect(() => {
-    if (!user) return;
-    api.settings.get(`map_hidden_types_${id}`)
-      .then(val => setHiddenTypes(new Set(Array.isArray(val) ? val : [])))
-      .catch(() => {});
-  }, [id, user]);
+    if (!user || categoriesState === 'loading') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const val = await api.settings.get(`map_hidden_categories_${id}`);
+        if (cancelled) return;
+        if (Array.isArray(val)) { setHiddenTypes(new Set(val)); return; }
+        const old = await api.settings.get(`map_hidden_types_${id}`);
+        if (cancelled) return;
+        const keys = translateHiddenTypes(Array.isArray(old) ? old : [], categories);
+        setHiddenTypes(new Set(keys));
+        if (categoriesState === 'ok') api.settings.set(`map_hidden_categories_${id}`, keys).catch(() => {});
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [id, user, categoriesState]);
 
   // ── Hide-found switch, per game ─────────────────────────────────────────────
   useEffect(() => {
@@ -1039,7 +1104,7 @@ export default function MapPage({ params }) {
   // Persist the hidden-types set (per game) and update local state in one step.
   const applyHiddenTypes = (nextSet) => {
     setHiddenTypes(nextSet);
-    api.settings.set(`map_hidden_types_${id}`, [...nextSet]).catch(() => {});
+    api.settings.set(`map_hidden_categories_${id}`, [...nextSet]).catch(() => {});
   };
 
   const toggleTypeHidden = (key) => {
@@ -1070,19 +1135,14 @@ export default function MapPage({ params }) {
   };
 
   // Zoom percentage each pin type starts appearing at (0 = always visible),
-  // from the game's Map Defaults. Used to filter the canvas, and to stop a jump
+  // from the game's pin types. Used to filter the canvas, and to stop a jump
   // landing on a marker that its own rule is currently hiding.
-  const minZoomByKey = useMemo(() => new Map(
-    mapDefaults
-      .filter(d => Number(d.minZoom) > 0)
-      .map(d => [`${d.color}:${d.icon}`, Number(d.minZoom)])
-  ), [mapDefaults]);
+  const minZoomByKey = useMemo(() => minZoomByCategory(categories), [categories]);
 
   // The zoom to arrive at when flying to a pin: never below 100%, and never
   // below whatever its type needs to be on screen at all.
   const arrivalScale = (pin) => {
-    const s = parsePinStyle(pin.color);
-    const min = minZoomByKey.get(`${s.color}:${s.icon}`) || 0;
+    const min = minZoomByKey.get(legendKeyOf(pin, categoriesById)) || 0;
     return Math.max(camera?.scale ?? 1, 1, min / 100);
   };
 
@@ -1269,7 +1329,8 @@ export default function MapPage({ params }) {
         y_percent: y,
         label: chip.label,
         description: null,
-        color: encodePinStyle(chip.color, chip.icon),
+        color: styleString(chip),
+        category_id: chip.id,
       });
       setPinsByMap(prev => ({ ...prev, [mapId]: [...(prev[mapId] || []), pin] }));
       touchMap(mapId);
@@ -1318,13 +1379,14 @@ export default function MapPage({ params }) {
   };
 
   // ── Save pin from modal ─────────────────────────────────────────────────────
-  const handleAddPin = async ({ label, description, color }) => {
+  const handleAddPin = async ({ label, description, color, category_id }) => {
     try {
       const pin = await api.pins.create(activeMap.id, {
         ...pendingPin,
         label,
         description,
         color,
+        category_id,
       });
       setPinsByMap(prev => ({ ...prev, [activeMap.id]: [...(prev[activeMap.id] || []), pin] }));
       touchMap(activeMap.id);
@@ -1343,9 +1405,9 @@ export default function MapPage({ params }) {
   };
 
   // ── Edit existing pin ───────────────────────────────────────────────────────
-  const handleEditPin = async ({ label, description, color }) => {
+  const handleEditPin = async ({ label, description, color, category_id }) => {
     try {
-      const updated = await api.pins.update(activeMap.id, editingPin.id, { label, description, color });
+      const updated = await api.pins.update(activeMap.id, editingPin.id, { label, description, color, category_id });
       setPinsByMap(prev => ({
         ...prev,
         [activeMap.id]: prev[activeMap.id].map(p => p.id === updated.id ? updated : p),
@@ -1422,18 +1484,44 @@ export default function MapPage({ params }) {
     }
   };
 
-  // ── Toggle "track progress" for a pin's type (Map Defaults entry) ───────────
+  // ── Toggle "track progress" for a pin's type ────────────────────────────────
+  // planTrackToggle decides: flip the pin's own type, adopt the built-in type
+  // that already has this style, or create a type and adopt into it.
+  const refreshCategoriesAndPins = async () => {
+    const [cats, pins] = await Promise.all([api.mapCategories.list(id), api.pins.listForGame(id)]);
+    const allMapIds = Object.values(mapsByPt).flat().map(m => m.id);
+    setCategories(cats);
+    setPinsByMap(prev => ({ ...prev, ...groupPinsByMap(pins, allMapIds) }));
+  };
+
   const handleToggleTrackable = async (pin) => {
-    const prev = mapDefaults;
-    const d = prev.find(x => typeKey(x.color, x.icon) === pinTypeKey(pin));
-    const label = d ? d.label : pinTypeLabel(parsePinStyle(pin.color).icon);
-    const next = toggleTrackable(prev, pin, label);
-    setMapDefaults(next);
+    const allPins = Object.values(pinsByMap).flat();
+    const plan = planTrackToggle(pin, categories, allPins, pinTypeLabel(parsePinStyle(pin.color).icon));
+    const prev = categories;
     try {
-      await api.settings.set(`map_defaults_${id}`, next);
+      if (plan.action === 'patch') {
+        setCategories(cs => cs.map(c => c.id === plan.id ? { ...c, trackable: plan.trackable } : c));
+        try {
+          const updated = await api.mapCategories.update(plan.id, { trackable: plan.trackable });
+          setCategories(cs => cs.map(c => c.id === updated.id ? updated : c));
+        } catch (err) {
+          setCategories(prev);
+          throw err;
+        }
+        return;
+      }
+      if (plan.action === 'adopt') {
+        await api.mapCategories.adopt(plan.id);
+        if (plan.alsoTrack) await api.mapCategories.update(plan.id, { trackable: true });
+      } else {
+        const created = await api.mapCategories.create(id, plan.body);
+        await api.mapCategories.adopt(created.id);
+      }
+      await refreshCategoriesAndPins();
     } catch (err) {
-      setMapDefaults(prev);
       toast({ title: 'Failed to update tracking', description: err.message, status: 'error', duration: 3000 });
+      // A half-done adopt/create may have changed things: resync quietly.
+      if (plan.action !== 'patch') refreshCategoriesAndPins().catch(() => {});
     }
   };
 
@@ -1509,19 +1597,19 @@ export default function MapPage({ params }) {
   const currentPtPins = useMemo(
     () => (mapsByPt[activePtId] || []).flatMap(m => pinsByMap[m.id] || []),
     [mapsByPt, activePtId, pinsByMap]);
-  const canvasPins = useMemo(() => disambiguatePinLabels(activePins), [activePins]);
+  // Decorated pins (legendKey, categoryId, iconSrc) feed the canvas, popups and filters.
+  const decoratedPins = useMemo(() => decoratePins(activePins, categoriesById), [activePins, categoriesById]);
+  const canvasPins = useMemo(() => disambiguatePinLabels(decoratedPins), [decoratedPins]);
   const openPin = useMemo(
     () => (openPinId != null ? canvasPins.find(p => p.id === openPinId) ?? null : null),
     [openPinId, canvasPins]);
 
-  // Pin types configured as progress-trackable (Settings → "Track").
-  const trackableKeys = useMemo(
-    () => new Set(mapDefaults.filter(d => d.trackable).map(d => typeKey(d.color, d.icon))),
-    [mapDefaults]);
+  // Pin types configured as progress-trackable (Settings → "Track"), as legend keys.
+  const trackableKeys = useMemo(() => trackableKeySet(categories), [categories]);
 
   // One legend entry per pin type, tallied for the chosen scope.
   const legendPins    = legendScope === 'pt' ? currentPtPins : activePins;
-  const legendEntries = useMemo(() => buildLegend(legendPins, mapDefaults), [legendPins, mapDefaults]);
+  const legendEntries = useMemo(() => buildCategoryLegend(legendPins, categories), [legendPins, categories]);
   const progress      = useMemo(() => legendProgress(legendEntries), [legendEntries]);
 
   if (!user) return (
@@ -1559,7 +1647,6 @@ export default function MapPage({ params }) {
 
   const legendProps = {
     entries: legendEntries,
-    defaults: mapDefaults,
     progress,
     hiddenTypes,
     query: legendQuery,
@@ -1577,24 +1664,25 @@ export default function MapPage({ params }) {
   };
 
   // ── Quick-add (pin mode) ────────────────────────────────────────────────────
-  const quickChips = quickAddChips(mapDefaults);
+  const quickChips = quickAddChips(categories);
   const quickChip  = quickChips.find(c => c.key === quickKey) || null;
   const selectQuick = (key) => { setQuickKey(key); saveQuickAdd(id, key); };
 
   // Pins the legend hasn't hidden. This is the set navigation works over —
   // "find me the next unfound chest" shouldn't care how far the camera is
   // zoomed out, only whether you've filtered that type away.
-  const typeVisiblePins = activePins.filter(p => !hiddenTypes.has(pinTypeKey(p)));
+  const typeVisiblePins = decoratedPins.filter(p => !hiddenTypes.has(p.legendKey));
   const visibleActivePins = hideFound ? typeVisiblePins.filter(p => !p.found) : typeVisiblePins;
 
   // ── Popup content ───────────────────────────────────────────────────────────
-  const categoryOf = (pin) => {
-    const d = mapDefaults.find(x => typeKey(x.color, x.icon) === pinTypeKey(pin));
-    return d ? ((d.category || '').trim() || d.label) : undefined;
+  const categoryLabelOf = (pin) => {
+    const c = pin.categoryId != null ? categoriesById.get(pin.categoryId) : null;
+    if (c) return c.group_name ? `${c.group_name} · ${c.label}` : c.label;
+    return `${pinTypeLabel(parsePinStyle(pin.color).icon)} · Uncategorised`;
   };
   const popupProps = (pin) => ({
-    categoryLabel: categoryOf(pin),
-    trackable: trackableKeys.has(pinTypeKey(pin)),
+    categoryLabel: categoryLabelOf(pin),
+    trackable: trackableKeys.has(pin.legendKey),
     isLocked,
     onSaveDescription: handleSaveDescription,
     onToggleFound: handleToggleFound,
@@ -1621,7 +1709,7 @@ export default function MapPage({ params }) {
   );
 
   // ── Navigation ──────────────────────────────────────────────────────────────
-  const unfoundPins = typeVisiblePins.filter(p => !p.found && trackableKeys.has(pinTypeKey(p)));
+  const unfoundPins = typeVisiblePins.filter(p => !p.found && trackableKeys.has(p.legendKey));
 
   const goToPin = (pin) => {
     setActivePinId(pin.id);
@@ -1694,7 +1782,7 @@ export default function MapPage({ params }) {
     if (toolMode === 'pin' && !isLocked && /^[0-9]$/.test(e.key)) {
       if (e.key === '0') selectQuick(null);
       else {
-        const key = quickAddKeyForDigit(mapDefaults, e.key);
+        const key = quickAddKeyForDigit(categories, e.key);
         if (!key) return;
         selectQuick(key);
       }
@@ -2189,10 +2277,10 @@ export default function MapPage({ params }) {
                                 ? 'Click to set the start of the path'
                                 : `${pathWaypoints.length} waypoint${pathWaypoints.length > 1 ? 's' : ''} — keep clicking to add more`}
                           </span>
-                          {toolMode === 'pin' && mapDefaults.length > 0 && (
+                          {toolMode === 'pin' && categories.length > 0 && (
                             <Box mt={2}>
                               <QuickAddBar
-                                defaults={mapDefaults}
+                                categories={categories}
                                 selected={quickChip?.key ?? null}
                                 onSelect={selectQuick}
                                 showHints={!isMobile}
@@ -2269,7 +2357,7 @@ export default function MapPage({ params }) {
         onSave={editingPin ? handleEditPin : handleAddPin}
         pin={editingPin ?? undefined}
         defaultLabel={`Pin ${activePins.length + 1}`}
-        mapDefaults={mapDefaults}
+        categories={categories}
       />
 
       {/* ── Phones: the pin as a bottom sheet (desktop uses the Leaflet popup) ── */}
@@ -2320,7 +2408,7 @@ export default function MapPage({ params }) {
           playthroughs={playthroughs}
           mapsByPt={sortedMapsByPt}
           pinsByMap={pinsByMap}
-          mapDefaults={mapDefaults}
+          categoriesById={categoriesById}
           activeMapId={activeMap?.id ?? null}
           onSelect={(pin, map, ptId) => handleSelectPin(pin.id, ptId, map)}
         />

@@ -7,6 +7,10 @@
 // reduced to the known PIN_COLORS / PIN_TYPES ids first — that also keeps the
 // cache bounded (6 colours × 6 icons × found/not = 72 entries).
 //
+// Image icons (a category's `iconSrc`): the html is our own fixed template with a
+// URL that passes isSafeIconSrc, attribute-escaped; no user text goes in. The
+// per-(iconSrc, color, found) caches are size-bounded (oldest entry dropped).
+//
 // The SVG markup is produced once per style by rendering the existing PinIcon
 // into a detached element with createRoot + flushSync and reading innerHTML —
 // the same artwork as everywhere else, without pulling react-dom/server into the
@@ -22,6 +26,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { FiCheck } from 'react-icons/fi';
 import { PIN_COLORS, PIN_TYPES, PinIcon, parsePinStyle } from '@/constants/pins';
+import { isSafeIconSrc, escapeAttr } from '@/utils/mapCategories.mjs';
 
 const ICON_IDS = PIN_TYPES.map(t => t.id);
 const FALLBACK_ICON = ICON_IDS[ICON_IDS.length - 1]; // what PinIcon falls back to
@@ -36,6 +41,14 @@ export function safeStyle(stored) {
 }
 
 const htmlCache = new Map(); // `${color}:${icon}:${found ? 1 : 0}` → markup
+const MAX_IMG_CACHE = 500;   // bound for the image-icon html and divIcon caches
+const imgHtmlCache = new Map(); // `${iconSrc}|${color}|${found}` → markup
+let FOUND_BADGE_HTML = '';
+
+function setBounded(map, key, value) {
+  if (map.size >= MAX_IMG_CACHE) map.delete(map.keys().next().value);
+  map.set(key, value);
+}
 
 function renderMarkup(color, icon, found) {
   const host = document.createElement('div');
@@ -56,6 +69,13 @@ function renderMarkup(color, icon, found) {
 
 function warm() {
   if (typeof document === 'undefined' || htmlCache.size) return;
+  {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => root.render(<span className="map-pin-found-badge"><FiCheck size={9} /></span>));
+    FOUND_BADGE_HTML = host.innerHTML;
+    root.unmount();
+  }
   for (const color of PIN_COLORS) {
     for (const icon of ICON_IDS) {
       for (const found of [false, true]) {
@@ -78,23 +98,39 @@ export function pinIconHtml(color, icon, { found = false } = {}) {
   return html;
 }
 
+// Markup for an image icon, or null when the URL isn't safe.
+function imgIconHtml(iconSrc, color, found) {
+  if (!isSafeIconSrc(iconSrc)) return null;
+  const key = `${iconSrc}|${color}|${found ? 1 : 0}`;
+  let html = imgHtmlCache.get(key);
+  if (html == null) {
+    html = `<div class="map-pin-body map-pin-body--img" style="--pin-ring:var(--color-pin-${color})">`
+      + `<img class="map-pin-img" src="${escapeAttr(iconSrc)}" alt="" draggable="false" referrerpolicy="no-referrer">`
+      + `${found ? FOUND_BADGE_HTML : ''}</div>`;
+    setBounded(imgHtmlCache, key, html);
+  }
+  return html;
+}
+
 const iconCache = new Map();
 
 // A centre-anchored divIcon for a pin — the same anchor as the old viewer, so
 // existing pins land on the same image pixel. `stored` is the pin's "color:icon".
-export function pinDivIcon(stored, size, { found = false, open = false } = {}) {
+// `iconSrc` (a vetted category image URL) draws an image pin; unsafe → SVG pin.
+export function pinDivIcon(stored, size, { found = false, open = false, iconSrc = null } = {}) {
   const { color, icon } = safeStyle(stored);
   const px = Math.max(8, Math.round(Number(size) || 28));
-  const key = `${color}:${icon}:${found ? 1 : 0}:${open ? 1 : 0}:${px}`;
+  const imgHtml = iconSrc ? imgIconHtml(iconSrc, color, found) : null;
+  const key = `${imgHtml ? iconSrc : ''}|${color}:${icon}:${found ? 1 : 0}:${open ? 1 : 0}:${px}`;
   let divIcon = iconCache.get(key);
   if (!divIcon) {
     divIcon = L.divIcon({
-      html: pinIconHtml(color, icon, { found }),
+      html: imgHtml ?? pinIconHtml(color, icon, { found }),
       className: 'map-pin' + (found ? ' map-pin--found' : '') + (open ? ' map-pin--open' : ''),
       iconSize: [px, px],
       iconAnchor: [px / 2, px / 2],
     });
-    iconCache.set(key, divIcon);
+    setBounded(iconCache, key, divIcon);
   }
   return divIcon;
 }
