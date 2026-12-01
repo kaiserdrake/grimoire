@@ -7,10 +7,10 @@ import {
   PopoverBody, FormControl, FormLabel, Textarea,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, ModalFooter, Tabs, TabList, Tab, TabPanels, TabPanel,
-  Tooltip,
+  Tooltip, Menu, MenuButton, MenuList, MenuItem,
 } from '@chakra-ui/react';
 import { ChevronDownIcon, ChevronRightIcon } from '@chakra-ui/icons';
-import { FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiImage, FiList, FiMaximize, FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar, FiLock, FiUnlock, FiFilter, FiHelpCircle } from 'react-icons/fi';
+import { FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiImage, FiList, FiMaximize, FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar, FiLock, FiUnlock, FiFilter, FiHelpCircle, FiLayers, FiMoreHorizontal } from 'react-icons/fi';
 import { TbMapPin, TbRoute } from 'react-icons/tb';
 import Navbar from '@/components/Navbar';
 import { useAuth } from '@/context/AuthContext';
@@ -26,6 +26,8 @@ import MapLegend, { MapLegendDrawer } from '@/components/map/MapLegend';
 import { PinPopupContent, PinSheet } from '@/components/map/PinPopup';
 import QuickAddBar, { quickAddChips, quickAddKeyForDigit, loadQuickAdd, saveQuickAdd } from '@/components/map/QuickAddBar';
 import ShortcutHelp from '@/components/map/ShortcutHelp';
+import FloorSwitcher from '@/components/map/FloorSwitcher';
+import FloorParentModal from '@/components/map/FloorParentModal';
 import CategoryIcon from '@/components/map/CategoryIcon';
 import { disambiguatePinLabels, refitPins, legendProgress } from '@/utils/mapPins.mjs';
 import {
@@ -33,6 +35,10 @@ import {
   migrateQuickKey, groupPinsByMap, planTrackToggle, legendKeyOf, styleString,
 } from '@/utils/mapCategories.mjs';
 import { encodeCamera, parseCameraHash } from '@/utils/mapGeo.mjs';
+import {
+  buildMapTree, regionOf, adjacentFloor, regionPins, mapLabels, hasFloors, floorCandidates,
+  effectiveScope, applyLayout, promoteFloorsOf, countUnfound, regionDate,
+} from '@/utils/mapFloors.mjs';
 import MapSearch from '@/components/MapSearch';
 import { api, getApiBase } from '@/utils/api';
 import { useRouter } from 'next/navigation';
@@ -450,8 +456,8 @@ function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, catego
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 function Sidebar({
-  game, playthroughs, mapsByPt, pinsByMap,
-  activeMapId, activePinId,
+  game, playthroughs, treeByPt, mapsByPt, pinsByMap,
+  activeMapId, activePinId, isLocked, onLayerAction,
   onSelectMap, onSelectPin, onNewMap, onDeleteMap,
   initialPtId, onOpenGame, gameId,
   sort, onToggleSortMode, onToggleSortDir,
@@ -482,7 +488,8 @@ function Sidebar({
       {/* Tree */}
       <div className="notes-sidebar-tree">
         {playthroughs.map((pt, i) => {
-          const maps   = mapsByPt[pt.id] || [];
+          const tree   = treeByPt[pt.id] || [];
+          const ptMaps = mapsByPt[pt.id] || [];
           const ptOpen = !!expandedPts[pt.id];
 
           return (
@@ -515,7 +522,7 @@ function Sidebar({
               {/* Maps under this playthrough */}
               {ptOpen && (
                 <div className="notes-sidebar-files">
-                  {maps.length === 0 && (
+                  {tree.length === 0 && (
                     <Text fontSize="10px" style={{
                       color: 'var(--color-text-muted)',
                       paddingLeft: '2rem',
@@ -525,58 +532,120 @@ function Sidebar({
                     </Text>
                   )}
 
-                  {maps.map(map => {
-                    const mapOpen  = !!expandedMaps[map.id];
-                    const isActive = map.id === activeMapId;
-                    const rawPins  = pinsByMap[map.id] || [];
-                    const pins     = disambiguatePinLabels(rawPins);
+                  {tree.map(node => {
+                    const renderRow = (map, floorIndex) => {
+                      const isFloor  = floorIndex != null;
+                      const mapOpen  = !!expandedMaps[map.id];
+                      const isActive = map.id === activeMapId;
+                      const rawPins  = pinsByMap[map.id] || [];
+                      const pins     = disambiguatePinLabels(rawPins);
+                      const withFloors = !isFloor && node.floors.length > 0;
+                      const candidates = floorCandidates(map, ptMaps);
+                      let makeFloorTip = null;
+                      if (hasFloors(map.id, ptMaps)) makeFloorTip = 'Has floors. Move them first.';
+                      else if (candidates.length === 0) makeFloorTip = 'No other base map in this playthrough';
+
+                      return (
+                        <div key={map.id}>
+                          {/* Map row */}
+                          <div
+                            className={`notes-sidebar-file${isActive ? ' active' : ''}`}
+                            style={{ paddingLeft: isFloor ? '2.8rem' : '1.8rem' }}
+                            onClick={() => { onSelectMap(pt.id, map); }}
+                          >
+                            {/* Expand/collapse pins toggle */}
+                            <Box
+                              as="span"
+                              display="inline-flex"
+                              alignItems="center"
+                              onClick={e => { e.stopPropagation(); toggleMap(map.id); }}
+                              style={{ flexShrink: 0, cursor: 'pointer' }}
+                            >
+                              {mapOpen
+                                ? <ChevronDownIcon  boxSize={3} />
+                                : <ChevronRightIcon boxSize={3} />}
+                            </Box>
+                            {isFloor ? <FiLayers size={11} style={{ flexShrink: 0 }} /> : <FiMap size={11} style={{ flexShrink: 0 }} />}
+                            <Text fontSize="11px" noOfLines={1} flex={1}>
+                              {map.name}
+                            </Text>
+                            {isActive && !isLocked && (
+                              <Menu isLazy placement="bottom-end">
+                                <MenuButton
+                                  as={IconButton}
+                                  icon={<FiMoreHorizontal size={12} />}
+                                  size="xs" variant="ghost" aria-label="Map actions"
+                                  onClick={e => e.stopPropagation()}
+                                  style={{ color: 'var(--color-text-muted)', minWidth: '18px', height: '18px' }}
+                                />
+                                <MenuList
+                                  onClick={e => e.stopPropagation()}
+                                  bg="var(--color-bg-surface)" borderColor="var(--color-border)"
+                                  minW="170px" fontSize="xs" zIndex={20}
+                                >
+                                  <MenuItem fontSize="xs" onClick={() => onLayerAction('rename', map)}>Rename…</MenuItem>
+                                  {!isFloor && (
+                                    <>
+                                      <MenuItem fontSize="xs" onClick={() => onLayerAction('addFloor', map)}>Add floor…</MenuItem>
+                                      <Tooltip label={makeFloorTip} isDisabled={!makeFloorTip} hasArrow placement="left">
+                                        <span>
+                                          <MenuItem fontSize="xs" isDisabled={!!makeFloorTip}
+                                            onClick={() => onLayerAction('makeFloor', map)}>
+                                            Make floor of…
+                                          </MenuItem>
+                                        </span>
+                                      </Tooltip>
+                                    </>
+                                  )}
+                                  {isFloor && (
+                                    <>
+                                      <MenuItem fontSize="xs" isDisabled={floorIndex <= 0}
+                                        onClick={() => onLayerAction('up', map)}>Move up</MenuItem>
+                                      <MenuItem fontSize="xs" isDisabled={floorIndex >= node.floors.length - 1}
+                                        onClick={() => onLayerAction('down', map)}>Move down</MenuItem>
+                                      <MenuItem fontSize="xs" onClick={() => onLayerAction('moveBase', map)}>Move to another base…</MenuItem>
+                                      <MenuItem fontSize="xs" onClick={() => onLayerAction('detach', map)}>Make separate map</MenuItem>
+                                    </>
+                                  )}
+                                </MenuList>
+                              </Menu>
+                            )}
+                            {isActive && (
+                              withFloors
+                                ? (
+                                  <Tooltip label="Its floors become separate maps." hasArrow placement="top">
+                                    <span><HoldToDelete onDelete={() => onDeleteMap(map.id)} /></span>
+                                  </Tooltip>
+                                )
+                                : <HoldToDelete onDelete={() => onDeleteMap(map.id)} />
+                            )}
+                          </div>
+
+                          {/* Pins under this map */}
+                          {mapOpen && pins.map(pin => (
+                            <div
+                              key={pin.id}
+                              className={`notes-sidebar-file${pin.id === activePinId ? ' active' : ''}`}
+                              style={{ paddingLeft: isFloor ? '3.8rem' : '3rem' }}
+                              onClick={() => onSelectPin(pin.id, pt.id, map)}
+                            >
+                              <Box
+                                w="8px" h="8px" borderRadius="full" flexShrink={0}
+                                background={`var(--color-pin-${parsePinStyle(pin.color).color})`}
+                              />
+                              <Text fontSize="10px" noOfLines={1} flex={1}>
+                                {pin.displayLabel}
+                              </Text>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    };
 
                     return (
-                      <div key={map.id}>
-                        {/* Map row */}
-                        <div
-                          className={`notes-sidebar-file${isActive ? ' active' : ''}`}
-                          style={{ paddingLeft: '1.8rem' }}
-                          onClick={() => { onSelectMap(pt.id, map); }}
-                        >
-                          {/* Expand/collapse pins toggle */}
-                          <Box
-                            as="span"
-                            display="inline-flex"
-                            alignItems="center"
-                            onClick={e => { e.stopPropagation(); toggleMap(map.id); }}
-                            style={{ flexShrink: 0, cursor: 'pointer' }}
-                          >
-                            {mapOpen
-                              ? <ChevronDownIcon  boxSize={3} />
-                              : <ChevronRightIcon boxSize={3} />}
-                          </Box>
-                          <FiMap size={11} style={{ flexShrink: 0 }} />
-                          <Text fontSize="11px" noOfLines={1} flex={1}>
-                            {map.name}
-                          </Text>
-                          {isActive && (
-                            <HoldToDelete onDelete={() => onDeleteMap(map.id)} />
-                          )}
-                        </div>
-
-                        {/* Pins under this map */}
-                        {mapOpen && pins.map(pin => (
-                          <div
-                            key={pin.id}
-                            className={`notes-sidebar-file${pin.id === activePinId ? ' active' : ''}`}
-                            style={{ paddingLeft: '3rem' }}
-                            onClick={() => onSelectPin(pin.id, pt.id, map)}
-                          >
-                            <Box
-                              w="8px" h="8px" borderRadius="full" flexShrink={0}
-                              background={`var(--color-pin-${parsePinStyle(pin.color).color})`}
-                            />
-                            <Text fontSize="10px" noOfLines={1} flex={1}>
-                              {pin.displayLabel}
-                            </Text>
-                          </div>
-                        ))}
+                      <div key={node.map.id}>
+                        {renderRow(node.map, null)}
+                        {node.floors.map((f, i) => renderRow(f, i))}
                       </div>
                     );
                   })}
@@ -590,10 +659,55 @@ function Sidebar({
   );
 }
 
+// ── Rename modal ──────────────────────────────────────────────────────────────
+// onConfirm(name) returns a promise; the modal closes unless it resolves false.
+function RenameMapModal({ map, onClose, onConfirm }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (map) { setName(map.name ?? ''); setBusy(false); } }, [map]);
+  const trimmed = name.trim();
+  const canSave = trimmed.length > 0 && trimmed.length <= 100 && trimmed !== map?.name;
+  const save = async () => {
+    if (!canSave || busy) return;
+    setBusy(true);
+    const ok = await onConfirm(map, trimmed);
+    setBusy(false);
+    if (ok !== false) onClose();
+  };
+  return (
+    <Modal isOpen={!!map} onClose={onClose} size="sm" isCentered>
+      <ModalOverlay />
+      <ModalContent style={{
+        background: 'var(--color-bg-surface)',
+        border: '1px solid var(--color-border)',
+        color: 'var(--color-text-primary)',
+      }}>
+        <ModalHeader fontSize="sm">Rename map</ModalHeader>
+        <ModalCloseButton />
+        <ModalBody>
+          <Input size="sm" value={name} maxLength={100} autoFocus
+            onChange={e => setName(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save(); } }}
+            aria-label="Map name"
+            style={{ background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}
+          />
+        </ModalBody>
+        <ModalFooter gap={2}>
+          <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button size="sm" isLoading={busy} isDisabled={!canSave} onClick={save}
+            style={{ background: 'var(--color-accent)', color: 'white' }}>
+            Save
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  );
+}
+
 // ── Map Modal ─────────────────────────────────────────────────────────────
 // mode: 'create' adds a new map (asks for a name); 'update' swaps the image of an
 // existing map (keeps its name, pins and other data) and re-fits the pins.
-function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, mode = 'create' }) {
+function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, mode = 'create', title }) {
   const isUpdate = mode === 'update';
   const [name,       setName]       = useState('');
   const [tab,        setTab]        = useState(0);
@@ -620,7 +734,7 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
         border: '1px solid var(--color-border)',
         color: 'var(--color-text-primary)',
       }}>
-        <ModalHeader fontSize="sm">{isUpdate ? 'Update Map Image' : 'Add Map'}</ModalHeader>
+        <ModalHeader fontSize="sm">{isUpdate ? 'Update Map Image' : (title ?? 'Add Map')}</ModalHeader>
         <ModalCloseButton />
         <ModalBody>
           <VStack spacing={4} align="stretch">
@@ -789,6 +903,27 @@ export default function MapPage({ params }) {
     return out;
   }, [mapsByPt, sortMaps]);
 
+  // The sidebar tree: bases sorted by the chosen sort (a region sorts by its newest
+  // member); floors keep their layer order.
+  const treeByPt = useMemo(() => {
+    const out = {};
+    for (const ptId of Object.keys(mapsByPt)) {
+      out[ptId] = sortMaps(buildMapTree(mapsByPt[ptId]), n => n.map.name, n => regionDate(n));
+    }
+    return out;
+  }, [mapsByPt, sortMaps]);
+  const labelById = useMemo(() => mapLabels(mapsByPt), [mapsByPt]);
+  const regionIdByMap = useMemo(() => {
+    const out = new Map();
+    for (const ptId of Object.keys(mapsByPt)) {
+      for (const n of buildMapTree(mapsByPt[ptId])) {
+        out.set(n.map.id, n.map.id);
+        for (const f of n.floors) out.set(f.id, n.map.id);
+      }
+    }
+    return out;
+  }, [mapsByPt]);
+
   // Bump a map's modified date locally so "recent" sorting reflects pin/image edits
   // without a refetch (the backend bumps updated_at on the same operations).
   const touchMap = (mapId) => {
@@ -809,7 +944,7 @@ export default function MapPage({ params }) {
 
   // ── Legend / visibility state ───────────────────────────────────────────────
   const [hiddenTypes, setHiddenTypes] = useState(() => new Set()); // legend keys (c:<id> / u:<color:icon>) hidden on the map
-  const [legendScope, setLegendScope] = useState('map');  // 'map' | 'pt' — which counts the legend shows
+  const [legendScope, setLegendScope] = useState('map');  // 'map' | 'region' | 'pt' — which counts the legend shows
   const [legendQuery, setLegendQuery] = useState('');     // legend search text
   const [mapsOpen,    setMapsOpen]    = useState(true);   // sidebar "Maps" section expanded
   const [legendOpen,  setLegendOpen]  = useState(true);   // sidebar "Legend" section expanded
@@ -954,6 +1089,9 @@ export default function MapPage({ params }) {
 
   // ── Upload modal ─────────────────────────────────────────────────────────────
   const [newMapPtId, setNewMapPtId] = useState(null);
+  const [newMapFloorOf, setNewMapFloorOf] = useState(null); // base map a new map is attached to, or null
+  const [parentModal, setParentModal] = useState(null);     // { map, mode: 'make' | 'move' }
+  const [renaming, setRenaming] = useState(null);           // map being renamed
   const [uploading,  setUploading]  = useState(false);
 
   // ── Update-image modal ───────────────────────────────────────────────────────
@@ -1034,7 +1172,7 @@ export default function MapPage({ params }) {
           const initialPt = pts.find(p => String(p.id) === String(initialPtId)) ?? pts[0];
           if (initialPt) {
             // Open whichever map the sidebar will show first under the current sort.
-            const firstMap = sortMaps(byPt[initialPt.id] || [], m => m.name, m => m.updated_at ?? m.created_at)[0];
+            const firstMap = sortMaps(buildMapTree(byPt[initialPt.id] || []), n => n.map.name, n => regionDate(n))[0]?.map;
             if (firstMap) await selectMap(initialPt.id, firstMap, byPt);
           }
         }
@@ -1114,12 +1252,14 @@ export default function MapPage({ params }) {
   };
 
   // ── Select a map — loads its pins ──────────────────────────────────────────
-  const selectMap = async (ptId, map, currentMapsByPt = mapsByPt) => {
+  // `keepTool` (floor switches) keeps the pin tool on; the path tool always resets,
+  // since waypoints belong to one map.
+  const selectMap = async (ptId, map, currentMapsByPt = mapsByPt, { keepTool = false } = {}) => {
     setActiveMap(map);
     setActivePtId(ptId);
     setActivePinId(null);
     setOpenPinId(null);
-    setToolMode('none');
+    setToolMode(m => (keepTool && m === 'pin' ? 'pin' : 'none'));
     setPendingPin(null);
     setShowPinModal(false);
     setPathWaypoints([]);
@@ -1132,6 +1272,23 @@ export default function MapPage({ params }) {
         toast({ title: 'Failed to load pins', description: err.message, status: 'error', duration: 3000 });
       }
     }
+  };
+
+  // ── Floor switching ─────────────────────────────────────────────────────────
+  // Carry the view to the other floor (MapCanvas fits instead when the aspect
+  // ratios differ), keep the pin tool on, and close the popup (selectMap does).
+  const goToFloor = (target) => {
+    if (!target || target.id === activeMap?.id) return false;
+    const c = camApi?.centerPercent();
+    const size = camApi?.imageSize;
+    if (c && size) initialCamRef.current = { mapId: target.id, cam: { ...c, fromSize: size } };
+    selectMap(activePtId, target, mapsByPt, { keepTool: true });
+    return true;
+  };
+  const switchFloor = (dir) => {
+    if (!activeMap) return false;
+    const r = regionOf(activeMap.id, mapsByPt[activePtId] || []);
+    return r ? goToFloor(adjacentFloor(r, activeMap.id, dir)) : false;
   };
 
   // Zoom percentage each pin type starts appearing at (0 = always visible),
@@ -1192,9 +1349,19 @@ export default function MapPage({ params }) {
     } finally {
       setUploading(false);
       if (created) {
-        setMapsByPt(prev => ({ ...prev, [newMapPtId]: [...(prev[newMapPtId] || []), created] }));
-        await selectMap(newMapPtId, created);
+        const ptId = newMapPtId;
+        setMapsByPt(prev => ({ ...prev, [ptId]: [...(prev[ptId] || []), created] }));
+        let opened = created;
+        if (newMapFloorOf) {
+          const res = await handleSetLayer(created.id, { parent_map_id: newMapFloorOf.id }, {
+            failTitle: "Map created, but it couldn't be made a floor.",
+          });
+          const row = res?.maps?.find(r => r.id === created.id);
+          if (row) opened = { ...created, parent_map_id: row.parent_map_id, layer_order: row.layer_order };
+        }
+        await selectMap(ptId, opened);
         setNewMapPtId(null);  // ← modal closes only after spinner has been visible
+        setNewMapFloorOf(null);
       }
     }
   };
@@ -1280,21 +1447,27 @@ export default function MapPage({ params }) {
       const ptId = Object.keys(mapsByPt).find(ptId =>
         mapsByPt[ptId].some(m => m.id === mapId)
       );
+      const deleted = ptId ? mapsByPt[ptId].find(m => m.id === mapId) : null;
 
-      setMapsByPt(prev => {
-        const next = { ...prev };
-        if (ptId) next[ptId] = prev[ptId].filter(m => m.id !== mapId);
-        return next;
-      });
+      // The server promoted the deleted base's floors (FK SET NULL): mirror it.
+      let promoted = 0;
+      const filtered = {};
+      for (const k of Object.keys(mapsByPt)) filtered[k] = mapsByPt[k].filter(m => m.id !== mapId);
+      const res = promoteFloorsOf(filtered, mapId);
+      promoted = res.promoted;
+      const nextByPt = res.next;
+      setMapsByPt(nextByPt);
       setPinsByMap(prev => { const next = { ...prev }; delete next[mapId]; return next; });
+      if (promoted > 0) {
+        toast({ title: `${promoted} floor${promoted === 1 ? ' is' : 's are'} now separate map${promoted === 1 ? '' : 's'}`, status: 'info', duration: 3000 });
+      }
 
       if (activeMap?.id === mapId) {
-        const remaining = sortMaps(
-          (mapsByPt[ptId] || []).filter(m => m.id !== mapId),
-          m => m.name, m => m.updated_at ?? m.created_at,
-        );
-        if (remaining.length > 0) {
-          await selectMap(ptId, remaining[0]);
+        const left = nextByPt[ptId] || [];
+        const former = deleted?.parent_map_id != null ? left.find(m => m.id === deleted.parent_map_id) : null;
+        const first = former ?? sortMaps(buildMapTree(left), n => n.map.name, n => regionDate(n))[0]?.map;
+        if (first) {
+          await selectMap(ptId, first, nextByPt);
         } else {
           setActiveMap(null);
           setActivePtId(null);
@@ -1302,6 +1475,72 @@ export default function MapPage({ params }) {
       }
     } catch (err) {
       toast({ title: 'Failed to delete map', description: err.message, status: 'error', duration: 3000 });
+    }
+  };
+
+  // ── Floors and layers ───────────────────────────────────────────────────────
+  // One map's place in a region changes on the server, which decides the order;
+  // local state follows its answer (no optimistic update). Returns the response,
+  // or null on failure (a toast explains; a 409 reloads that playthrough's maps).
+  const handleSetLayer = async (mapId, body, { failTitle = "Couldn't change the layout" } = {}) => {
+    const ptId = Object.keys(mapsByPt).find(k => mapsByPt[k].some(m => m.id === mapId)) ?? activePtId;
+    try {
+      const res = await api.maps.setLayer(mapId, body);
+      setMapsByPt(prev => applyLayout(prev, res.maps));
+      setMapState(st => {
+        const row = st.activeMap ? res.maps.find(r => r.id === st.activeMap.id) : null;
+        return row
+          ? { ...st, activeMap: { ...st.activeMap, parent_map_id: row.parent_map_id, layer_order: row.layer_order } }
+          : st;
+      });
+      return res;
+    } catch (err) {
+      toast({ title: failTitle, description: err.message, status: 'error', duration: 4000 });
+      if (err?.status === 409 && ptId != null) {
+        api.maps.list(ptId)
+          .then(list => setMapsByPt(prev => ({ ...prev, [ptId]: list })))
+          .catch(() => {});
+      }
+      return null;
+    }
+  };
+
+  const handleRenameMap = async (map, name) => {
+    try {
+      const updated = await api.maps.rename(map.id, name);
+      const newName = updated?.name ?? name;
+      setMapsByPt(prev => {
+        const next = {};
+        for (const k of Object.keys(prev)) next[k] = prev[k].map(m => m.id === map.id ? { ...m, name: newName } : m);
+        return next;
+      });
+      setMapState(st => (st.activeMap?.id === map.id ? { ...st, activeMap: { ...st.activeMap, name: newName } } : st));
+      return true;
+    } catch (err) {
+      toast({ title: 'Failed to rename map', description: err.message, status: 'error', duration: 4000 });
+      return false;
+    }
+  };
+
+  const handleLayerAction = (action, map) => {
+    const region = regionOf(map.id, mapsByPt[activePtId] || []);
+    switch (action) {
+      case 'rename':   setRenaming(map); break;
+      case 'addFloor': setNewMapFloorOf(map); setNewMapPtId(activePtId); break;
+      case 'makeFloor': setParentModal({ map, mode: 'make' }); break;
+      case 'moveBase':  setParentModal({ map, mode: 'move' }); break;
+      case 'detach':   handleSetLayer(map.id, { parent_map_id: null }); break;
+      case 'up': case 'down': {
+        if (!region) break;
+        const floorIdx = region.members.findIndex(m => m.id === map.id) - 1;
+        if (floorIdx < 0) break;
+        handleSetLayer(map.id, {
+          parent_map_id: region.base.id,
+          position: floorIdx + (action === 'up' ? -1 : 1),
+        });
+        break;
+      }
+      default: break;
     }
   };
 
@@ -1597,6 +1836,16 @@ export default function MapPage({ params }) {
   const currentPtPins = useMemo(
     () => (mapsByPt[activePtId] || []).flatMap(m => pinsByMap[m.id] || []),
     [mapsByPt, activePtId, pinsByMap]);
+  // The open map's region (base plus floors), always from mapsByPt (never the
+  // activeMap snapshot, which can be stale after a layout edit).
+  const activePtMaps = useMemo(() => mapsByPt[activePtId] || [], [mapsByPt, activePtId]);
+  const region = useMemo(
+    () => (activeMap ? regionOf(activeMap.id, activePtMaps) : null),
+    [activeMap, activePtMaps]);
+  const regionSize = region?.members.length ?? 1;
+  const currentRegionPins = useMemo(
+    () => (region ? regionPins(region, pinsByMap) : []),
+    [region, pinsByMap]);
   // Decorated pins (legendKey, categoryId, iconSrc) feed the canvas, popups and filters.
   const decoratedPins = useMemo(() => decoratePins(activePins, categoriesById), [activePins, categoriesById]);
   const canvasPins = useMemo(() => disambiguatePinLabels(decoratedPins), [decoratedPins]);
@@ -1608,9 +1857,21 @@ export default function MapPage({ params }) {
   const trackableKeys = useMemo(() => trackableKeySet(categories), [categories]);
 
   // One legend entry per pin type, tallied for the chosen scope.
-  const legendPins    = legendScope === 'pt' ? currentPtPins : activePins;
+  const scopeUsed     = effectiveScope(legendScope, regionSize);
+  const legendPins    = scopeUsed === 'pt' ? currentPtPins : scopeUsed === 'region' ? currentRegionPins : activePins;
   const legendEntries = useMemo(() => buildCategoryLegend(legendPins, categories), [legendPins, categories]);
   const progress      = useMemo(() => legendProgress(legendEntries), [legendEntries]);
+
+  // Unfound trackable pins per region member, for the switcher badges and the
+  // "u" toast. Empty when the game tracks nothing.
+  const unfoundById = useMemo(() => {
+    const out = new Map();
+    if (!region || region.members.length < 2 || trackableKeys.size === 0) return out;
+    for (const m of region.members) {
+      out.set(m.id, countUnfound(decoratePins(pinsByMap[m.id] || [], categoriesById), trackableKeys));
+    }
+    return out;
+  }, [region, pinsByMap, categoriesById, trackableKeys]);
 
   if (!user) return (
     <>
@@ -1651,7 +1912,8 @@ export default function MapPage({ params }) {
     hiddenTypes,
     query: legendQuery,
     onQueryChange: setLegendQuery,
-    scope: legendScope,
+    scope: scopeUsed,
+    showRegion: regionSize > 1,
     onScopeChange: setLegendScope,
     hideFound,
     onToggleHideFound: () => applyHideFound(!hideFound),
@@ -1722,7 +1984,14 @@ export default function MapPage({ params }) {
   // repeated presses sweep the map instead of ping-ponging between neighbours.
   const jumpToNextUnfound = () => {
     if (unfoundPins.length === 0) {
-      toast({ title: 'Nothing left to find on this map', status: 'info', duration: 2000 });
+      let others = 0;
+      for (const [mid, n] of unfoundById) if (mid !== activeMap?.id) others += n;
+      toast({
+        title: others > 0
+          ? `Nothing left on this floor · ${others} on other floors ([ / ])`
+          : 'Nothing left to find on this map',
+        status: 'info', duration: 2000,
+      });
       return;
     }
     const at = unfoundPins.findIndex(p => p.id === lastUnfoundRef.current);
@@ -1753,7 +2022,8 @@ export default function MapPage({ params }) {
 
   // Live handler behind the one keydown listener registered above.
   const otherModalOpen = showPinModal || editingPin !== null || !!newMapPtId
-    || updatingImage || gameModalOpen || searchOpen || filtersOpen;
+    || updatingImage || gameModalOpen || searchOpen || filtersOpen
+    || parentModal !== null || renaming !== null;
   const anyModalOpen = otherModalOpen || helpOpen;
 
   keyHandlerRef.current = (e) => {
@@ -1803,6 +2073,8 @@ export default function MapPage({ params }) {
       case 'c': case 'C': if (visibleActivePins.length) camApi?.frameAll(visibleActivePins); break;
       case 'n': case 'N': cyclePin(1);  break;
       case 'p': case 'P': cyclePin(-1); break;
+      case '[': case 'PageUp':   if (!switchFloor(-1)) return; break;
+      case ']': case 'PageDown': if (!switchFloor(1)) return; break;
       case 'u': case 'U': jumpToNextUnfound(); break;
       case 'h': case 'H': applyHideFound(!hideFound); break;
       case 'l': case 'L': toggleSidebar(); break;
@@ -1842,8 +2114,11 @@ export default function MapPage({ params }) {
                   <Sidebar
                     game={game}
                     playthroughs={playthroughs}
-                    mapsByPt={sortedMapsByPt}
+                    treeByPt={treeByPt}
+                    mapsByPt={mapsByPt}
                     pinsByMap={pinsByMap}
+                    isLocked={isLocked}
+                    onLayerAction={handleLayerAction}
                     activeMapId={activeMap?.id}
                     activePinId={activePinId}
                     onSelectMap={(...args) => { if (isMobile) setSidebarOpen(false); return selectMap(...args); }}
@@ -1901,7 +2176,7 @@ export default function MapPage({ params }) {
                   )}
                   <FiMap size={12} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
                   <Text fontSize="xs" noOfLines={1} minW={0} style={{ color: 'var(--color-text-muted)' }}>
-                    {activeMap?.name ?? 'No map selected'}
+                    {activeMap ? (labelById.get(activeMap.id) ?? activeMap.name) : 'No map selected'}
                   </Text>
 
                   {/* Quick access toolbar — inline after filename */}
@@ -2329,6 +2604,16 @@ export default function MapPage({ params }) {
                         onClosePopup={() => setOpenPinId(null)}
                       />
                     )}
+
+                    {region && region.members.length > 1 && (
+                      <FloorSwitcher
+                        members={region.members}
+                        activeId={activeMap.id}
+                        unfoundById={unfoundById}
+                        onSelect={goToFloor}
+                        compact={isMobile}
+                      />
+                    )}
                   </>
                 )}
               </Box>
@@ -2380,12 +2665,24 @@ export default function MapPage({ params }) {
       {/* ── Map Modal ── */}
       <NewMapModal
         isOpen={!!newMapPtId}
-        onClose={() => setNewMapPtId(null)}
+        onClose={() => { setNewMapPtId(null); setNewMapFloorOf(null); }}
         onConfirm={handleCreateMap}
+        title={newMapFloorOf ? `Add floor to ${newMapFloorOf.name}` : undefined}
         uploading={uploading}
         apiBase={apiBase}
         gameId={id}
       />
+
+      {/* ── Floors: pick a base; rename ── */}
+      <FloorParentModal
+        isOpen={parentModal !== null}
+        onClose={() => setParentModal(null)}
+        map={parentModal?.map ?? null}
+        candidates={parentModal ? floorCandidates(parentModal.map, activePtMaps) : []}
+        title={parentModal?.mode === 'move' ? 'Move to another base…' : 'Make floor of…'}
+        onConfirm={async (baseId) => !!(await handleSetLayer(parentModal.map.id, { parent_map_id: baseId }))}
+      />
+      <RenameMapModal map={renaming} onClose={() => setRenaming(null)} onConfirm={handleRenameMap} />
 
       {/* ── Update Map Image Modal ── */}
       <NewMapModal
@@ -2407,6 +2704,8 @@ export default function MapPage({ params }) {
           onClose={() => setSearchOpen(false)}
           playthroughs={playthroughs}
           mapsByPt={sortedMapsByPt}
+          mapLabelById={labelById}
+          regionIdByMap={regionIdByMap}
           pinsByMap={pinsByMap}
           categoriesById={categoriesById}
           activeMapId={activeMap?.id ?? null}

@@ -11,7 +11,7 @@ import { legendProgress, visibilityState } from '@/utils/mapPins.mjs';
 import { groupCategoryLegend } from '@/utils/mapCategories.mjs';
 
 // The map legend: pin types grouped by category, with show/hide per type, per
-// group and for everything, "only this", hide found, search, Map/Playthrough
+// group and for everything, "only this", hide found, search, Map/Region/Playthrough
 // scope and found progress. Rendered in the sidebar (MapLegend), and in a
 // bottom drawer on phones (MapLegendDrawer). Purely presentational: no Leaflet,
 // no fetching, no state of its own. Everything is the page's, so both places
@@ -31,7 +31,11 @@ import { groupCategoryLegend } from '@/utils/mapCategories.mjs';
 //                     from `entries` when omitted
 //   hiddenTypes       Set of hidden legend keys (`c:<id>` / `u:<color:icon>`)
 //   query / onQueryChange(text)
-//   scope ('map' | 'pt') / onScopeChange(scope)
+//   scope ('map' | 'region' | 'pt') / onScopeChange(scope)
+//                     (the page passes the effective scope: 'region' on a standalone map
+//                     falls back to 'map' via effectiveScope in mapFloors.mjs)
+//   showRegion                       show the Region scope button (the open map has floors or
+//                                    is a floor: its region has 2+ members), default false
 //   hideFound / onToggleHideFound()
 //   onToggleType(key)                plain click on a row
 //   onSetTypesHidden(keys, hidden)   group header: a whole group at once
@@ -46,7 +50,7 @@ import { groupCategoryLegend } from '@/utils/mapCategories.mjs';
 function MapLegend({
   entries, progress: progressProp, hiddenTypes, query, onQueryChange,
   scope, onScopeChange, hideFound, onToggleHideFound, onToggleType, onSetTypesHidden,
-  onSolo, onShowAll, onHideAll, settingsHref, showTip = true,
+  onSolo, onShowAll, onHideAll, settingsHref, showTip = true, showRegion = false,
 }) {
   const groups   = useMemo(() => groupCategoryLegend(entries, query), [entries, query]);
   const computed = useMemo(() => (progressProp ? null : legendProgress(entries)), [progressProp, entries]);
@@ -90,8 +94,14 @@ function MapLegend({
           onChange={e => onQueryChange(e.target.value)}
         />
         <div className="map-legend-scope">
-          <button className={scope === 'map' ? 'active' : ''} onClick={() => onScopeChange('map')}>Map</button>
-          <button className={scope === 'pt'  ? 'active' : ''} onClick={() => onScopeChange('pt')}>Playthrough</button>
+          <button className={scope === 'map' ? 'active' : ''} onClick={() => onScopeChange('map')}
+            aria-pressed={scope === 'map'}>Map</button>
+          {showRegion && (
+            <button className={scope === 'region' ? 'active' : ''} onClick={() => onScopeChange('region')}
+              aria-pressed={scope === 'region'} title="This map and its floors">Region</button>
+          )}
+          <button className={scope === 'pt'  ? 'active' : ''} onClick={() => onScopeChange('pt')}
+            aria-pressed={scope === 'pt'}>Playthrough</button>
         </div>
         <div className="map-legend-tip">
           {showTip ? 'Tip: right-click the map to add a pin. ' : ''}Alt-click a type to show only it.

@@ -133,6 +133,10 @@ export const api = {
     create: (ptId, data)         => apiFetch(`/api/playthroughs/${ptId}/maps`, { method: 'POST', body: JSON.stringify(data) }),
     // data = { attachment_id, pins?: [{ id, x_percent, y_percent }] }
     updateImage: (mapId, data)   => apiFetch(`/api/maps/${mapId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    // Rename only: PATCH { name }
+    rename: (mapId, name)        => apiFetch(`/api/maps/${mapId}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+    // body = { parent_map_id: number|null, position?: number } -> { maps } (the playthrough's layout rows)
+    setLayer: (mapId, body)      => apiFetch(`/api/maps/${mapId}/layer`, { method: 'PATCH', body: JSON.stringify(body) }),
     delete: (mapId)              => apiFetch(`/api/maps/${mapId}`, { method: 'DELETE' }),
   },
 

@@ -40,7 +40,11 @@
  *   pathWaypoints   [{id, x_percent, y_percent}]: polyline + numbered markers.
  *   initialCamera   {x, y, scale} (percent centre, as in the URL hash) applied
  *                   instead of the stored camera when a map is built. Read only
- *                   at build time.
+ *                   at build time. Optional `fromSize` {w, h}: the pixel size of
+ *                   the image the camera was taken on (a floor switch). The view
+ *                   is carried to this image with carryCamera (same part of the
+ *                   image on screen); if the aspect ratios differ the map is
+ *                   fitted instead and the stored camera is ignored.
  *   renderPopup(pin)            Desktop popup content for the open pin (React,
  *                               rendered with a portal, so page context such as
  *                               Chakra and toasts works). Omit it (e.g. on phones,
@@ -93,6 +97,7 @@ import {
   clampZoom, minZoomFor, frameBounds, MAX_ZOOM, ZOOM_STEP,
   cameraKey, legacyCameraKey, parseCameraStore, parseLegacyCameraStore, resolveStoredCamera,
 } from '@/utils/mapGeo.mjs';
+import { carryCamera } from '@/utils/mapFloors.mjs';
 import { usePinLayer } from './usePinLayer';
 import { ghostDivIcon, waypointDivIcon } from './pinIcons';
 
@@ -109,6 +114,20 @@ const PERSIST_MS = 200;
 // a hold-to-delete button). Let them bubble, and hold the map still for the
 // duration of the press instead. Clicks already bubble (Leaflet ignores clicks
 // inside popups via a flag); dblclick, contextmenu and wheel stay stopped.
+// Re-measure, re-position and re-pan an open popup without touching its content
+// (popup.update() would detach and re-append the content node). Leaflet 1.9.4
+// internals, pinned in package.json; falls back to update() if they ever vanish.
+function relayoutPopup(popup) {
+  if (!popup?.isOpen()) return;
+  if (typeof popup._updateLayout !== 'function' || typeof popup._updatePosition !== 'function') {
+    popup.update();
+    return;
+  }
+  popup._updateLayout();
+  popup._updatePosition();
+  if (typeof popup._adjustPan === 'function') popup._adjustPan();
+}
+
 function letReactSeePresses(popup, map) {
   const el = popup.getElement();
   if (!el || el._grimoirePresses) return;
@@ -333,12 +352,15 @@ export default function MapCanvas(props) {
       legacyStore: parseLegacyCameraStore(readJson(legacyCameraKey(propsRef.current.gameId))),
       mapId, viewport: { w: vp.x, h: vp.y }, size,
     });
-    const start = initial && initial.scale > 0
-      ? { cx: initial.x, cy: initial.y, scale: initial.scale }
-      : stored;
+    const carrying = !!(initial && initial.fromSize && initial.scale > 0);
+    const start = carrying
+      ? carryCamera(initial, initial.fromSize, size) // null: fit, ignoring the stored camera
+      : initial && initial.scale > 0
+        ? { cx: initial.x, cy: initial.y, scale: initial.scale }
+        : stored;
     ctx.autoFitting = true; // building the view isn't a user move
     if (start) {
-      ctx.hasCamera = !!stored || !!initial;
+      ctx.hasCamera = carrying || !!stored || !!initial;
       map.setView(percentToLatLng(start.cx, start.cy, size),
         clampZoom(scaleToZoom(start.scale), map.getMinZoom(), MAX_ZOOM), { animate: false });
     } else {
@@ -507,18 +529,21 @@ export default function MapCanvas(props) {
   useEffect(() => () => { popupRef.current = null; }, [lmap]);
 
   // Content size changes (markdown, edit mode) re-layout and re-pan the popup.
+  // Not popup.update(): Leaflet's update() also runs _updateContent(), which detaches
+  // and re-appends our React content node. That blurs a focused note textarea (it
+  // saves and closes on blur), so editing the note fought with every resize.
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(() => {
-      if (popupRef.current?.isOpen()) popupRef.current.update();
-      if (wpPopupRef.current?.isOpen()) wpPopupRef.current.update();
+      relayoutPopup(popupRef.current);
+      relayoutPopup(wpPopupRef.current);
     });
     if (popupEl) ro.observe(popupEl);
     if (wpPopupEl) ro.observe(wpPopupEl);
     return () => ro.disconnect();
   }, [popupEl, wpPopupEl]);
   useLayoutEffect(() => {
-    if (popupRef.current?.isOpen()) popupRef.current.update();
+    relayoutPopup(popupRef.current);
   }, [openPinId]);
 
   // Unmount: flush the pending camera write.

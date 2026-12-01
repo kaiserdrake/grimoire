@@ -18,8 +18,8 @@
 //   onSaveDescription   (pin, text) => void. Called on textarea blur or Ctrl/Cmd+Enter.
 //   onToggleFound       (pin) => void.
 //   onToggleTrackable   (pin) => void. Flips "track progress" for the pin's category
-//                       (the page decides with planTrackToggle); `trackable` is the current state. The switch
-//                       is shown only when not `isLocked`.
+//                       (the page decides with planTrackToggle); `trackable` is the current state. Shown as a
+//                       checkable item in the "…" menu, only when not `isLocked`.
 //   onCopyLink          (pin) => void.
 //   onEdit              (pin) => void. Opens the full pin editor.
 //   onDelete            (pin) => void. Fired after a 1.8 s hold on the delete button.
@@ -36,12 +36,14 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import {
-  Box, Flex, Text, Button, Textarea, Tooltip, Switch,
+  Box, Flex, Text, Button, Textarea, Tooltip, IconButton,
+  Menu, MenuButton, MenuList, MenuItem, Portal,
   Drawer, DrawerOverlay, DrawerContent, DrawerBody, DrawerCloseButton,
 } from '@chakra-ui/react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { FiCheck, FiLink, FiEdit2, FiTrash2 } from 'react-icons/fi';
+import { FiCheck, FiLink, FiEdit2, FiTrash2, FiMoreVertical } from 'react-icons/fi';
+import { keyframes } from '@emotion/react';
 import { parsePinStyle, pinTypeLabel } from '@/constants/pins';
 import CategoryIcon from './CategoryIcon';
 
@@ -137,7 +139,6 @@ function HoldDeleteButton({ onDelete }) {
       <Button
         size="sm" variant="ghost" flex="1" position="relative" overflow="hidden"
         aria-label="Hold to delete pin"
-        leftIcon={<FiTrash2 />}
         color={holding ? 'var(--color-danger)' : 'var(--color-text-muted)'}
         _hover={{ bg: 'var(--color-bg-hover)', color: 'var(--color-danger)' }}
         onMouseDown={start} onMouseUp={stop} onMouseLeave={stop}
@@ -149,9 +150,77 @@ function HoldDeleteButton({ onDelete }) {
           position="absolute" left={0} bottom={0} h="2px"
           bg="var(--color-danger)" w={`${progress * 100}%`} pointerEvents="none"
         />
-        Delete
+        <FiTrash2 />
       </Button>
     </Tooltip>
+  );
+}
+
+// ── Found toggle ──────────────────────────────────────────────────────────────
+// Marking found: the check pops in, a ring pulses out, the button fills with the
+// accent colour, and phones get a short buzz. Unmarking is quiet. All motion is
+// skipped under prefers-reduced-motion.
+const checkPop = keyframes`
+  0%   { transform: scale(0) rotate(-45deg); opacity: 0; }
+  60%  { transform: scale(1.35) rotate(8deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+`;
+const ringPulse = keyframes`
+  0%   { box-shadow: 0 0 0 0 var(--color-accent); }
+  100% { box-shadow: 0 0 0 10px transparent; }
+`;
+const buttonBump = keyframes`
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.04); }
+  100% { transform: scale(1); }
+`;
+
+function FoundButton({ isFound, onToggle }) {
+  // Animate only on a fresh "found" (not when a found pin's popup opens).
+  const [celebrate, setCelebrate] = useState(0);
+  const click = () => {
+    if (!isFound) {
+      setCelebrate(n => n + 1);
+      try { navigator.vibrate?.(12); } catch { /* unsupported */ }
+    }
+    onToggle();
+  };
+  const anim = isFound && celebrate > 0;
+
+  return (
+    <Button
+      key={anim ? `found-${celebrate}` : 'idle'}
+      size="sm" w="100%" mt={3}
+      aria-pressed={isFound}
+      variant={isFound ? 'solid' : 'outline'}
+      bg={isFound ? 'var(--color-accent)' : 'transparent'}
+      color={isFound ? 'white' : 'var(--color-text-primary)'}
+      borderColor={isFound ? 'var(--color-accent)' : 'var(--color-border)'}
+      _hover={{ bg: isFound ? 'var(--color-accent-hover)' : 'var(--color-bg-hover)' }}
+      transition="background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease"
+      title={isFound ? 'Found. Click to unmark' : 'Mark as found'}
+      onClick={click}
+      leftIcon={
+        <Box
+          as="span" display="inline-flex" alignItems="center" justifyContent="center"
+          w="18px" h="18px" borderRadius="full"
+          border="2px solid" borderColor={isFound ? 'white' : 'var(--color-text-muted)'}
+          bg={isFound ? 'whiteAlpha.300' : 'transparent'}
+          transition="border-color 0.2s ease, background-color 0.2s ease"
+        >
+          {isFound && (
+            <Box as={FiCheck} boxSize="12px" strokeWidth={3.5}
+              animation={anim ? `${checkPop} 0.35s cubic-bezier(.2,.9,.3,1.4)` : undefined} />
+          )}
+        </Box>
+      }
+      sx={{
+        animation: anim ? `${buttonBump} 0.3s ease-out, ${ringPulse} 0.6s ease-out` : undefined,
+        '@media (prefers-reduced-motion: reduce)': { animation: 'none', '& *': { animation: 'none !important' } },
+      }}
+    >
+      {isFound ? 'Found' : 'Mark found'}
+    </Button>
   );
 }
 
@@ -221,7 +290,7 @@ export function PinPopupContent({
           }}
         />
       ) : note ? (
-        <Box sx={markdownSx} maxH="40vh" overflowY="auto">
+        <Box className="pin-note" sx={markdownSx} maxH="40vh" overflowY="auto">
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} urlTransform={safeUrl}>
             {note}
           </ReactMarkdown>
@@ -239,49 +308,40 @@ export function PinPopupContent({
       )}
 
       {/* Found */}
-      {trackable && (
-        <Button
-          size="sm" w="100%" mt={3}
-          leftIcon={<FiCheck />}
-          variant={isFound ? 'solid' : 'outline'}
-          bg={isFound ? 'var(--color-accent)' : 'transparent'}
-          color={isFound ? 'white' : 'var(--color-text-primary)'}
-          borderColor="var(--color-border)"
-          _hover={{ bg: isFound ? 'var(--color-accent-hover)' : 'var(--color-bg-hover)' }}
-          title={isFound ? 'Found, click to unmark' : 'Mark as found'}
-          onClick={() => onToggleFound?.(pin)}
-        >
-          {isFound ? 'Found ✓' : 'Mark found'}
-        </Button>
-      )}
+      {trackable && <FoundButton key={pin.id} isFound={isFound} onToggle={() => onToggleFound?.(pin)} />}
 
-      {/* Track progress for this pin type (unlocked only) */}
-      {!isLocked && (
-        <Flex as="label" align="center" justify="space-between" gap={2} mt={3} cursor="pointer">
-          <Text fontSize="0.75rem" color="var(--color-text-muted)">Track progress for this type</Text>
-          <Switch size="sm" isChecked={trackable} onChange={() => onToggleTrackable?.(pin)} />
-        </Flex>
-      )}
-
-      {/* Actions */}
+      {/* Actions: icon-only, labels in tooltips and aria-labels */}
       <Flex gap={1} mt={2} pt={2} borderTop="1px solid var(--color-border-subtle)">
         <Tooltip label="Copy link to this pin" hasArrow placement="top" openDelay={400}>
-          <Button size="sm" variant="ghost" flex="1" leftIcon={<FiLink />}
+          <IconButton size="sm" variant="ghost" flex="1" icon={<FiLink />} aria-label="Copy link to this pin"
             color="var(--color-text-muted)" _hover={{ bg: 'var(--color-bg-hover)', color: 'var(--color-text-primary)' }}
-            onClick={() => onCopyLink?.(pin)}>
-            Link
-          </Button>
+            onClick={() => onCopyLink?.(pin)} />
         </Tooltip>
         {!isLocked && (
           <>
             <Tooltip label="Edit pin" hasArrow placement="top" openDelay={400}>
-              <Button size="sm" variant="ghost" flex="1" leftIcon={<FiEdit2 />}
+              <IconButton size="sm" variant="ghost" flex="1" icon={<FiEdit2 />} aria-label="Edit pin"
                 color="var(--color-text-muted)" _hover={{ bg: 'var(--color-bg-hover)', color: 'var(--color-text-primary)' }}
-                onClick={() => onEdit?.(pin)}>
-                Edit
-              </Button>
+                onClick={() => onEdit?.(pin)} />
             </Tooltip>
             <HoldDeleteButton onDelete={() => onDelete?.(pin)} />
+            {/* More: rarely used, per-type settings (unlocked only) */}
+            <Menu isLazy placement="top-end">
+              <MenuButton as={IconButton} size="sm" variant="ghost" flex="1" icon={<FiMoreVertical />}
+                aria-label="More pin actions"
+                color="var(--color-text-muted)" _hover={{ bg: 'var(--color-bg-hover)', color: 'var(--color-text-primary)' }} />
+              <Portal>
+                <MenuList zIndex={1500} fontSize="0.8rem"
+                  bg="var(--color-bg-surface)" borderColor="var(--color-border)">
+                  <MenuItem bg="transparent" _hover={{ bg: 'var(--color-bg-hover)' }}
+                    color="var(--color-text-primary)"
+                    icon={<Box as={FiCheck} visibility={trackable ? 'visible' : 'hidden'} />}
+                    onClick={() => onToggleTrackable?.(pin)}>
+                    Track progress for this type
+                  </MenuItem>
+                </MenuList>
+              </Portal>
+            </Menu>
           </>
         )}
       </Flex>

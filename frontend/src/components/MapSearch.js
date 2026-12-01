@@ -33,7 +33,7 @@ function parseQuery(raw) {
 // Lower is better. A label match beats a note match, a prefix beats a hit
 // anywhere, and the map already open wins ties — jumping across maps should be
 // deliberate, not the default.
-function score(entry, text, activeMapId) {
+function score(entry, text, activeMapId, activeRegionId) {
   const label = (entry.pin.label || '').toLowerCase();
   const note  = (entry.pin.description || '').toLowerCase();
   let s;
@@ -43,7 +43,9 @@ function score(entry, text, activeMapId) {
   else if (entry.typeName.toLowerCase().includes(text)) s = 20;
   else if (note.includes(text)) s = 30;
   else return null;
-  return s + (entry.map.id === activeMapId ? 0 : 1);
+  if (entry.map.id === activeMapId) return s;
+  // Same region (base + floors) beats other maps; without region data, everything else is 1.
+  return s + (activeRegionId != null && entry.regionId === activeRegionId ? 0.5 : 1);
 }
 
 // Category lookup accepting a Map, an array of categories, or an { id: category } object.
@@ -65,12 +67,16 @@ function toCategoryMap(c) {
 //                     (replaces the old `mapDefaults` prop). Supplies each row's
 //                     icon/colour, the `type:` filter and the trackable/found badge.
 //   activeMapId       map currently open (wins ties in ranking)
+//   mapLabelById      optional Map<mapId, label> (mapLabels from mapFloors.mjs): the "where"
+//                     column shows "Base › Floor"; falls back to the map's name
+//   regionIdByMap     optional Map<mapId, baseMapId>: maps in the open map's region rank
+//                     after the open map and before other maps
 //   onSelect          (pin, map, playthroughId) => void
 // Keyboard: Ctrl+K and `/` open the palette (handled by the caller); arrows,
 // Home/End, Enter and Esc work inside it.
 export default function MapSearch({
   isOpen, onClose, playthroughs, mapsByPt, pinsByMap, categoriesById,
-  activeMapId, onSelect,
+  activeMapId, onSelect, mapLabelById, regionIdByMap,
 }) {
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -96,6 +102,7 @@ export default function MapSearch({
             : { color: own.color, icon: own.icon, iconSrc: null };
           out.push({
             pin, map, pt, style, category,
+            regionId: regionIdByMap?.get(map.id) ?? map.id,
             typeName: category ? String(category.label || '') : pinTypeLabel(own.icon),
             trackable: !!category?.trackable,
           });
@@ -103,7 +110,9 @@ export default function MapSearch({
       });
     });
     return out;
-  }, [playthroughs, mapsByPt, pinsByMap, categoriesById]);
+  }, [playthroughs, mapsByPt, pinsByMap, categoriesById, regionIdByMap]);
+
+  const activeRegionId = activeMapId == null ? null : (regionIdByMap?.get(activeMapId) ?? activeMapId);
 
   const { filters, text } = useMemo(() => parseQuery(query), [query]);
 
@@ -112,22 +121,22 @@ export default function MapSearch({
     for (const entry of entries) {
       if (filters.found !== null && !!entry.pin.found !== filters.found) continue;
       if (filters.type && !typeMatches(entry.pin, entry.category, filters.type)) continue;
-      const s = score(entry, text, activeMapId);
+      const s = score(entry, text, activeMapId, activeRegionId);
       if (s === null) continue;
       scored.push({ entry, s });
     }
     scored.sort((a, b) => a.s - b.s || a.entry.pin.id - b.entry.pin.id);
     return scored.slice(0, MAX_RESULTS).map(r => r.entry);
-  }, [entries, filters.found, filters.type, text, activeMapId]);
+  }, [entries, filters.found, filters.type, text, activeMapId, activeRegionId]);
 
   const total = useMemo(() => {
     if (!filters.type && filters.found === null && !text) return entries.length;
     return entries.filter((entry) => {
       if (filters.found !== null && !!entry.pin.found !== filters.found) return false;
       if (filters.type && !typeMatches(entry.pin, entry.category, filters.type)) return false;
-      return score(entry, text, activeMapId) !== null;
+      return score(entry, text, activeMapId, activeRegionId) !== null;
     }).length;
-  }, [entries, filters.found, filters.type, text, activeMapId]);
+  }, [entries, filters.found, filters.type, text, activeMapId, activeRegionId]);
 
   // A fresh query starts at the top; reopening starts clean.
   useEffect(() => { setCursor(0); }, [query]);
@@ -211,7 +220,7 @@ export default function MapSearch({
               </div>
               <div className="map-search-where">
                 <FiMap size={10} style={{ flexShrink: 0 }} />
-                <span>{entry.map.name}</span>
+                <span>{mapLabelById?.get(entry.map.id) ?? entry.map.name}</span>
                 <span className="map-search-pt">{ptSidebarLabel(entry.pt, playthroughs)}</span>
               </div>
             </div>
