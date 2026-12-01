@@ -1,13 +1,11 @@
 // ── Pure map-pin helpers ──────────────────────────────────────────────────────
 // Everything the map page derives from pins that doesn't need React: labels,
-// image refit, the legend and progress. Clustering and culling are left to
-// leaflet.markercluster. Kept free of imports (and JSX) so `node --test` can
+// image refit and legend progress (the legend itself is in mapCategories.mjs).
+// Clustering and culling are left to leaflet.markercluster. Kept free of imports (and JSX) so `node --test` can
 // load it directly; see frontend/test/.
 //
 // Pins carry 0-100 percentage coordinates (`x_percent`, `y_percent`) and a
-// style string `"color:icon"` in `color`, which is also the legend's type key.
-
-export const OTHER_CAT = 'OTHER';
+// style string `"color:icon"` in `color`.
 
 // Same rules as parsePinStyle in constants/pins.js (that file holds JSX, so it
 // can't be imported from here).
@@ -67,72 +65,7 @@ export function refitPins(pins, oldSize, newSize) {
   });
 }
 
-// ── Legend data ───────────────────────────────────────────────────────────────
-// One entry per pin *type* (color:icon): every configured default (even when
-// count is 0) plus any non-default type actually present, tallied for the given
-// pin set. Each entry carries count and "found" (for trackable types).
-export function buildLegend(pins, defaults = []) {
-  const defaultKeys = new Set(defaults.map(d => typeKey(d.color, d.icon)));
-  const tally = new Map(); // key -> { count, found, labels:Map, color, icon }
-  pins.forEach(p => {
-    const s = parseStyle(p.color);
-    const key = typeKey(s.color, s.icon);
-    if (!tally.has(key)) tally.set(key, { count: 0, found: 0, labels: new Map(), color: s.color, icon: s.icon });
-    const t = tally.get(key);
-    t.count++;
-    if (p.found) t.found++;
-    t.labels.set(p.label, (t.labels.get(p.label) || 0) + 1);
-  });
-
-  const entries = [];
-  defaults.forEach(d => {
-    const key = typeKey(d.color, d.icon);
-    const t = tally.get(key);
-    entries.push({
-      key, color: d.color, icon: d.icon,
-      name: d.label,
-      category: (d.category || '').trim() || OTHER_CAT,
-      trackable: !!d.trackable,
-      count: t ? t.count : 0,
-      found: t ? t.found : 0,
-    });
-  });
-  tally.forEach((t, key) => {
-    if (defaultKeys.has(key)) return;
-    let name = ''; let max = -1;
-    t.labels.forEach((n, lbl) => { if (n > max) { max = n; name = lbl; } });
-    entries.push({
-      key, color: t.color, icon: t.icon, name,
-      category: OTHER_CAT, trackable: false,
-      count: t.count, found: 0,
-    });
-  });
-  return entries;
-}
-
-// Legend entries grouped by category, filtered by a search query (matched
-// against the type name and the category). Category order is first appearance
-// in the defaults, OTHER always last; empty groups are dropped.
-export function groupLegend(entries, defaults = [], query = '') {
-  const catOrder = [];
-  defaults.forEach(d => {
-    const c = (d.category || '').trim() || OTHER_CAT;
-    if (c !== OTHER_CAT && !catOrder.includes(c)) catOrder.push(c);
-  });
-  catOrder.push(OTHER_CAT);
-
-  const q = query.trim().toLowerCase();
-  return catOrder
-    .map(cat => ({
-      category: cat,
-      rows: entries.filter(e =>
-        e.category === cat &&
-        (!q || (e.name || '').toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
-      ),
-    }))
-    .filter(g => g.rows.length > 0);
-}
-
+// ── Legend progress ───────────────────────────────────────────────────────────
 // Found / total over the trackable entries, plus a whole percentage
 // (0 when there is nothing to track).
 export function legendProgress(entries) {
@@ -151,19 +84,4 @@ export function visibilityState(keys, hidden) {
   for (const k of keys) if (!hidden.has(k)) shown++;
   if (shown === 0) return 'none';
   return shown === keys.length ? 'all' : 'some';
-}
-
-// ── Toggle "trackable" for a pin type ─────────────────────────────────────────
-// Flips `trackable` on the Map Defaults entry matching `pin`'s type (color+icon).
-// With no matching entry, appends one (trackable on) labelled `label`. Returns
-// a new array in the shape the Settings page stores; the input isn't mutated.
-export function toggleTrackable(defaults, pin, label = '') {
-  const list = Array.isArray(defaults) ? defaults : [];
-  const key = pinTypeKey(pin);
-  const idx = list.findIndex(d => typeKey(d.color, d.icon) === key);
-  if (idx >= 0) {
-    return list.map((d, i) => (i === idx ? { ...d, trackable: !d.trackable } : d));
-  }
-  const { color, icon } = parseStyle(pin.color);
-  return [...list, { icon, color, label, category: '', trackable: true, minZoom: 0 }];
 }

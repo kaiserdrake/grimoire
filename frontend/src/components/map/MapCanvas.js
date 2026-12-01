@@ -20,12 +20,13 @@
  *                   `grimoire:mapView:<gameId>` screen-offset camera, converted.
  *   mapId           Active map id. Changing mapId or imageUrl builds a fresh map.
  *   imageUrl        Absolute image URL (plain cross-origin <img>, no crossOrigin).
- *   pins            Pins of this map: {id, x_percent, y_percent, color ("color:icon"),
+ *   pins            Pins of this map, decorated (decoratePins): {id, x_percent, y_percent, color ("color:icon"),
+ *                  legendKey, categoryId, iconSrc,
  *                   found, label, displayLabel?}. displayLabel (else label) is the
  *                   hover label, inserted with textContent.
- *   hiddenKeys      Set of hidden "color:icon" types.
+ *   hiddenKeys      Set of hidden legend keys (`c:<id>` / `u:<color:icon>`).
  *   hideFound       Hide pins with `found`.
- *   minZoomByKey    Map "color:icon" → min zoom percent (0 = always). The open pin
+ *   minZoomByKey    Map legend key → min zoom percent (minZoomByCategory) (0 = always). The open pin
  *                   is exempt.
  *   markerPrefs     {size, scaleWithMap, cluster} (as the page's marker prefs).
  *   openPinId       Highlighted pin; kept out of clusters; its popup is shown.

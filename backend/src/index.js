@@ -8,9 +8,15 @@ import fetch from 'node-fetch';
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
-import { query } from './db.js';
+import { query, withTransaction } from './db.js';
 import { safeFetch, SafeFetchError } from './safeFetch.js';
 import { finalizeUploadedFile } from './uploadSniff.js';
+import { checkIconImage, ICON_MAX_BYTES } from './uploadCheck.js';
+import {
+  parseId, validateCategoryInput, styleString, iconAttachmentId, resolvePinCategoryUpdate,
+  MAP_CATEGORY_DDL, backfillMapCategories, reconcileCategoryStyles, restyleCategoryPins,
+  adoptUncategorisedPins, selectCategories, isValidPinStyle,
+} from './mapCategories.js';
 import { isAuthenticated, isAdmin, requireSession, optionalBearer, generateApiToken } from './auth.js';
 
 dotenv.config();
@@ -92,7 +98,14 @@ app.use(cookieParser());
 
 // ── STATIC FILE SERVING ───────────────────────────────────────────────────────
 // Serves uploaded files at /uploads/games/{gameId}/{set}/{filename}
-app.use('/uploads', optionalBearer, express.static(UPLOADS_ROOT));
+// nosniff + CSP sandbox: a file opened as a document (e.g. an .html/.svg stored by an older upload)
+// can't run scripts. Neither header affects <img> loads, so images still render cross-origin.
+app.use('/uploads', optionalBearer, express.static(UPLOADS_ROOT, {
+  setHeaders: (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+  },
+}));
 
 // ── HEALTH ────────────────────────────────────────────────────────────────────
 app.get('/api/health', async (req, res) => {
@@ -1414,6 +1427,18 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
         fs.unlink(checked.filePath, () => {});
         return res.status(413).json({ message: `Storage quota exceeded. You have ${formatBytes(remaining)} remaining.` });
       }
+      // ── icons set: stricter limits (2 MiB, 2048 px) on top of the general content check ──
+      if (set === 'icons') {
+        const check = req.file.size > ICON_MAX_BYTES
+          ? { ok: false, status: 413, message: 'Icon is too large (max 2 MB).' }
+          : checkIconImage(fs.readFileSync(checked.filePath));
+        if (!check.ok) {
+          fs.unlink(checked.filePath, () => {});
+          uploadedPath = null;
+          return res.status(check.status).json({ message: check.message });
+        }
+      }
+      // ── end icons block ──
       const url = `/uploads/games/${gameId}/${set}/${checked.filename}`;
       const result = await query(
         `INSERT INTO game_attachments (game_id, user_id, set_type, filename, original_name, mime_type, file_path, url, source, file_size)
@@ -1432,12 +1457,21 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
     // SSRF-safe: public hosts only, pinned connection, size/time caps, sniffed image type.
     let fetched;
     try {
-      fetched = await safeFetch(sourceUrl, { accept: 'image', maxBytes: UPLOAD_MAX_BYTES });
+      fetched = await safeFetch(sourceUrl, { accept: 'image', maxBytes: set === 'icons' ? ICON_MAX_BYTES : UPLOAD_MAX_BYTES });
     } catch (err) {
       if (err instanceof SafeFetchError) return res.status(422).json({ message: err.message });
       throw err;
     }
-    const { buffer, contentType } = fetched;
+    let { buffer, contentType } = fetched;
+    // ── icons set: dimension/type check on the fetched bytes ──
+    let iconExt = null;
+    if (set === 'icons') {
+      const check = checkIconImage(buffer);
+      if (!check.ok) return res.status(check.status).json({ message: check.message });
+      contentType = check.mime;
+      iconExt = check.ext;
+    }
+    // ── end icons block ──
     const fileSize = buffer.byteLength;
 
     const remaining = await checkQuota(fileSize);
@@ -1446,7 +1480,7 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
     }
 
     const extMap = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
-    const ext = extMap[contentType.split(';')[0].trim()] || '.jpg';
+    const ext = iconExt || extMap[contentType.split(';')[0].trim()] || '.jpg';
     const filename = `${crypto.randomUUID()}${ext}`;
     const dir = path.join(UPLOADS_ROOT, 'games', String(gameId), set);
     fs.mkdirSync(dir, { recursive: true });
@@ -1501,6 +1535,19 @@ app.delete('/api/attachments/:attachmentId', isAuthenticated, async (req, res) =
       }
     }
 
+    // Icons set: blocked while a map pin type uses the image as its icon
+    if (att.set_type === 'icons') {
+      const used = await query(
+        `SELECT 1 FROM map_categories WHERE user_id=$1 AND game_id=$2 AND icon = 'att:' || $3::text LIMIT 1`,
+        [userId, att.game_id, att.id]
+      );
+      if (used.rows.length > 0) {
+        return res.status(409).json({
+          message: "This image is the icon of a map pin type. Change that type's icon first.",
+        });
+      }
+    }
+
     await query('DELETE FROM game_attachments WHERE id=$1', [attachmentId]);
     fs.unlink(att.file_path, (err) => {
       if (err) console.error(`Failed to delete file ${att.file_path}:`, err);
@@ -1517,6 +1564,8 @@ app.delete('/api/attachments/:attachmentId', isAuthenticated, async (req, res) =
 // its URL appears nowhere a page could still show it: any of the user's notes,
 // map pins, games, bulletin posts or settings. Rows are matched as whole-row text
 // so a column added later is covered too. Preset icons ('icons') are left alone.
+// NOTE: if 'icons' is ever included here, map_categories.icon = 'att:' || a.id must become a
+// NOT EXISTS: that reference holds an id, not a URL, so the strpos(... a.url) checks can't see it.
 const UNUSED_ATTACHMENT_WHERE = `
   a.game_id = $1 AND a.user_id = $2 AND a.set_type IN ('notes', 'maps')
   AND NOT EXISTS (SELECT 1 FROM game_maps m WHERE m.attachment_id = a.id)
@@ -1769,6 +1818,30 @@ app.get('/api/maps/:mapId/pins', isAuthenticated, async (req, res) => {
   }
 });
 
+// All pins of a game's maps in one request (same row shape as the per-map list).
+app.get('/api/games/:gameId/map-pins', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  if (gameId === null) return res.status(404).json({ message: 'Game not found.' });
+  try {
+    const game = await query('SELECT id FROM games WHERE id=$1 AND user_id=$2', [gameId, req.user.id]);
+    if (game.rows.length === 0) return res.status(404).json({ message: 'Game not found.' });
+    const result = await query(
+      `SELECT p.* FROM map_pins p JOIN game_maps m ON m.id = p.map_id
+        WHERE m.game_id = $1 AND m.user_id = $2 ORDER BY p.map_id, p.created_at`,
+      [gameId, req.user.id]
+    );
+    res.json(result.rows);
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// Loads a pin type for a pin write: must belong to the user and the map's game.
+async function loadPinCategory(categoryId, userId, gameId) {
+  const r = await query('SELECT * FROM map_categories WHERE id=$1 AND user_id=$2 AND game_id=$3', [categoryId, userId, gameId]);
+  return r.rows[0] || null;
+}
+
 app.post('/api/maps/:mapId/pins', isAuthenticated, async (req, res) => {
   const { mapId } = req.params;
   const { x_percent, y_percent, label, description, color } = req.body;
@@ -1777,11 +1850,22 @@ app.post('/api/maps/:mapId/pins', isAuthenticated, async (req, res) => {
     return res.status(400).json({ message: 'x_percent, y_percent, and label are required.' });
   }
   try {
-    const mapCheck = await query('SELECT id FROM game_maps WHERE id=$1 AND user_id=$2', [mapId, userId]);
+    const mapCheck = await query('SELECT id, game_id FROM game_maps WHERE id=$1 AND user_id=$2', [mapId, userId]);
     if (mapCheck.rows.length === 0) return res.status(404).json({ message: 'Map not found.' });
+    // Optional pin type: colour is derived from it (the client's colour is ignored).
+    let categoryId = null;
+    if (color != null && !isValidPinStyle(color)) return res.status(400).json({ message: 'Unknown pin color.' });
+    let pinColor = color || 'blue';
+    if (req.body.category_id != null) {
+      const cid = typeof req.body.category_id === 'number' ? parseId(req.body.category_id) : null;
+      const cat = cid === null ? null : await loadPinCategory(cid, userId, mapCheck.rows[0].game_id);
+      if (!cat) return res.status(400).json({ message: 'Unknown pin type.' });
+      categoryId = cat.id;
+      pinColor = styleString(cat);
+    }
     const result = await query(
-      'INSERT INTO map_pins (map_id, x_percent, y_percent, label, description, color) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
-      [mapId, x_percent, y_percent, label, description || null, color || 'blue']
+      'INSERT INTO map_pins (map_id, x_percent, y_percent, label, description, color, category_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+      [mapId, x_percent, y_percent, label, description || null, pinColor, categoryId]
     );
     await query('UPDATE game_maps SET updated_at=NOW() WHERE id=$1', [mapId]);
     res.status(201).json(result.rows[0]);
@@ -1795,12 +1879,32 @@ app.put('/api/maps/:mapId/pins/:pinId', isAuthenticated, async (req, res) => {
   const { label, description, color, x_percent, y_percent, found } = req.body;
   const userId = req.user.id;
   try {
-    const mapCheck = await query('SELECT id FROM game_maps WHERE id=$1 AND user_id=$2', [mapId, userId]);
+    const mapCheck = await query('SELECT id, game_id FROM game_maps WHERE id=$1 AND user_id=$2', [mapId, userId]);
     if (mapCheck.rows.length === 0) return res.status(404).json({ message: 'Map not found.' });
 
+    // Pin type: key absent keeps it, null un-links, an id sets it. A categorised pin's colour is
+    // always derived from its type (the client's colour is ignored).
+    const cur = await query('SELECT category_id, color FROM map_pins WHERE id=$1 AND map_id=$2', [pinId, mapId]);
+    if (cur.rows.length === 0) return res.status(404).json({ message: 'Pin not found.' });
+    const hasKey = Object.prototype.hasOwnProperty.call(req.body, 'category_id');
+    const plan = resolvePinCategoryUpdate(hasKey, req.body.category_id, cur.rows[0].category_id);
+    if (!plan.ok) return res.status(400).json({ message: plan.error });
+    if (color != null && color !== cur.rows[0].color && !isValidPinStyle(color)) return res.status(400).json({ message: 'Unknown pin color.' });
+    let pinColor = color || 'blue';
+    if (plan.categoryId !== null) {
+      const cat = await loadPinCategory(plan.categoryId, userId, mapCheck.rows[0].game_id);
+      if (!cat) {
+        if (plan.action === 'set') return res.status(400).json({ message: 'Unknown pin type.' });
+        // 'keep' and the type vanished concurrently: treat as uncategorised
+        plan.categoryId = null;
+      } else {
+        pinColor = styleString(cat);
+      }
+    }
+
     // Build SET clause dynamically so partial updates work
-    const fields = ['label=$1', 'description=$2', 'color=$3'];
-    const values = [label, description || null, color || 'blue'];
+    const fields = ['label=$1', 'description=$2', 'color=$3', 'category_id=$4'];
+    const values = [label, description || null, pinColor, plan.categoryId];
 
     if (x_percent != null) { fields.push(`x_percent=$${values.length + 1}`); values.push(x_percent); }
     if (y_percent != null) { fields.push(`y_percent=$${values.length + 1}`); values.push(y_percent); }
@@ -1829,6 +1933,177 @@ app.delete('/api/maps/:mapId/pins/:pinId', isAuthenticated, async (req, res) => 
     if (result.rows.length === 0) return res.status(404).json({ message: 'Pin not found.' });
     await query('UPDATE game_maps SET updated_at=NOW() WHERE id=$1', [mapId]);
     res.json({ message: 'Pin deleted.' });
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// ── MAP PIN TYPES (categories) ────────────────────────────────────────────────
+const MAX_CATEGORIES_PER_GAME = 200;
+
+async function ownedGame(gameId, userId) {
+  if (gameId === null) return false;
+  const r = await query('SELECT id FROM games WHERE id=$1 AND user_id=$2', [gameId, userId]);
+  return r.rows.length > 0;
+}
+
+// An 'att:<id>' icon must be an image of this user's `icons` set for this game.
+async function iconAttachmentOk(icon, userId, gameId) {
+  const attId = iconAttachmentId(icon);
+  if (attId === null) return true;
+  const r = await query(
+    "SELECT 1 FROM game_attachments WHERE id=$1 AND user_id=$2 AND game_id=$3 AND set_type='icons'",
+    [attId, userId, gameId]
+  );
+  return r.rows.length > 0;
+}
+
+app.get('/api/games/:gameId/map-categories', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  try {
+    if (!(await ownedGame(gameId, req.user.id))) return res.status(404).json({ message: 'Game not found.' });
+    res.json(await selectCategories({ query }, { userId: req.user.id, gameId }));
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.post('/api/games/:gameId/map-categories', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  const userId = req.user.id;
+  try {
+    if (!(await ownedGame(gameId, userId))) return res.status(404).json({ message: 'Game not found.' });
+    const v = validateCategoryInput(req.body);
+    if (!v.ok) return res.status(400).json({ message: v.errors.join(' '), errors: v.errors });
+    const c = v.value;
+    if (!(await iconAttachmentOk(c.icon, userId, gameId))) {
+      return res.status(400).json({ message: 'Icon image not found in this game\'s icons.' });
+    }
+    const id = await withTransaction(async (client) => {
+      // Serialise concurrent creates for one game so the cap and sort_order hold.
+      await client.query('SELECT id FROM games WHERE id=$1 FOR UPDATE', [gameId]);
+      const cnt = await client.query(
+        'SELECT COUNT(*)::int AS n, COALESCE(MAX(sort_order), 0)::int AS m FROM map_categories WHERE user_id=$1 AND game_id=$2',
+        [userId, gameId]
+      );
+      if (cnt.rows[0].n >= MAX_CATEGORIES_PER_GAME) return null;
+      const ins = await client.query(
+        `INSERT INTO map_categories (user_id, game_id, label, group_name, color, icon, trackable, min_zoom, sort_order)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [userId, gameId, c.label, c.group_name, c.color, c.icon, c.trackable, c.min_zoom, cnt.rows[0].m + 1]
+      );
+      return ins.rows[0].id;
+    });
+    if (id === null) {
+      return res.status(409).json({ message: `A game can have at most ${MAX_CATEGORIES_PER_GAME} pin types.` });
+    }
+    const rows = await selectCategories({ query }, { userId, gameId, id });
+    res.status(201).json(rows[0]);
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// Declared before /:id routes is unnecessary (different path shapes), but kept near its siblings.
+app.put('/api/games/:gameId/map-categories/order', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  const userId = req.user.id;
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || ids.length > 500 || !ids.every((i) => parseId(i) !== null && typeof i === 'number')) {
+    return res.status(400).json({ message: 'ids must be an array of up to 500 integers.' });
+  }
+  try {
+    if (!(await ownedGame(gameId, userId))) return res.status(404).json({ message: 'Game not found.' });
+    await withTransaction(async (client) => {
+      const cur = await client.query(
+        'SELECT id FROM map_categories WHERE user_id=$1 AND game_id=$2 ORDER BY sort_order, id FOR UPDATE',
+        [userId, gameId]
+      );
+      const owned = new Set(cur.rows.map((r) => r.id));
+      const seen = new Set();
+      const ordered = [];
+      for (const i of ids) if (owned.has(i) && !seen.has(i)) { seen.add(i); ordered.push(i); }
+      for (const r of cur.rows) if (!seen.has(r.id)) ordered.push(r.id);
+      if (ordered.length > 0) {
+        await client.query(
+          `UPDATE map_categories c SET sort_order = o.ord
+             FROM unnest($1::int[]) WITH ORDINALITY AS o(id, ord)
+            WHERE c.id = o.id AND c.user_id = $2 AND c.game_id = $3`,
+          [ordered, userId, gameId]
+        );
+      }
+    });
+    res.json(await selectCategories({ query }, { userId, gameId }));
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.patch('/api/map-categories/:id', isAuthenticated, async (req, res) => {
+  const id = parseId(req.params.id);
+  const userId = req.user.id;
+  if (id === null) return res.status(404).json({ message: 'Pin type not found.' });
+  const v = validateCategoryInput(req.body, { partial: true });
+  if (!v.ok) return res.status(400).json({ message: v.errors.join(' '), errors: v.errors });
+  try {
+    const cur = await query('SELECT id, game_id FROM map_categories WHERE id=$1 AND user_id=$2', [id, userId]);
+    if (cur.rows.length === 0) return res.status(404).json({ message: 'Pin type not found.' });
+    const gameId = cur.rows[0].game_id;
+    if (v.value.icon !== undefined && !(await iconAttachmentOk(v.value.icon, userId, gameId))) {
+      return res.status(400).json({ message: 'Icon image not found in this game\'s icons.' });
+    }
+    const keys = Object.keys(v.value); // validated allowlist, safe as column names
+    const sets = keys.map((k, i) => `${k}=$${i + 1}`);
+    const vals = keys.map((k) => v.value[k]);
+    const found = await withTransaction(async (client) => {
+      const upd = await client.query(
+        `UPDATE map_categories SET ${sets.join(', ')} WHERE id=$${keys.length + 1} AND user_id=$${keys.length + 2} RETURNING *`,
+        [...vals, id, userId]
+      );
+      if (upd.rows.length === 0) return false;
+      if (v.value.color !== undefined || v.value.icon !== undefined) {
+        await restyleCategoryPins(client, id, styleString(upd.rows[0]));
+      }
+      return true;
+    });
+    if (!found) return res.status(404).json({ message: 'Pin type not found.' });
+    const rows = await selectCategories({ query }, { userId, gameId, id });
+    res.json(rows[0]);
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.delete('/api/map-categories/:id', isAuthenticated, async (req, res) => {
+  const id = parseId(req.params.id);
+  const userId = req.user.id;
+  if (id === null) return res.status(404).json({ message: 'Pin type not found.' });
+  try {
+    const out = await withTransaction(async (client) => {
+      const cnt = await client.query(
+        `SELECT COUNT(p.id)::int AS n FROM map_categories c LEFT JOIN map_pins p ON p.category_id = c.id
+          WHERE c.id=$1 AND c.user_id=$2 GROUP BY c.id`,
+        [id, userId]
+      );
+      if (cnt.rows.length === 0) return null;
+      await client.query('DELETE FROM map_categories WHERE id=$1 AND user_id=$2', [id, userId]);
+      return cnt.rows[0].n;
+    });
+    if (out === null) return res.status(404).json({ message: 'Pin type not found.' });
+    res.json({ uncategorised: out });
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.post('/api/map-categories/:id/adopt', isAuthenticated, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (id === null) return res.status(404).json({ message: 'Pin type not found.' });
+  try {
+    const r = await adoptUncategorisedPins({ query }, { userId: req.user.id, categoryId: id });
+    if (r.notFound) return res.status(404).json({ message: 'Pin type not found.' });
+    if (r.imageIcon) return res.status(400).json({ message: 'Pins can\'t be adopted into a type with an image icon.' });
+    res.json({ adopted: r.adopted });
   } catch {
     res.status(500).json({ message: 'Server error.' });
   }
@@ -1994,6 +2269,23 @@ async function runMigrations() {
       expires_at    TIMESTAMPTZ
     )`);
   await query(`CREATE INDEX IF NOT EXISTS api_tokens_user_id_idx ON api_tokens(user_id)`);
+
+  // Map pin types (categories): DDL is fatal on error like the rest; backfill and reconcile are not.
+  for (const sql of MAP_CATEGORY_DDL) await query(sql);
+  try {
+    const r = await withTransaction((client) => backfillMapCategories(client));
+    if (!r.skipped) {
+      console.log(`map categories backfill: ${r.categories} types, ${r.pinsLinked} pins linked, ${r.entriesSkipped} entries skipped`);
+    }
+  } catch (err) {
+    console.error('map categories backfill failed, will retry on next start:', err.message);
+  }
+  try {
+    const n = await reconcileCategoryStyles({ query });
+    if (n) console.log(`map categories: ${n} pins un-linked (colour changed outside a type)`);
+  } catch (err) {
+    console.error('map categories reconcile failed:', err.message);
+  }
 }
 
 runMigrations()
