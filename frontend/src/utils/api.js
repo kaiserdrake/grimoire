@@ -174,6 +174,14 @@ export const api = {
     set: (key, value)  => apiFetch(`/api/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }) }),
   },
 
+  // API tokens (session-only; the app itself never sends Bearer)
+  tokens: {
+    list:   ()     => apiFetch('/api/tokens'),
+    // data = { name, scope: 'read'|'write', expiresInDays: 30|90|365|null }
+    create: (data) => apiFetch('/api/tokens', { method: 'POST', body: JSON.stringify(data) }),
+    revoke: (id)   => apiFetch(`/api/tokens/${id}`, { method: 'DELETE' }),
+  },
+
   // Bulletin board
   bulletin: {
     list:       ()       => apiFetch('/api/bulletin'),
