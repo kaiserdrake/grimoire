@@ -6,6 +6,7 @@ import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
   Tabs, TabList, Tab, TabPanels, TabPanel, Input, FormControl, FormLabel,
   ModalFooter, VStack,
+  Popover, PopoverTrigger, PopoverContent, PopoverBody, Portal,
 } from '@chakra-ui/react';
 import { ChevronRightIcon, ChevronDownIcon } from '@chakra-ui/icons';
 import { FiSave, FiPlus, FiTrash2, FiFileText, FiFolder, FiHelpCircle, FiBold, FiItalic, FiCode, FiList, FiMinus, FiImage, FiUpload, FiLink, FiGrid, FiEye, FiEdit3, FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCamera, FiCopy, FiCheckSquare, FiColumns, FiPlusSquare, FiSidebar, FiCheckCircle } from 'react-icons/fi';
@@ -25,6 +26,7 @@ import GameTabBar from '@/components/GameTabBar';
 import CameraCapture, { captureCameraFrame } from '@/components/CameraCapture';
 import { useAuth } from '@/context/AuthContext';
 import { api, getApiBase } from '@/utils/api';
+import { copyText } from '@/utils/clipboard';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useLastVisited } from '@/context/LastVisitedContext';
 import { useTabState } from '@/context/TabStateContext';
@@ -920,6 +922,21 @@ export default function NotesPage({ params }) {
     try { return JSON.parse(localStorage.getItem('grimoire:notesLocked') || '{}') || {}; }
     catch { return {}; }
   });
+  // Phones are for reading: every note opens locked (rendered) there unless it was
+  // unlocked on this device during this visit. Not persisted, so a reload reads again.
+  const [isMobile] = useState(() =>
+    typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches);
+  const [mobileUnlocked, setMobileUnlocked] = useState({});
+  // File browser starts collapsed. Desktop remembers the last choice; phones always
+  // start collapsed and fold it away again after a file is picked.
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    if (typeof window === 'undefined' || isMobile) return false;
+    try { return localStorage.getItem('grimoire:notesSidebarOpen') === '1'; } catch { return false; }
+  });
+  const toggleSidebar = () => setSidebarOpen((open) => {
+    if (!isMobile) { try { localStorage.setItem('grimoire:notesSidebarOpen', open ? '0' : '1'); } catch {} }
+    return !open;
+  });
   // How an unlocked note is edited: 'split' (markdown editor beside the preview) or
   // 'render' (edit blocks in place in the preview). Global, not per file.
   const [editMode, setEditMode]             = useState(() => {
@@ -970,7 +987,7 @@ export default function NotesPage({ params }) {
   // editor/preview layout doesn't flash between modes before content arrives.
   const isPresentMode = isLoadingFile
     ? isPresentModeRef.current
-    : !!(activeFileId != null && lockedFiles[activeFileId]);
+    : !!(activeFileId != null && (lockedFiles[activeFileId] || (isMobile && !mobileUnlocked[activeFileId])));
   if (!isLoadingFile) isPresentModeRef.current = isPresentMode;
   const isRenderEdit = !isPresentMode && editMode === 'render';
   editBlockRef.current = editBlock;
@@ -985,6 +1002,17 @@ export default function NotesPage({ params }) {
 
   const toggleLocked = () => {
     if (activeFileId == null) return;
+    if (isMobile) {
+      // Unlocking also drops a saved lock; locking just returns to the mobile default.
+      const unlocking = isPresentMode;
+      setMobileUnlocked((prev) => {
+        const next = { ...prev };
+        if (unlocking) next[activeFileId] = true;
+        else delete next[activeFileId];
+        return next;
+      });
+      if (!unlocking || !lockedFiles[activeFileId]) return;
+    }
     setLockedFiles((prev) => {
       const next = { ...prev };
       if (next[activeFileId]) delete next[activeFileId];
@@ -1569,9 +1597,9 @@ export default function NotesPage({ params }) {
         const params = new URLSearchParams(window.location.search);
         params.set('heading', id);
         const url = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
-        navigator.clipboard?.writeText(url)
-          .then(() => toast({ title: 'Section link copied', status: 'success', duration: 1500 }))
-          .catch(() => {});
+        copyText(url).then((ok) => toast(ok
+          ? { title: 'Section link copied', status: 'success', duration: 1500 }
+          : { title: 'Could not copy the link', description: url, status: 'error', duration: 6000, isClosable: true }));
       };
       return (
         <Tag {...props} className="notes-heading-anchor">
@@ -1651,17 +1679,18 @@ export default function NotesPage({ params }) {
     <>
       <Navbar />
       <GameTabBar gameId={id} ptId={activePtId || initialPtId} hasPlaythroughs={loading || playthroughs.length > 0} />
-      <div className="notes-workspace">
+      {/* With no note open the file browser is the only way in, so it stays visible. */}
+      <div className={`notes-workspace${!loading && (sidebarOpen || !activeFileId) ? '' : ' notes-sidebar-collapsed'}`}>
 
         {/* ── Left: Sidebar ── */}
-        {loading ? null : (
+        {loading || !(sidebarOpen || !activeFileId) ? null : (
           <Sidebar
             game={game}
             playthroughs={playthroughs}
             filesByPt={sortedFilesByPt}
             activePtId={activePtId}
             activeFileId={activeFileId}
-            onSelectFile={openFile}
+            onSelectFile={(ptId, fileId) => { if (isMobile) setSidebarOpen(false); return openFile(ptId, fileId); }}
             onNewFile={handleNewFile}
             onDeleteFile={handleDeleteFile}
             onRenameFile={handleRenameFile}
@@ -1684,8 +1713,14 @@ export default function NotesPage({ params }) {
           ) : activeFileId ? (
             <>
               <div className="notes-editor-topbar">
-              <HStack spacing={1}>
-                <FiFileText size={12} style={{ color: 'var(--color-text-muted)' }} />
+              <HStack spacing={1} minW={0} flex={1}>
+                <Tooltip label={sidebarOpen ? 'Hide files' : 'Show files'} openDelay={400}>
+                  <IconButton icon={<FiSidebar size={13} />} size="xs" variant="ghost"
+                    aria-label={sidebarOpen ? 'Hide files' : 'Show files'} aria-pressed={sidebarOpen}
+                    onClick={toggleSidebar}
+                    style={{ color: sidebarOpen ? 'var(--color-accent)' : 'var(--color-text-muted)', flexShrink: 0 }} />
+                </Tooltip>
+                <FiFileText size={12} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
                 {renamingTopbar ? (
                   <RenameInput
                     value={activeFile?.title ?? 'Untitled'}
@@ -1697,7 +1732,7 @@ export default function NotesPage({ params }) {
                   />
                 ) : (
                   <Text
-                    fontSize="xs"
+                    fontSize="xs" noOfLines={1} minW={0}
                     style={{ color: 'var(--color-text-muted)', cursor: 'default' }}
                     title="Double-click to rename"
                     onDoubleClick={() => setRenamingTopbar(true)}
@@ -1706,17 +1741,47 @@ export default function NotesPage({ params }) {
                   </Text>
                 )}
                 </HStack>
-                <HStack spacing={2}>
-                  {previewZoom !== 100 && (
-                    <button className="notes-zoom-reset" onClick={() => setPreviewZoom(100)}>Reset</button>
+                <HStack spacing={2} flexShrink={0}>
+                  {isMobile ? (
+                    // Phones: the slider lives in a popover behind a compact "100%" button.
+                    <Popover placement="bottom-end" isLazy>
+                      <PopoverTrigger>
+                        <button className="notes-zoom-reset notes-zoom-button" aria-label="Zoom">
+                          <FiSearch size={11} /> {previewZoom}%
+                        </button>
+                      </PopoverTrigger>
+                      <Portal>
+                        <PopoverContent w="220px" bg="var(--color-bg-surface)" borderColor="var(--color-border)">
+                          <PopoverBody>
+                            <HStack spacing={2}>
+                              <input
+                                type="range" min={100} max={300} step={10}
+                                value={previewZoom}
+                                onChange={e => setPreviewZoom(Number(e.target.value))}
+                                className="notes-zoom-slider" style={{ flex: 1 }}
+                              />
+                              <span className="notes-zoom-label">{previewZoom}%</span>
+                              <button className="notes-zoom-reset" onClick={() => setPreviewZoom(100)}
+                                disabled={previewZoom === 100}>Reset</button>
+                            </HStack>
+                          </PopoverBody>
+                        </PopoverContent>
+                      </Portal>
+                    </Popover>
+                  ) : (
+                    <>
+                      {previewZoom !== 100 && (
+                        <button className="notes-zoom-reset" onClick={() => setPreviewZoom(100)}>Reset</button>
+                      )}
+                      <input
+                        type="range" min={100} max={300} step={10}
+                        value={previewZoom}
+                        onChange={e => setPreviewZoom(Number(e.target.value))}
+                        className="notes-zoom-slider"
+                      />
+                      <span className="notes-zoom-label">{previewZoom}%</span>
+                    </>
                   )}
-                  <input
-                    type="range" min={100} max={300} step={10}
-                    value={previewZoom}
-                    onChange={e => setPreviewZoom(Number(e.target.value))}
-                    className="notes-zoom-slider"
-                  />
-                  <span className="notes-zoom-label">{previewZoom}%</span>
                   {!isPresentMode && saving && (
                     <HStack spacing={1}>
                       <Spinner size="xs" style={{ color: 'var(--color-accent)' }} />
@@ -1762,12 +1827,11 @@ export default function NotesPage({ params }) {
                         onClick={async () => {
                           const base = await getApiBase();
                           const url = `${base}/api/note-files/${activeFileId}/raw`;
-                          try {
-                            await navigator.clipboard.writeText(url);
-                            toast({ title: 'URL copied', status: 'success', duration: 2000, isClosable: true });
-                          } catch {
-                            toast({ title: 'Copy failed', status: 'error', duration: 2000, isClosable: true });
-                          }
+                          const ok = await copyText(url);
+                          toast(ok
+                            ? { title: 'URL copied', status: 'success', duration: 2000, isClosable: true }
+                            // Show the URL so it can still be copied by hand.
+                            : { title: 'Could not copy the URL', description: url, status: 'error', duration: 8000, isClosable: true });
                         }}
                       />
                     </Tooltip>

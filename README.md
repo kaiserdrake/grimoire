@@ -139,8 +139,8 @@ INIT: Database initialization complete!
 
 | Service  | URL                    |
 |----------|------------------------|
-| Frontend | http://localhost:8089  |
-| Backend  | http://localhost:3001  |
+| Frontend | http://localhost:8087  |
+| Backend  | http://localhost:3002  |
 
 Sign in with the `ADMIN_NAME` and `ADMIN_PASSWORD` you set in `.env`.
 
@@ -440,6 +440,7 @@ Tokens are for server-side callers. Browser-only apps on other sites are not sup
 | `GRIMOIRE_DATA_PATH` | ✅ | Host path where PostgreSQL data and uploads are persisted |
 | `NODE_ENV` | ✅ | `development` or `production` |
 | `API_PUBLIC_URL` | ❌ | Public URL of the backend. Set this when behind a reverse proxy. Auto-detected if unset. |
+| `CORS_ORIGINS` | ❌ | Extra frontend origins the backend accepts, comma-separated (e.g. `http://<tailscale-host>:8087` to use the dev stack from a phone). Adds to the built-in list. |
 
 ---
 

@@ -10,7 +10,7 @@ import {
   Tooltip,
 } from '@chakra-ui/react';
 import { ChevronDownIcon, ChevronRightIcon } from '@chakra-ui/icons';
-import { FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiLink, FiEdit2, FiFileText, FiCamera, FiImage, FiCheck, FiList, FiMaximize, FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders } from 'react-icons/fi';
+import { FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiLink, FiEdit2, FiFileText, FiCamera, FiImage, FiCheck, FiList, FiMaximize, FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar, FiLock, FiUnlock } from 'react-icons/fi';
 import { TbMapPin, TbRoute } from 'react-icons/tb';
 import Navbar from '@/components/Navbar';
 import { useAuth } from '@/context/AuthContext';
@@ -26,6 +26,7 @@ import MapSearch from '@/components/MapSearch';
 import { api, getApiBase } from '@/utils/api';
 import { useRouter } from 'next/navigation';
 import { ptSidebarLabel } from '@/utils/playthroughs';
+import { copyText } from '@/utils/clipboard';
 import {
   PIN_COLORS, PIN_TYPES, parsePinStyle, encodePinStyle, PinIcon,
 } from '@/constants/pins';
@@ -817,6 +818,25 @@ export default function MapPage({ params }) {
   // ── Tool mode: 'none' | 'pin' | 'path' ────────────────────────────────────
   const [toolMode, setToolMode] = useState('none');
 
+  // ── Phones: view first ──────────────────────────────────────────────────────
+  // On a phone the map opens locked: no adding, editing, moving or deleting pins,
+  // only viewing, marking found and copying links. Unlock is per visit (not saved).
+  const [isMobile] = useState(() =>
+    typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches);
+  const [mobileUnlocked, setMobileUnlocked] = useState(false);
+  const isLocked = isMobile && !mobileUnlocked;
+
+  // Sidebar (maps + legend) starts collapsed. Desktop remembers the last choice;
+  // phones always start collapsed and fold it away after a map or pin is picked.
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    if (typeof window === 'undefined' || isMobile) return false;
+    try { return localStorage.getItem('grimoire:mapSidebarOpen') === '1'; } catch { return false; }
+  });
+  const toggleSidebar = () => setSidebarOpen((open) => {
+    if (!isMobile) { try { localStorage.setItem('grimoire:mapSidebarOpen', open ? '0' : '1'); } catch {} }
+    return !open;
+  });
+
   // ── Find-a-marker palette ───────────────────────────────────────────────────
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -1247,7 +1267,7 @@ export default function MapPage({ params }) {
 
   // ── Right-click anywhere on the map to add a pin (no tool mode needed) ───────
   const handleMapContextMenu = (e) => {
-    if (!imgRef.current || !activeMap) return;
+    if (!imgRef.current || !activeMap || isLocked) return;
     const rect = imgRef.current.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width)  * 100;
     const y = ((e.clientY - rect.top)  / rect.height) * 100;
@@ -1337,24 +1357,7 @@ export default function MapPage({ params }) {
     const cam = { x: pin.x_percent, y: pin.y_percent, scale: Math.max(view?.scale ?? 1, 1) };
     const link = `${window.location.origin}${window.location.pathname}?${params}${encodeCamera(cam)}`;
 
-    let ok = false;
-    try {
-      await navigator.clipboard.writeText(link);
-      ok = true;
-    } catch {
-      // navigator.clipboard needs a secure context, which a self-hosted install
-      // reached over plain http on a LAN does not have. Fall back to the old way.
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = link;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch { /* reported below */ }
-    }
+    const ok = await copyText(link);
     toast(ok
       ? { title: 'Link copied', status: 'success', duration: 1500 }
       : { title: 'Could not copy the link', description: link, status: 'error', duration: 6000 });
@@ -1761,10 +1764,11 @@ export default function MapPage({ params }) {
       <GameTabBar gameId={id} ptId={activePtId || initialPtId} hasPlaythroughs={loading || playthroughs.length > 0} />
       <RecentDrawer isOpen={recentOpen} onToggle={() => setRecentOpen(o => !o)} />
 
-      <div className="notes-workspace map-workspace">
+      {/* With no map open the sidebar is the only way in, so it stays visible. */}
+      <div className={`notes-workspace map-workspace${!loading && (sidebarOpen || !activeMap) ? '' : ' notes-sidebar-collapsed'}`}>
 
         {/* ── Left: collapsible Maps + Legend sidebar ── */}
-        {loading ? null : (
+        {loading || !(sidebarOpen || !activeMap) ? null : (
           <div className="map-sidebar">
 
             {/* MAPS section — playthrough → map tree */}
@@ -1783,8 +1787,8 @@ export default function MapPage({ params }) {
                     pinsByMap={pinsByMap}
                     activeMapId={activeMap?.id}
                     activePinId={activePinId}
-                    onSelectMap={selectMap}
-                    onSelectPin={handleSelectPin}
+                    onSelectMap={(...args) => { if (isMobile) setSidebarOpen(false); return selectMap(...args); }}
+                    onSelectPin={(...args) => { if (isMobile) setSidebarOpen(false); return handleSelectPin(...args); }}
                     onNewMap={(ptId) => setNewMapPtId(ptId)}
                     onDeleteMap={handleDeleteMap}
                     initialPtId={initialPtId}
@@ -1871,15 +1875,24 @@ export default function MapPage({ params }) {
             <>
               {/* Topbar */}
               <div className="notes-editor-topbar">
-                <HStack spacing={2}>
-                  <FiMap size={12} style={{ color: 'var(--color-text-muted)' }} />
-                  <Text fontSize="xs" style={{ color: 'var(--color-text-muted)' }}>
+                <HStack spacing={2} minW={0} flex={1}>
+                  {activeMap && (
+                    <Tooltip label={sidebarOpen ? 'Hide maps & legend' : 'Show maps & legend'} hasArrow placement="bottom" openDelay={300}>
+                      <IconButton icon={<FiSidebar size={13} />} size="xs" variant="ghost"
+                        aria-label={sidebarOpen ? 'Hide maps and legend' : 'Show maps and legend'} aria-pressed={sidebarOpen}
+                        onClick={toggleSidebar}
+                        style={{ color: sidebarOpen ? 'var(--color-accent)' : 'var(--color-text-muted)', flexShrink: 0 }} />
+                    </Tooltip>
+                  )}
+                  <FiMap size={12} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
+                  <Text fontSize="xs" noOfLines={1} minW={0} style={{ color: 'var(--color-text-muted)' }}>
                     {activeMap?.name ?? 'No map selected'}
                   </Text>
 
                   {/* Quick access toolbar — inline after filename */}
                   {activeMap && (
-                    <HStack spacing={1} ml={1}>
+                    <HStack spacing={1} ml={1} flexShrink={0}>
+                      {!isLocked && (<>
                       <Tooltip label={toolMode === 'pin' ? 'Cancel Pin' : 'Add Pin'} hasArrow placement="bottom" openDelay={300}>
                         <IconButton
                           icon={<TbMapPin size={15} />}
@@ -1906,6 +1919,7 @@ export default function MapPage({ params }) {
                           }}
                         />
                       </Tooltip>
+                      </>)}
 
                       {/* Find a marker anywhere in this game */}
                       <Tooltip label="Find a pin (Ctrl+K)" hasArrow placement="bottom" openDelay={300}>
@@ -1922,6 +1936,72 @@ export default function MapPage({ params }) {
                         />
                       </Tooltip>
 
+                      {isMobile ? (
+                        // Phones: pinch zooms; the buttons live behind one compact "%" button.
+                        <Popover placement="bottom-end" isLazy>
+                          <PopoverTrigger>
+                            <button className="map-zoom-level" aria-label="Zoom" disabled={!view}
+                              style={{ border: '1px solid var(--color-border)', borderRadius: '4px', height: '24px' }}>
+                              {view ? `${Math.round(view.scale * 100)}%` : '—'}
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverContent className="map-marker-popover" width="auto">
+                            <PopoverBody>
+                              <HStack spacing={1}>
+                      <div className="map-zoom-controls">
+                        <Tooltip label="Zoom out" hasArrow placement="bottom" openDelay={300}>
+                          <button
+                            className="map-zoom-btn"
+                            aria-label="Zoom out"
+                            onClick={zoomOut}
+                            disabled={!view || view.scale <= minScale}
+                          >
+                            <FiZoomOut size={13} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip label="Zoom to 100%" hasArrow placement="bottom" openDelay={300}>
+                          <button
+                            className="map-zoom-level"
+                            aria-label="Zoom to actual size"
+                            onClick={() => zoomTo(1)}
+                            disabled={!view}
+                          >
+                            {view ? `${Math.round(view.scale * 100)}%` : '—'}
+                          </button>
+                        </Tooltip>
+                        <Tooltip label="Zoom in" hasArrow placement="bottom" openDelay={300}>
+                          <button
+                            className="map-zoom-btn"
+                            aria-label="Zoom in"
+                            onClick={zoomIn}
+                            disabled={!view || view.scale >= maxScale}
+                          >
+                            <FiZoomIn size={13} />
+                          </button>
+                        </Tooltip>
+                      </div>
+
+                      {/* Fit the whole map into the canvas */}
+                      <Tooltip label="Fit to screen" hasArrow placement="bottom" openDelay={300}>
+                        <IconButton
+                          icon={<FiMaximize size={14} />}
+                          size="xs"
+                          aria-label="Fit to screen"
+                          onClick={fitToView}
+                          style={{
+                            background: 'var(--color-bg-subtle)',
+                            color: 'var(--color-text-secondary)',
+                            border: '1px solid var(--color-border)',
+                          }}
+                        />
+                      </Tooltip>
+
+                              </HStack>
+                            </PopoverBody>
+                          </PopoverContent>
+                        </Popover>
+                      ) : (
+                        <>
                       {/* Camera controls — zoom out / level / zoom in */}
                       <div className="map-zoom-controls">
                         <Tooltip label="Zoom out" hasArrow placement="bottom" openDelay={300}>
@@ -1970,6 +2050,9 @@ export default function MapPage({ params }) {
                           }}
                         />
                       </Tooltip>
+
+                        </>
+                      )}
 
                       {/* Jump to the next marker still to be found */}
                       <Tooltip
@@ -2062,6 +2145,7 @@ export default function MapPage({ params }) {
                       </Tooltip>
 
                       {/* Update map image — keeps pins & data */}
+                      {!isLocked && (
                       <Tooltip label="Update image" hasArrow placement="bottom" openDelay={300}>
                         <IconButton
                           icon={<FiImage size={14} />}
@@ -2075,6 +2159,25 @@ export default function MapPage({ params }) {
                           }}
                         />
                       </Tooltip>
+                      )}
+
+                      {/* Phones only: unlock to edit pins, lock to go back to viewing */}
+                      {isMobile && (
+                        <IconButton
+                          icon={isLocked ? <FiUnlock size={14} /> : <FiLock size={14} />}
+                          size="xs"
+                          aria-label={isLocked ? 'Unlock to edit pins' : 'Lock (view only)'}
+                          onClick={() => {
+                            if (!isLocked) { setToolMode('none'); setPendingPin(null); setShowPinModal(false); setPathWaypoints([]); }
+                            setMobileUnlocked(isLocked);
+                          }}
+                          style={{
+                            background: isLocked ? 'var(--color-bg-subtle)' : 'var(--color-accent-subtle)',
+                            color: isLocked ? 'var(--color-text-secondary)' : 'var(--color-accent)',
+                            border: '1px solid var(--color-border)',
+                          }}
+                        />
+                      )}
 
                     </HStack>
                   )}
@@ -2326,7 +2429,7 @@ export default function MapPage({ params }) {
                         const isTrackable = trackableKeys.has(typeKey(pinColor, pinIcon));
                         const isFound = !!pin.found;
                         // Draggable in pin tool mode, or when this pin is the selected one.
-                        const isDraggable = toolMode === 'pin' || isHovered;
+                        const isDraggable = !isLocked && (toolMode === 'pin' || isHovered);
                         return (
                           <div
                             key={pin.id}
@@ -2481,6 +2584,7 @@ export default function MapPage({ params }) {
                                         <FiLink size={10} />
                                       </button>
                                     </Tooltip>
+                                    {!isLocked && (<>
                                     <Tooltip label="Edit" hasArrow placement="top" openDelay={400}>
                                       <button
                                         onClick={(e) => { e.stopPropagation(); openEditPin(pin); }}
@@ -2498,6 +2602,7 @@ export default function MapPage({ params }) {
                                       </button>
                                     </Tooltip>
                                     <HoldToDelete onDelete={() => handleDeletePin(pin.id)} inMap />
+                                    </>)}
                                   </div>
                                 </div>
                                 {/* Arrow */}

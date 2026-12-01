@@ -17,6 +17,7 @@ import remarkFrontmatter from 'remark-frontmatter';
 import rehypeRaw from 'rehype-raw';
 import { makeRemarkMetaPlugin } from '@/utils/metaBlocks';
 import { makeRemarkFrontmatterPlugin } from '@/utils/frontmatter';
+import { copyText } from '@/utils/clipboard';
 
 // ── RecentDrawer ───────────────────────────────────────────────────────────────
 // Pull-tab drawer anchored to the bottom-right of the viewport.
@@ -349,7 +350,8 @@ function BulletinReadModal({ post, loading, onClose }) {
 
   const handleCopyLink = () => {
     const url = `${window.location.origin}/#bulletin-${post.id}`;
-    navigator.clipboard.writeText(url).then(() => {
+    copyText(url).then((ok) => {
+      if (!ok) return;
 
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
