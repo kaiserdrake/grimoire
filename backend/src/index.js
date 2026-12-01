@@ -67,7 +67,9 @@ app.use((req, res, next) => {
     'http://localhost:3000',
     'http://127.0.0.1:3000',
     'http://grimoire-frontend:3000',
-    'http://grimoire.laeradsphere.com'
+    'http://grimoire.laeradsphere.com',
+    // Extra origins per environment, e.g. the dev frontend over Tailscale.
+    ...(process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean),
   ];
   const origin = req.headers.origin;
   if (allowedOrigins.includes(origin)) {
