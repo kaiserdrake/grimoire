@@ -12,6 +12,7 @@ import { FiSun, FiMoon } from 'react-icons/fi';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { api } from '@/utils/api';
+import ApiTokensSection from '@/components/ApiTokensSection';
 
 import { DEFAULT_PLATFORMS } from '@/constants/platforms';
 
@@ -319,6 +320,9 @@ export default function SettingsModal({ isOpen, onClose }) {
                 </Button>
               </HStack>
             </div>
+
+            {/* ── API Tokens ── */}
+            <ApiTokensSection isOpen={isOpen} />
 
             {/* ── Change Password ── */}
             <div className="settings-section">
