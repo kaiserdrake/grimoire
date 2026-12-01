@@ -412,11 +412,86 @@ Tokens are for server-side callers. Browser-only apps on other sites are not sup
 
 ---
 
+## Interactive Maps
+
+Upload a game map image, then place pins on it. Open a game, expand a playthrough under **Maps** in the sidebar, and pick a map. The viewer uses [Leaflet](https://leafletjs.com/) 1.9.4 with [leaflet.markercluster](https://github.com/Leaflet/Leaflet.markercluster) 1.5.3.
+
+### Moving around
+
+- Drag to pan. Zoom with the mouse wheel, the **+** / **−** buttons, or a pinch on a phone. Double-click zooms in while no tool is active.
+- When you zoom out, nearby markers group into a count bubble. Click a bubble to zoom into it. The marker settings popover has the marker size, **Scale with the map**, and **Group crowded markers** (on by default).
+- The address bar tracks the map, the selected pin and the camera, as `?map=<id>&pin=<id>#x,y,scale`. The centre is in percent of the image, and `scale` 1 is 100%. Paste the link into a note or open it on another device to return to the same spot.
+
+### Legend and filters
+
+The legend lists every pin type, grouped by category. The categories come from **Map Defaults** in the game's Settings. On desktop the legend sits in the sidebar (toggle it with `L`). On phones it opens from the **Filters** button.
+
+- Click a type to hide or show it. Click a category header to hide or show the whole group.
+- **only** (or Alt-click a type) shows just that type. Click it again to restore what was shown before.
+- **Show all** and **Hide all** set every type at once.
+- **Hide found** (`H`) hides the markers you have marked as found.
+- The search box filters the list. **Map** or **Playthrough** chooses which counts the legend shows.
+- Types with **Track** turned on in Map Defaults show `found/total` on each row, and a progress bar sits at the top of the legend.
+- Tracking is per pin type (color + icon). Switch it on from an unlocked pin's popup (**Track progress for this type**), or manage it under Settings → Map Defaults. The legend's **Manage pin types** link goes there.
+
+### Pin popups
+
+- On desktop, click a pin to open its popup. It shows the label, the description (markdown), **Mark found** for tracked types, **Copy link**, **Edit** and a hold-to-delete button.
+- On a phone, the same content opens as a bottom sheet.
+- Phones open the map **locked**: you can view pins, mark them found and copy links, but adding, editing, moving and deleting are off. Edit and Delete are hidden, and so is note editing. Use the lock button in the toolbar to unlock for this visit. The lock is not saved.
+
+### Adding and moving pins
+
+Adding and moving need the map unlocked. Click **Add Pin** in the toolbar to enter pin mode. A bar of category chips appears. The chips come from Map Defaults.
+
+- **Quick-add:** pick a category chip, then click the map. The pin is created at once, with that type's label. A 5-second **Undo** toast follows.
+- **Full dialog:** pick **None (ask)**, or hold Shift and click with a chip selected. The pin dialog opens for the label, description, type and colour.
+- **Right-click** the map, or **long-press** on a phone, to add a pin at that spot. This opens the pin dialog and works outside pin mode.
+- In pin mode, click an existing pin to edit it.
+- **Drag a pin** to move it. This works in pin mode, and for the pin whose popup is open.
+
+### Keyboard shortcuts
+
+Press `?` on the map page to see this list in the app. Shortcuts are ignored while you type in a field or a dialog is open. `Ctrl+K` (or `Cmd+K`) works anywhere on the page.
+
+| Key | Action |
+|---|---|
+| `W` `A` `S` `D` or arrow keys | Pan the map (hold Shift for bigger steps) |
+| `+` / `-` (also `=` / `_`) | Zoom in / out |
+| `1` | Zoom to 100% (outside pin mode) |
+| `F` | Fit the map to the view |
+| `C` | Frame all visible pins |
+| `N` / `P` | Next / previous pin |
+| `U` | Jump to the next unfound pin |
+| `H` | Hide / show found pins |
+| `/` or `Ctrl+K` | Find a pin |
+| `Q` | Pin mode (toggle) |
+| `1` to `9` | Pick a quick-add category, in the chip bar's order (in pin mode; the digits don't zoom there) |
+| `0` | Pick **None (ask)** (in pin mode) |
+| Shift + click | Add a pin and open its details (in pin mode) |
+| Right-click / long-press | Add a pin here (unlocked only) |
+| `L` | Show / hide the sidebar |
+| `Esc` | Leave pin mode, or else close the open pin popup |
+| `?` | Show the shortcut help |
+
+### Running the map tests
+
+The map's pure helpers have unit tests in `frontend/test/`. From the `frontend` folder:
+
+```bash
+cd frontend
+npm test
+```
+
+This runs `node --test test/*.test.mjs`.
+
+---
+
 ## Tech Stack
 
 | Layer     | Technology                              |
 |-----------|-----------------------------------------|
-| Frontend  | Next.js 14, Chakra UI v2, React 18      |
+| Frontend  | Next.js 14, Chakra UI v2, React 18, Leaflet 1.9 (maps) |
 | Backend   | Express.js (Node 18, ESM)              |
 | Database  | PostgreSQL 15                           |
 | Auth      | JWT via HttpOnly cookies, per-user Bearer API tokens |
