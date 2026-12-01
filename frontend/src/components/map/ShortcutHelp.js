@@ -7,7 +7,6 @@
 //
 // `MAP_SHORTCUTS` is exported so the README / other views can list the same set.
 // Keep it in sync with the key handler in app/game/[id]/[ptId]/map/page.js.
-// Floor keys ([ and ]) are left out until floors exist (Phase 3).
 
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
@@ -23,6 +22,7 @@ export const MAP_SHORTCUTS = [
       { keys: [['1']], desc: 'Zoom to 100% (outside pin mode)' },
       { keys: [['F']], desc: 'Fit the map to the view' },
       { keys: [['C']], desc: 'Frame all visible pins' },
+      { keys: [['['], [']']], desc: 'Previous / next floor (PageUp / PageDown also work)' },
     ],
   },
   {

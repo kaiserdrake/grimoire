@@ -422,6 +422,21 @@ Upload a game map image, then place pins on it. Open a game, expand a playthroug
 - When you zoom out, nearby markers group into a count bubble. Click a bubble to zoom into it. The marker settings popover has the marker size, **Scale with the map**, and **Group crowded markers** (on by default).
 - The address bar tracks the map, the selected pin and the camera, as `?map=<id>&pin=<id>#x,y,scale`. The centre is in percent of the image, and `scale` 1 is 100%. Paste the link into a note or open it on another device to return to the same spot.
 
+### Floors and map names
+
+A map can be a **floor** of a base map in the same playthrough, for example the levels of a dungeon. Floors go one level deep: a floor can't have floors, and a map that has floors can't become a floor. A base can have up to 50 floors. The sidebar lists floors under their base.
+
+On the open map's row, the **…** menu (unlocked only) has:
+
+- On a base map: **Rename…**, **Add floor…**, and **Make floor of…** (greyed out while the map has floors).
+- On a floor: **Rename…**, **Move up** / **Move down**, **Move to another base…** and **Make separate map**.
+
+Pins stay with their map when a map becomes a floor, moves or is detached. Deleting a base keeps its floors as separate maps. Only the base's own pins are deleted.
+
+The floor switcher sits at the right edge of the map whenever the open map's region has two or more maps. Each floor shows its count of unfound pins for trackable types. On phones it is a small pill at the bottom right that opens a menu of the floors. Press `[` / `]` (or PageUp / PageDown) to go to the previous or next floor. The view stays on the same spot when both floor images have the same shape (aspect ratio within 1%). Otherwise the map fits the view.
+
+Search and the top bar show floors as **Base › Floor**.
+
 ### Legend and filters
 
 The legend lists every pin type, grouped by its **group** name. Pins without a type are listed last, under **Uncategorised**. The types come from **Map pin types** in the game's Settings. On desktop the legend sits in the sidebar (toggle it with `L`). On phones it opens from the **Filters** button.
@@ -430,9 +445,9 @@ The legend lists every pin type, grouped by its **group** name. Pins without a t
 - **only** (or Alt-click a type) shows just that type. Click it again to restore what was shown before.
 - **Show all** and **Hide all** set every type at once.
 - **Hide found** (`H`) hides the markers you have marked as found.
-- The search box filters the list. **Map** or **Playthrough** chooses which counts the legend shows.
+- The search box filters the list. **Map**, **Region** or **Playthrough** chooses which counts the legend shows. **Region** counts the base map and its floors together. It appears only on a map with floors, or on one of its floors.
 - Types with **Track** turned on show `found/total` on each row, and a progress bar sits at the top of the legend.
-- Tracking is per pin type. Switch it on from an unlocked pin's popup (**Track progress for this type**), or in Settings → Map pin types. The legend's **Manage pin types** link goes there.
+- Tracking is per pin type. Switch it on from an unlocked pin's popup (the **…** menu, **Track progress for this type**), or in Settings → Map pin types. The legend's **Manage pin types** link goes there.
 
 ### Pin types in Settings
 
@@ -455,7 +470,7 @@ A game can have up to 200 types. Types are shared by all of the game's playthrou
 
 - On desktop, click a pin to open its popup. It shows the label, the description (markdown), **Mark found** for tracked types, **Copy link**, **Edit** and a hold-to-delete button.
 - On a phone, the same content opens as a bottom sheet.
-- **Track progress for this type**: if the pin has a type, the switch turns tracking on or off for that type. If the pin is Uncategorised, the switch links it to the type with the same colour and icon (or creates one), then turns tracking on.
+- **Track progress for this type** (in the popup's **…** menu): if the pin has a type, it turns tracking on or off for that type. If the pin is Uncategorised, it links it to the type with the same colour and icon (or creates one), then turns tracking on.
 - Phones open the map **locked**: you can view pins, mark them found and copy links, but adding, editing, moving and deleting are off. Edit and Delete are hidden, and so is note editing. Use the lock button in the toolbar to unlock for this visit. The lock is not saved.
 
 ### Adding and moving pins
@@ -479,6 +494,7 @@ Press `?` on the map page to see this list in the app. Shortcuts are ignored whi
 | `1` | Zoom to 100% (outside pin mode) |
 | `F` | Fit the map to the view |
 | `C` | Frame all visible pins |
+| `[` / `]` or PageUp / PageDown | Previous / next floor |
 | `N` / `P` | Next / previous pin |
 | `U` | Jump to the next unfound pin |
 | `H` | Hide / show found pins |

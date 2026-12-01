@@ -168,10 +168,14 @@ const createTables = async () => {
       user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       attachment_id  INTEGER REFERENCES game_attachments(id) ON DELETE SET NULL,
       name           TEXT NOT NULL,
+      parent_map_id  INTEGER REFERENCES game_maps(id) ON DELETE SET NULL,
+      layer_order    INTEGER NOT NULL DEFAULT 0,
       created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT game_maps_parent_not_self CHECK (parent_map_id IS NULL OR parent_map_id <> id)
     );
   `);
+  await query('CREATE INDEX IF NOT EXISTS game_maps_parent_idx ON game_maps(parent_map_id) WHERE parent_map_id IS NOT NULL;');
 
   // Map pin types (mirrors MAP_CATEGORY_DDL in src/mapCategories.js; created before map_pins for the FK).
   await query(`

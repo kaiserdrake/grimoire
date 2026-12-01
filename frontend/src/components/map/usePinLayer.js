@@ -305,7 +305,15 @@ export function usePinLayer(map, o) {
     });
 
     if (layers.clustered) {
-      if (toRemove.length) group().removeLayers(toRemove);
+      if (toRemove.length) {
+        const g = group();
+        g.removeLayers(toRemove);
+        // markercluster 1.5.3's bulk removeLayers (unlike removeLayer) leaves its
+        // dragstart/move/dragend handlers on the markers. A marker moved to the open
+        // layer and then dragged would be re-added to the cluster group behind our
+        // back, and vanish when its popup closes. Unbind them here.
+        if (g._childMarkerEventHandlers) toRemove.forEach(m => m.off(g._childMarkerEventHandlers, g));
+      }
       if (toAdd.length) group().addLayers(toAdd);
     } else {
       toRemove.forEach(m => group().removeLayer(m));

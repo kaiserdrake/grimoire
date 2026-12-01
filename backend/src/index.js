@@ -17,6 +17,7 @@ import {
   MAP_CATEGORY_DDL, backfillMapCategories, reconcileCategoryStyles, restyleCategoryPins,
   adoptUncategorisedPins, selectCategories, isValidPinStyle,
 } from './mapCategories.js';
+import { MAP_FLOOR_DDL, validateLayerInput, moveMapLayer } from './mapFloors.js';
 import { isAuthenticated, isAdmin, requireSession, optionalBearer, generateApiToken } from './auth.js';
 
 dotenv.config();
@@ -1386,6 +1387,11 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
   if (!['maps', 'notes', 'icons'].includes(req.params.set)) {
     return res.status(400).json({ message: "set must be 'maps', 'notes' or 'icons'." });
   }
+  // gameId goes into the upload directory path (multer destination) before the ownership
+  // check, and Express decodes %2F in params: only plain ids reach the filesystem.
+  if (!/^[1-9]\d{0,9}$/.test(req.params.gameId)) {
+    return res.status(404).json({ message: 'Game not found.' });
+  }
   next();
 }, upload.single('file'), async (req, res) => {
   const { gameId, set } = req.params;
@@ -1627,7 +1633,7 @@ app.get('/api/playthroughs/:ptId/maps', isAuthenticated, async (req, res) => {
     if (ptCheck.rows.length === 0) return res.status(404).json({ message: 'Playthrough not found.' });
 
     const result = await query(
-      `SELECT m.id, m.name, m.created_at, m.updated_at, a.url AS image_url, a.mime_type AS image_mime
+      `SELECT m.id, m.name, m.parent_map_id, m.layer_order, m.created_at, m.updated_at, a.url AS image_url, a.mime_type AS image_mime
        FROM game_maps m
        LEFT JOIN game_attachments a ON a.id = m.attachment_id
        WHERE m.playthrough_id=$1 AND m.user_id=$2
@@ -1668,7 +1674,7 @@ app.post('/api/playthroughs/:ptId/maps', isAuthenticated, async (req, res) => {
     const result = await query(
       `INSERT INTO game_maps (game_id, playthrough_id, user_id, attachment_id, name)
        VALUES ($1,$2,$3,$4,$5)
-       RETURNING id, name, created_at, updated_at`,
+       RETURNING id, name, parent_map_id, layer_order, created_at, updated_at`,
       [game_id, ptId, userId, attachment_id, name]
     );
 
@@ -1683,15 +1689,39 @@ app.post('/api/playthroughs/:ptId/maps', isAuthenticated, async (req, res) => {
   }
 });
 
-// Update a map's image — swaps the attachment, optionally re-fits pin positions.
-// Body: { attachment_id, pins?: [{ id, x_percent, y_percent }] }
+// Move a map between base/floor roles and reorder floors. Body: { parentId, position? }
+app.patch('/api/maps/:mapId/layer', isAuthenticated, async (req, res) => {
+  const mapId = parseId(req.params.mapId);
+  if (mapId === null) return res.status(404).json({ message: 'Map not found.' });
+  const v = validateLayerInput(req.body);
+  if (!v.ok) return res.status(400).json({ message: v.error });
+  try {
+    const r = await withTransaction((c) => moveMapLayer(c, {
+      userId: req.user.id, mapId, parentId: v.value.parentId, position: v.value.position,
+    }));
+    res.status(r.status).json(r.body);
+  } catch (err) {
+    console.error('Error moving map layer:', err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// Update a map: rename and/or swap its image — swaps the attachment, optionally re-fits pin positions.
+// Body: { name?, attachment_id?, pins?: [{ id, x_percent, y_percent }] } (at least one of name / attachment_id)
 // The old attachment (file + record) is cleaned up when no other map references it.
 app.patch('/api/maps/:mapId', isAuthenticated, async (req, res) => {
   const { mapId } = req.params;
-  const { attachment_id, pins } = req.body;
+  const { attachment_id, pins } = req.body || {};
   const userId = req.user.id;
-  if (!attachment_id) {
-    return res.status(400).json({ message: 'attachment_id is required.' });
+  let newName = null;
+  if (req.body && req.body.name !== undefined) {
+    newName = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    if (newName.length < 1 || newName.length > 100) {
+      return res.status(400).json({ message: 'name must be 1-100 characters.' });
+    }
+  }
+  if (!attachment_id && newName === null) {
+    return res.status(400).json({ message: 'name or attachment_id is required.' });
   }
   try {
     const mapResult = await query(
@@ -1700,6 +1730,11 @@ app.patch('/api/maps/:mapId', isAuthenticated, async (req, res) => {
     );
     if (mapResult.rows.length === 0) return res.status(404).json({ message: 'Map not found.' });
     const { game_id, attachment_id: oldAttachmentId } = mapResult.rows[0];
+
+    if (!attachment_id) {
+      await query('UPDATE game_maps SET name=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3', [newName, mapId, userId]);
+      return res.json({ id: Number(mapId), name: newName });
+    }
 
     // Verify the new attachment belongs to this game and is maps-set
     const attCheck = await query(
@@ -1710,6 +1745,9 @@ app.patch('/api/maps/:mapId', isAuthenticated, async (req, res) => {
       return res.status(404).json({ message: 'Attachment not found or does not belong to this game.' });
     }
 
+    if (newName !== null) {
+      await query('UPDATE game_maps SET name=$1 WHERE id=$2 AND user_id=$3', [newName, mapId, userId]);
+    }
     await query('UPDATE game_maps SET attachment_id=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3', [attachment_id, mapId, userId]);
 
     // Re-fit pins to the new image dimensions (computed client-side)
@@ -1743,6 +1781,7 @@ app.patch('/api/maps/:mapId', isAuthenticated, async (req, res) => {
 
     res.json({
       id: Number(mapId),
+      ...(newName !== null && { name: newName }),
       image_url: attCheck.rows[0].url,
       image_mime: attCheck.rows[0].mime_type,
     });
@@ -1758,7 +1797,7 @@ app.get('/api/maps/:mapId', isAuthenticated, async (req, res) => {
   const userId = req.user.id;
   try {
     const result = await query(
-      `SELECT m.id, m.name, m.game_id, m.playthrough_id, m.created_at, m.updated_at,
+      `SELECT m.id, m.name, m.parent_map_id, m.layer_order, m.game_id, m.playthrough_id, m.created_at, m.updated_at,
               a.url AS image_url, a.mime_type AS image_mime
        FROM game_maps m
        LEFT JOIN game_attachments a ON a.id = m.attachment_id
@@ -2272,6 +2311,7 @@ async function runMigrations() {
 
   // Map pin types (categories): DDL is fatal on error like the rest; backfill and reconcile are not.
   for (const sql of MAP_CATEGORY_DDL) await query(sql);
+  for (const sql of MAP_FLOOR_DDL) await query(sql);
   try {
     const r = await withTransaction((client) => backfillMapCategories(client));
     if (!r.skipped) {
