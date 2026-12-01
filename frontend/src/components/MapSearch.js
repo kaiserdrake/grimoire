@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ModalOverlay, ModalContent, Input, Text } from '@chakra-ui/react';
 import { FiSearch, FiMap, FiCheck } from 'react-icons/fi';
-import { PinIcon, parsePinStyle, pinTypeLabel } from '@/constants/pins';
+import { parsePinStyle, pinTypeLabel } from '@/constants/pins';
 import { ptSidebarLabel } from '@/utils/playthroughs';
+import { typeMatches, iconAttachmentId } from '@/utils/mapCategories.mjs';
+import CategoryIcon from '@/components/map/CategoryIcon';
 
 const MAX_RESULTS = 50;
 
@@ -44,10 +46,30 @@ function score(entry, text, activeMapId) {
   return s + (entry.map.id === activeMapId ? 0 : 1);
 }
 
+// Category lookup accepting a Map, an array of categories, or an { id: category } object.
+function toCategoryMap(c) {
+  if (c instanceof Map) return c;
+  if (Array.isArray(c)) return new Map(c.map(x => [x.id, x]));
+  return new Map(Object.entries(c || {}).map(([k, v]) => [Number(k), v]));
+}
+
 // Find-a-marker palette: searches every pin in the game — not just the open map
 // — and hands the chosen one back for the caller to switch to and fly at.
+//
+// Props:
+//   isOpen, onClose   modal state
+//   playthroughs      playthrough list
+//   mapsByPt          { [ptId]: maps[] }
+//   pinsByMap         { [mapId]: pins[] }
+//   categoriesById    the game's pin types: Map, array or { id: category } object
+//                     (replaces the old `mapDefaults` prop). Supplies each row's
+//                     icon/colour, the `type:` filter and the trackable/found badge.
+//   activeMapId       map currently open (wins ties in ranking)
+//   onSelect          (pin, map, playthroughId) => void
+// Keyboard: Ctrl+K and `/` open the palette (handled by the caller); arrows,
+// Home/End, Enter and Esc work inside it.
 export default function MapSearch({
-  isOpen, onClose, playthroughs, mapsByPt, pinsByMap, mapDefaults,
+  isOpen, onClose, playthroughs, mapsByPt, pinsByMap, categoriesById,
   activeMapId, onSelect,
 }) {
   const [query, setQuery] = useState('');
@@ -55,32 +77,33 @@ export default function MapSearch({
   const listRef = useRef(null);
 
   // Every pin in the game, flattened once with the context each row displays.
-  // Derived from mapDefaults rather than taking the page's trackable Set, whose
-  // identity changes every render and would rebuild this index each time.
   const entries = useMemo(() => {
-    const named = new Map();
-    const trackable = new Set();
-    (mapDefaults || []).forEach((d) => {
-      const key = `${d.color}:${d.icon}`;
-      named.set(key, d.label);
-      if (d.trackable) trackable.add(key);
-    });
+    const cats = toCategoryMap(categoriesById);
     const out = [];
     (playthroughs || []).forEach((pt) => {
       (mapsByPt[pt.id] || []).forEach((map) => {
         (pinsByMap[map.id] || []).forEach((pin) => {
-          const style = parsePinStyle(pin.color);
-          const key = `${style.color}:${style.icon}`;
+          const rawId = pin.category_id ?? pin.categoryId;
+          const category = rawId === null || rawId === undefined || rawId === ''
+            ? null : (cats.get(Number(rawId)) || null);
+          const own = parsePinStyle(pin.color);
+          const style = category
+            ? {
+                color: category.color,
+                icon: category.icon,
+                iconSrc: iconAttachmentId(category.icon) !== null ? (category.icon_src || null) : null,
+              }
+            : { color: own.color, icon: own.icon, iconSrc: null };
           out.push({
-            pin, map, pt, style, key,
-            typeName: named.get(key) || pinTypeLabel(style.icon),
-            trackable: trackable.has(key),
+            pin, map, pt, style, category,
+            typeName: category ? String(category.label || '') : pinTypeLabel(own.icon),
+            trackable: !!category?.trackable,
           });
         });
       });
     });
     return out;
-  }, [playthroughs, mapsByPt, pinsByMap, mapDefaults]);
+  }, [playthroughs, mapsByPt, pinsByMap, categoriesById]);
 
   const { filters, text } = useMemo(() => parseQuery(query), [query]);
 
@@ -88,7 +111,7 @@ export default function MapSearch({
     const scored = [];
     for (const entry of entries) {
       if (filters.found !== null && !!entry.pin.found !== filters.found) continue;
-      if (filters.type && !entry.typeName.toLowerCase().includes(filters.type)) continue;
+      if (filters.type && !typeMatches(entry.pin, entry.category, filters.type)) continue;
       const s = score(entry, text, activeMapId);
       if (s === null) continue;
       scored.push({ entry, s });
@@ -101,7 +124,7 @@ export default function MapSearch({
     if (!filters.type && filters.found === null && !text) return entries.length;
     return entries.filter((entry) => {
       if (filters.found !== null && !!entry.pin.found !== filters.found) return false;
-      if (filters.type && !entry.typeName.toLowerCase().includes(filters.type)) return false;
+      if (filters.type && !typeMatches(entry.pin, entry.category, filters.type)) return false;
       return score(entry, text, activeMapId) !== null;
     }).length;
   }, [entries, filters.found, filters.type, text, activeMapId]);
@@ -173,7 +196,7 @@ export default function MapSearch({
               onClick={() => choose(entry)}
             >
               <div className="map-search-icon">
-                <PinIcon color={entry.style.color} icon={entry.style.icon} size={18} />
+                <CategoryIcon color={entry.style.color} icon={entry.style.icon} iconSrc={entry.style.iconSrc} size={18} />
               </div>
               <div className="map-search-text">
                 <div className="map-search-label">
