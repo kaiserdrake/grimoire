@@ -5,6 +5,9 @@
 
 .map-canvas {
   position: relative;
+  /* Leaflet's panes use z-index 400-800 and would paint over page overlays that
+     sit beside the canvas (floor switcher, hint banner). Contain them. */
+  isolation: isolate;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -174,3 +177,10 @@
 /* Image icon pins (a category's attachment image): coloured disc with the picture inside. */
 .map-pin-body--img { border-radius: 50%; background: var(--pin-ring); padding: 2px; box-sizing: border-box; position: relative; }
 .map-pin-img { width: 100%; height: 100%; object-fit: contain; border-radius: 50%; pointer-events: none; display: block; }
+
+/* Leaflet's stylesheet gives every <p> in a popup a 1.3em top and bottom margin, which
+   outranks Chakra's classes and puts blank lines between the pin title, its category
+   and the note. Zero it, then restore the note's own paragraph spacing. */
+.map-canvas .leaflet-popup-content p { margin: 0; }
+.map-canvas .leaflet-popup-content .pin-note p { margin: 0 0 0.4em; }
+.map-canvas .leaflet-popup-content .pin-note > p:last-child { margin-bottom: 0; }
