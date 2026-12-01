@@ -1387,6 +1387,11 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
   if (!['maps', 'notes', 'icons'].includes(req.params.set)) {
     return res.status(400).json({ message: "set must be 'maps', 'notes' or 'icons'." });
   }
+  // gameId goes into the upload directory path (multer destination) before the ownership
+  // check, and Express decodes %2F in params: only plain ids reach the filesystem.
+  if (!/^[1-9]\d{0,9}$/.test(req.params.gameId)) {
+    return res.status(404).json({ message: 'Game not found.' });
+  }
   next();
 }, upload.single('file'), async (req, res) => {
   const { gameId, set } = req.params;
