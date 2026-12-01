@@ -35,6 +35,7 @@ const createTables = async () => {
   await query('DROP TABLE IF EXISTS playthrough_sessions CASCADE;');
   await query('DROP TABLE IF EXISTS playthroughs CASCADE;');
   await query('DROP TABLE IF EXISTS games CASCADE;');
+  await query('DROP TABLE IF EXISTS api_tokens CASCADE;');
   await query('DROP TABLE IF EXISTS users CASCADE;');
   await query("DROP TYPE IF EXISTS user_role;");
   await query("DROP TYPE IF EXISTS game_tag;");
@@ -195,6 +196,22 @@ const createTables = async () => {
       created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+
+  // ── API tokens ─────────────────────────────────────────────────────────────
+  await query(`
+    CREATE TABLE api_tokens (
+      id            SERIAL PRIMARY KEY,
+      user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name          TEXT NOT NULL,
+      token_hash    CHAR(64) NOT NULL UNIQUE,
+      token_prefix  TEXT NOT NULL,
+      scope         TEXT NOT NULL DEFAULT 'read' CHECK (scope IN ('read','write')),
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_used_at  TIMESTAMPTZ,
+      expires_at    TIMESTAMPTZ
+    );
+  `);
+  await query('CREATE INDEX IF NOT EXISTS api_tokens_user_id_idx ON api_tokens(user_id);');
 
   console.log('INIT: Schema created successfully.');
 };

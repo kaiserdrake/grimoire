@@ -9,7 +9,7 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import { query } from './db.js';
-import { isAuthenticated, isAdmin } from './auth.js';
+import { isAuthenticated, isAdmin, requireSession, optionalBearer, generateApiToken } from './auth.js';
 
 dotenv.config();
 
@@ -85,7 +85,7 @@ app.use(cookieParser());
 
 // ── STATIC FILE SERVING ───────────────────────────────────────────────────────
 // Serves uploaded files at /uploads/games/{gameId}/{set}/{filename}
-app.use('/uploads', express.static(UPLOADS_ROOT));
+app.use('/uploads', optionalBearer, express.static(UPLOADS_ROOT));
 
 // ── HEALTH ────────────────────────────────────────────────────────────────────
 app.get('/api/health', async (req, res) => {
@@ -124,7 +124,7 @@ const getIgdbToken = async (clientId, clientSecret, userId) => {
 };
 
 // ── IGDB CREDENTIALS ──────────────────────────────────────────────────────────
-app.get('/api/igdb/credentials', isAuthenticated, async (req, res) => {
+app.get('/api/igdb/credentials', isAuthenticated, requireSession, async (req, res) => {
   try {
     const result = await query(
       'SELECT igdb_client_id, igdb_client_secret FROM users WHERE id=$1',
@@ -141,7 +141,7 @@ app.get('/api/igdb/credentials', isAuthenticated, async (req, res) => {
   }
 });
 
-app.put('/api/igdb/credentials', isAuthenticated, async (req, res) => {
+app.put('/api/igdb/credentials', isAuthenticated, requireSession, async (req, res) => {
   const { igdb_client_id, igdb_client_secret } = req.body;
   try {
     await query(
@@ -362,7 +362,78 @@ app.post('/api/logout', (req, res) => {
 });
 
 app.get('/api/me', isAuthenticated, (req, res) => {
-  res.json({ user: req.user });
+  res.json({
+    user: req.user,
+    auth: { type: req.auth?.type || 'session', scope: req.auth?.scope || null },
+  });
+});
+
+// ── API TOKENS (session-only) ─────────────────────────────────────────────────
+const MAX_TOKENS_PER_USER = 25;
+const ALLOWED_EXPIRY_DAYS = [30, 90, 365];
+
+app.get('/api/tokens', isAuthenticated, requireSession, async (req, res) => {
+  try {
+    const result = await query(
+      `SELECT id, name, token_prefix, scope, created_at, last_used_at, expires_at
+         FROM api_tokens WHERE user_id=$1 ORDER BY created_at DESC, id DESC`,
+      [req.user.id]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('List tokens error:', err.message);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.post('/api/tokens', isAuthenticated, requireSession, async (req, res) => {
+  const body = req.body || {};
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (name.length < 1 || name.length > 100) {
+    return res.status(400).json({ message: 'Name must be 1-100 characters.' });
+  }
+  const scope = body.scope === undefined ? 'read' : body.scope;
+  if (scope !== 'read' && scope !== 'write') {
+    return res.status(400).json({ message: "Scope must be 'read' or 'write'." });
+  }
+  const days = body.expiresInDays === undefined ? 90 : body.expiresInDays;
+  if (days !== null && !ALLOWED_EXPIRY_DAYS.includes(days)) {
+    return res.status(400).json({ message: 'expiresInDays must be 30, 90, 365 or null.' });
+  }
+  try {
+    const count = await query('SELECT COUNT(*)::int AS n FROM api_tokens WHERE user_id=$1', [req.user.id]);
+    if (count.rows[0].n >= MAX_TOKENS_PER_USER) {
+      return res.status(409).json({ message: `Token limit reached (${MAX_TOKENS_PER_USER}). Revoke one first.` });
+    }
+    const { token, hash, prefix } = generateApiToken();
+    const result = await query(
+      `INSERT INTO api_tokens (user_id, name, token_hash, token_prefix, scope, expires_at)
+       VALUES ($1,$2,$3,$4,$5, CASE WHEN $6::int IS NULL THEN NULL ELSE NOW() + ($6::int * INTERVAL '1 day') END)
+       RETURNING id, name, token_prefix, scope, created_at, expires_at`,
+      [req.user.id, name, hash, prefix, scope, days]
+    );
+    const row = result.rows[0];
+    console.log(`api token created user=${req.user.id} token=${row.id} prefix=${row.token_prefix} scope=${row.scope}`);
+    res.set('Cache-Control', 'no-store');
+    res.status(201).json({ ...row, token });
+  } catch (err) {
+    console.error('Create token error:', err.message);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.delete('/api/tokens/:id', isAuthenticated, requireSession, async (req, res) => {
+  const tokenId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(tokenId)) return res.status(404).json({ message: 'Token not found.' });
+  try {
+    const result = await query('DELETE FROM api_tokens WHERE id=$1 AND user_id=$2', [tokenId, req.user.id]);
+    if (result.rowCount === 0) return res.status(404).json({ message: 'Token not found.' });
+    console.log(`api token revoked user=${req.user.id} token=${tokenId}`);
+    res.json({ message: 'Token revoked.' });
+  } catch (err) {
+    console.error('Revoke token error:', err.message);
+    res.status(500).json({ message: 'Server error.' });
+  }
 });
 
 // ── USERS (admin) ─────────────────────────────────────────────────────────────
@@ -411,7 +482,7 @@ app.delete('/api/users/:id', isAuthenticated, isAdmin, async (req, res) => {
   }
 });
 
-app.patch('/api/users/:id/password', isAuthenticated, async (req, res) => {
+app.patch('/api/users/:id/password', isAuthenticated, requireSession, async (req, res) => {
   const { id } = req.params;
   const { currentPassword, newPassword } = req.body;
   if (req.user.role !== 'Admin' && parseInt(id) !== req.user.id) {
@@ -1143,10 +1214,11 @@ app.get('/api/note-files/:fileId/raw', async (req, res) => {
 // User resolution: the session cookie when present, otherwise ?user=<userName>
 // (users.name is unique; matched exactly first, then case-insensitively).
 // The note file is matched by title: 'README.md' preferred, plain 'README' accepted.
-app.get('/api/focus/readme/raw', async (req, res) => {
+app.get('/api/focus/readme/raw', optionalBearer, async (req, res) => {
   try {
     let userId = null;
-    const token = req.cookies?.token;
+    if (req.auth?.type === 'token') userId = req.user.id;
+    const token = userId == null ? req.cookies?.token : null;
     if (token) {
       try { userId = jwt.verify(token, process.env.JWT_SECRET).id; } catch { /* fall through to ?user= */ }
     }
@@ -1850,7 +1922,7 @@ app.post('/api/bulletin', isAuthenticated, async (req, res) => {
 app.delete('/api/bulletin/:id', isAuthenticated, async (req, res) => {
   const { id } = req.params;
   const userId = req.user.id;
-  const isAdmin = req.user.role === 'Admin';
+  const isAdmin = req.user.role === 'Admin' && req.auth?.type === 'session';
   try {
     const check = await query('SELECT user_id FROM bulletin_posts WHERE id=$1', [id]);
     if (check.rows.length === 0) return res.status(404).json({ message: 'Post not found.' });
@@ -1895,6 +1967,19 @@ async function runMigrations() {
   await query(`ALTER TABLE playthroughs ADD COLUMN IF NOT EXISTS rating REAL NOT NULL DEFAULT 2.0`);
   await query(`ALTER TABLE map_pins ADD COLUMN IF NOT EXISTS found BOOLEAN NOT NULL DEFAULT false`);
   await query(`ALTER TABLE game_maps ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`);
+  await query(`
+    CREATE TABLE IF NOT EXISTS api_tokens (
+      id            SERIAL PRIMARY KEY,
+      user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name          TEXT NOT NULL,
+      token_hash    CHAR(64) NOT NULL UNIQUE,
+      token_prefix  TEXT NOT NULL,
+      scope         TEXT NOT NULL DEFAULT 'read' CHECK (scope IN ('read','write')),
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_used_at  TIMESTAMPTZ,
+      expires_at    TIMESTAMPTZ
+    )`);
+  await query(`CREATE INDEX IF NOT EXISTS api_tokens_user_id_idx ON api_tokens(user_id)`);
 }
 
 runMigrations()

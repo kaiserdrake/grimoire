@@ -334,6 +334,84 @@ Access user management via the **navbar menu → Manage Users** (visible to admi
 
 ---
 
+## API Tokens
+
+Other services and scripts can call Grimoire with a per-user API token instead of the browser session cookie. Tokens are for server-to-server use, such as a cron job, a script or another backend.
+
+### Create a token
+
+1. Sign in and open **Settings**.
+2. Find the **API Tokens** section (below **IGDB Integration**).
+3. Enter a name, choose a scope and an expiry, then click **Create**.
+4. Copy the token right away. It is shown **once**. Grimoire stores only a hash, so it cannot be shown again. If you lose it, revoke it and create a new one.
+
+Tokens start with `grim_`. The list shows the first characters of each token (for example `grim_q3V8xZa…`) so you can match a token to the service that uses it.
+
+Each user can have up to 25 tokens. You can only see and revoke your own tokens.
+
+### Use a token
+
+Send the token in the `Authorization` header as a Bearer token:
+
+```bash
+curl -H "Authorization: Bearer grim_<your-token>" \
+  https://grimoire.example.com/api/games
+```
+
+Replace `https://grimoire.example.com` with your Grimoire backend URL. Do not use the browser cookie and the Bearer header in the same request. If the `Authorization` header is present, Grimoire uses the token and ignores the cookie. An invalid or expired token returns `401`, even when a valid cookie is also sent.
+
+### Scopes
+
+| Scope | What it allows |
+|---|---|
+| `read` (default) | `GET` and `HEAD` requests only. Any write request returns `403`. |
+| `write` | All methods, on the same routes as your signed-in account. |
+
+### Expiry
+
+When you create a token, pick one of these:
+
+- **30 days**
+- **90 days** (default)
+- **365 days**
+- **Never**
+
+Expired tokens stay in the list, marked as expired, but they no longer work. Choose **Never** only for services you trust and rotate regularly.
+
+### Session-only routes
+
+Some routes accept only the signed-in session cookie. A token gets `403` on these, whatever its scope:
+
+- Admin routes, including user management (`/api/users...`). Admin power is never used through a token.
+- API token management (`/api/tokens...`). A token cannot create or revoke tokens.
+- Password changes.
+- IGDB credentials (`/api/igdb/credentials`).
+
+On the bulletin board, a token can delete only its own posts. The admin override needs a session.
+
+### Bearer on uploads and the focus README
+
+Two routes also accept a Bearer token:
+
+- `/uploads/...` (game images and maps). Sending a valid token is optional. Without a header, `/uploads` works exactly as before, with no login required. Use a token only if you want a request to fail when the token is revoked or expired.
+- `/api/focus/readme/raw`. A valid token returns the README of the token's owner. Without a token, the route works as before (cookie, or `?user=<name>`).
+
+Both routes are `GET` only, so a `read` token is enough.
+
+### Password changes, revoking and deletion
+
+- **Tokens survive a password change.** Changing your password does not revoke your tokens. If you think a token has leaked, revoke it in Settings. If you think your account is compromised, change your password and revoke your tokens too.
+- **Revoking** deletes the token. It stops working on the next request.
+- **Deleting a user** deletes that user's tokens.
+
+### Security
+
+Treat a token like a password. Anyone who has it can read your games and notes, and can write too if the scope is `write`. Keep tokens in a secret store or environment variable, not in code or in shared logs. Use the `read` scope unless a service needs to write, and set a short expiry.
+
+Tokens are for server-side callers. Browser-only apps on other sites are not supported in this version. Call Grimoire from your own backend, so the token stays out of browser JavaScript.
+
+---
+
 ## Tech Stack
 
 | Layer     | Technology                              |
@@ -341,7 +419,7 @@ Access user management via the **navbar menu → Manage Users** (visible to admi
 | Frontend  | Next.js 14, Chakra UI v2, React 18      |
 | Backend   | Express.js (Node 18, ESM)              |
 | Database  | PostgreSQL 15                           |
-| Auth      | JWT via HttpOnly cookies                |
+| Auth      | JWT via HttpOnly cookies, per-user Bearer API tokens |
 | Theming   | CSS custom properties (`globals.css`)  |
 | Deploy    | Docker Compose                          |
 
