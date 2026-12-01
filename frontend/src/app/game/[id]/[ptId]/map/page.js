@@ -10,7 +10,7 @@ import {
   Tooltip,
 } from '@chakra-ui/react';
 import { ChevronDownIcon, ChevronRightIcon } from '@chakra-ui/icons';
-import { FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiLink, FiEdit2, FiFileText, FiCamera, FiImage, FiCheck, FiList, FiMaximize, FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar, FiLock, FiUnlock } from 'react-icons/fi';
+import { FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiImage, FiList, FiMaximize, FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar, FiLock, FiUnlock, FiFilter, FiHelpCircle } from 'react-icons/fi';
 import { TbMapPin, TbRoute } from 'react-icons/tb';
 import Navbar from '@/components/Navbar';
 import { useAuth } from '@/context/AuthContext';
@@ -21,46 +21,50 @@ import RecentDrawer from '@/components/RecentDrawer';
 import GameTabBar from '@/components/GameTabBar';
 import CameraCapture from '@/components/CameraCapture';
 import SidebarSortControl, { useSidebarSort } from '@/components/SidebarSortControl';
-import { useMapView } from '@/components/useMapView';
+import dynamic from 'next/dynamic';
+import MapLegend, { MapLegendDrawer } from '@/components/map/MapLegend';
+import { PinPopupContent, PinSheet } from '@/components/map/PinPopup';
+import QuickAddBar, { quickAddChips, quickAddKeyForDigit, loadQuickAdd, saveQuickAdd } from '@/components/map/QuickAddBar';
+import ShortcutHelp from '@/components/map/ShortcutHelp';
+import {
+  disambiguatePinLabels, refitPins, buildLegend, legendProgress, typeKey, pinTypeKey, toggleTrackable,
+} from '@/utils/mapPins.mjs';
+import { encodeCamera, parseCameraHash } from '@/utils/mapGeo.mjs';
 import MapSearch from '@/components/MapSearch';
 import { api, getApiBase } from '@/utils/api';
 import { useRouter } from 'next/navigation';
 import { ptSidebarLabel } from '@/utils/playthroughs';
 import { copyText } from '@/utils/clipboard';
 import {
-  PIN_COLORS, PIN_TYPES, parsePinStyle, encodePinStyle, PinIcon,
+  PIN_COLORS, PIN_TYPES, parsePinStyle, pinTypeLabel, encodePinStyle, PinIcon,
 } from '@/constants/pins';
 
 // ── Deep-link encoding ────────────────────────────────────────────────────────
 // The map and pin ride in the query string; the camera rides in the hash as
-// "centre-x, centre-y, scale". The centre is in the same 0-100 percentages as
-// pins, because the camera's raw x/y are screen offsets that mean nothing on a
-// different window size.
-const CAMERA_HASH = /^#?(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/;
-
-const encodeCamera = (c) => `#${c.x.toFixed(2)},${c.y.toFixed(2)},${c.scale.toFixed(3)}`;
-
+// "centre-x, centre-y, scale" (parseCameraHash / encodeCamera in mapGeo.mjs).
+// The centre is in the same 0-100 percentages as pins, which mean the same thing
+// on any window size.
 function readUrlTarget() {
   if (typeof window === 'undefined') return {};
   const params = new URLSearchParams(window.location.search);
   const mapId = Number(params.get('map'));
   const pinId = Number(params.get('pin'));
-  const cam   = CAMERA_HASH.exec(window.location.hash);
   return {
     mapId: Number.isFinite(mapId) && mapId > 0 ? mapId : null,
     pinId: Number.isFinite(pinId) && pinId > 0 ? pinId : null,
-    cam: cam ? { x: Number(cam[1]), y: Number(cam[2]), scale: Number(cam[3]) } : null,
+    cam: parseCameraHash(window.location.hash),
   };
 }
 
-// Slack around the canvas within which off-screen markers are still rendered,
-// so they don't pop into existence at the edge during a pan.
-const CULL_MARGIN = 120;
-
-// Screen-space size of a clustering cell. Converted to image pixels against the
-// current zoom, so the grouping is about how crowded the screen looks, not how
-// close markers are on the map.
-const CLUSTER_PX = 46;
+// Leaflet touches `window` at import, so the canvas loads on the client only.
+const MapCanvas = dynamic(() => import('@/components/map/MapCanvas'), {
+  ssr: false,
+  loading: () => (
+    <Flex justify="center" align="center" height="100%">
+      <Spinner style={{ color: 'var(--color-accent)' }} />
+    </Flex>
+  ),
+});
 
 // Marker display preferences, per game, in localStorage.
 const MARKER_DEFAULTS = { size: 28, scaleWithMap: false, cluster: true };
@@ -203,44 +207,21 @@ function loadImageSize(src) {
   });
 }
 
-// ── Re-fit pins from an old image to a new one ─────────────────────────────────
-// Pins are stored as 0–100 percentages of the displayed image. When the image is
-// replaced we keep each pin locked to the same point of the map *content* by
-// scaling the old content uniformly (preserving aspect ratio) to fit centered
-// inside the new image — a "contain" transform. When the aspect ratios match, the
-// scale is uniform and the offsets are zero, so every percentage is unchanged
-// (pins retained 100%); when they differ, the content is centered/letterboxed and
-// pins move with it instead of stretching.
-function refitPins(pins, oldSize, newSize) {
-  const { w: ow, h: oh } = oldSize || {};
-  const { w: nw, h: nh } = newSize || {};
-  if (!ow || !oh || !nw || !nh) return pins.map(p => ({ id: p.id, x_percent: p.x_percent, y_percent: p.y_percent }));
-  const s = Math.min(nw / ow, nh / oh);
-  const offsetX = (nw - ow * s) / 2;
-  const offsetY = (nh - oh * s) / 2;
-  return pins.map(p => {
-    const px = (p.x_percent / 100) * ow;
-    const py = (p.y_percent / 100) * oh;
-    const nx = offsetX + px * s;
-    const ny = offsetY + py * s;
-    return {
-      id: p.id,
-      x_percent: Math.min(100, Math.max(0, (nx / nw) * 100)),
-      y_percent: Math.min(100, Math.max(0, (ny / nh) * 100)),
-    };
-  });
-}
-
-// ── Disambiguate pin labels ───────────────────────────────────────────────────
-function disambiguatePinLabels(pins) {
-  const counts = {};
-  pins.forEach(p => { counts[p.label] = (counts[p.label] || 0) + 1; });
-  const seen = {};
-  return pins.map(p => {
-    if (counts[p.label] <= 1) return { ...p, displayLabel: p.label };
-    seen[p.label] = (seen[p.label] || 0) + 1;
-    return { ...p, displayLabel: `${p.label} (${seen[p.label]})` };
-  });
+// ── Toast body for a quick-added pin, with Undo ───────────────────────────────
+function UndoToast({ text, onUndo, onClose }) {
+  return (
+    <HStack spacing={2} px={3} py={2} borderRadius="md" style={{
+      background: 'var(--color-bg-surface)',
+      border: '1px solid var(--color-border)',
+      color: 'var(--color-text-primary)',
+      boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
+    }}>
+      <Text fontSize="sm">{text}</Text>
+      <Button size="xs" variant="ghost" onClick={onUndo} style={{ color: 'var(--color-accent)' }}>Undo</Button>
+      <IconButton icon={<FiX size={12} />} size="xs" variant="ghost" aria-label="Dismiss" onClick={onClose}
+        style={{ color: 'var(--color-text-muted)' }} />
+    </HStack>
+  );
 }
 
 // ── Pin Modal (Add & Edit) ────────────────────────────────────────────────────
@@ -759,7 +740,6 @@ export default function MapPage({ params }) {
   const { visitMap } = useLastVisited();
   const { mapState, setMapState } = useTabState();
   const [gameModalOpen, setGameModalOpen] = useState(false);
-  const imgRef      = useRef(null);
   const mapStateRef = useRef(mapState);
   mapStateRef.current = mapState;
 
@@ -801,6 +781,11 @@ export default function MapPage({ params }) {
   const [legendQuery, setLegendQuery] = useState('');     // legend search text
   const [mapsOpen,    setMapsOpen]    = useState(true);   // sidebar "Maps" section expanded
   const [legendOpen,  setLegendOpen]  = useState(true);   // sidebar "Legend" section expanded
+  const [hideFound,    setHideFound]    = useState(false);  // hide markers already found
+  const soloRef = useRef(null);                             // { key, saved: Set } for "Only this"
+  const [filtersOpen, setFiltersOpen]   = useState(false);  // phones: the legend drawer
+  const [helpOpen,    setHelpOpen]      = useState(false);  // keyboard shortcut help
+  const [quickKey,    setQuickKey]      = useState(null);   // quick-add category ("color:icon") or null = ask
 
   // ── Active selection (persisted via TabStateContext) ────────────────────────
   const [openPinId, setOpenPinId] = useState(null);
@@ -870,33 +855,38 @@ export default function MapPage({ params }) {
     return next;
   });
 
-  // ── Camera: per-map pan/zoom, persisted per game ────────────────────────────
-  // viewportRef is a callback ref: the canvas mounts after this hook runs, and
-  // the wheel listener has to attach when it does.
-  const {
-    view, panning, minScale, maxScale, viewportRef,
-    viewportSize, imageSize, centerPercent,
-    zoomIn, zoomOut, zoomTo, fitToView, focusOn, frameAll,
-    handleImageLoad, clearMapView, onPointerDown, consumePanClick,
-  } = useMapView(id, { imgRef, activeMapId: activeMap?.id ?? null });
+  // ── Camera: owned by MapCanvas, which hands back an API through onReady ─────
+  // `cam` pairs the API with the map it was built for, so a camera call can
+  // never land on the previous map while a switch is still settling.
+  const [cam,    setCam]    = useState(null);  // { api, mapId }
+  const [camera, setCamera] = useState(null);  // last { cx, cy, scale, minScale, maxScale }
+  const activeMapIdRef = useRef(null);
+  activeMapIdRef.current = activeMap?.id ?? null;
+  const camApi   = cam && cam.mapId === activeMap?.id ? cam.api : null;
+  const view     = camApi && camera ? { scale: camera.scale } : null;
+  const minScale = camera?.minScale ?? 0;
+  const maxScale = camera?.maxScale ?? Infinity;
 
-  // Anything that has to wait for a map's image to decode and the camera to
-  // settle before it can move: a jump to a pin on another map, or the camera
-  // carried in the URL on a cold load.
-  const pendingViewRef = useRef(null); // { mapId, focus?: {x,y}, cam?: {x,y,scale}, pinId? }
+  // A camera carried in a link: handed to MapCanvas as `initialCamera` for that
+  // map's first build, then dropped.
+  const initialCamRef = useRef(null); // { mapId, cam }
+
+  const handleCanvasReady = (api) => {
+    if (!api) { setCam(null); setCamera(null); return; }
+    setCam({ api, mapId: activeMapIdRef.current });
+    const v = api.getView();
+    setCamera(v ? { cx: v.cx, cy: v.cy, scale: v.scale, minScale: api.minScale, maxScale: api.maxScale } : null);
+    if (initialCamRef.current?.mapId === activeMapIdRef.current) initialCamRef.current = null;
+  };
+
+  // A jump to a pin on another map has to wait until that map is built.
+  const pendingViewRef = useRef(null); // { mapId, focus?: {x,y,scale} }
   useEffect(() => {
     const target = pendingViewRef.current;
-    if (!target || !view || !imageSize || activeMap?.id !== target.mapId) return;
+    if (!target || !camApi || activeMap?.id !== target.mapId) return;
     pendingViewRef.current = null;
-    // A camera from a link is restored as-is — flying in from wherever the map
-    // happened to open reads as a glitch. A jump to a pin is a real movement.
-    if (target.cam) focusOn(target.cam.x, target.cam.y, { scale: target.cam.scale, animate: false });
-    else if (target.focus) {
-      focusOn(target.focus.x, target.focus.y,
-        { scale: Math.max(target.focus.scale ?? 1, view.scale, 1) });
-    }
-    if (target.pinId != null) { setActivePinId(target.pinId); setOpenPinId(target.pinId); }
-  }, [view, activeMap?.id, imageSize, focusOn]);
+    if (target.focus) camApi.focusOn(target.focus.x, target.focus.y, { scale: target.focus.scale });
+  }, [camApi, activeMap?.id]);
 
   // ── Deep links ──────────────────────────────────────────────────────────────
   // The address bar tracks map, selected pin and camera, so a location can be
@@ -904,9 +894,9 @@ export default function MapPage({ params }) {
   // history.replaceState rather than the Next router: this fires every time the
   // camera settles and must not re-render the tree.
   useEffect(() => {
-    if (!activeMap || !view) return;
+    if (!activeMap || !camApi || !camera) return;
     const t = setTimeout(() => {
-      const c = centerPercent();
+      const c = camApi.centerPercent();
       if (!c) return;
       const params = new URLSearchParams(window.location.search);
       params.set('map', String(activeMap.id));
@@ -918,17 +908,13 @@ export default function MapPage({ params }) {
         `${window.location.pathname}?${params}${encodeCamera(c)}`);
     }, 300);
     return () => clearTimeout(t);
-  }, [activeMap?.id, activePinId, view, centerPercent]);
+  }, [activeMap, activePinId, camApi, camera]);
 
   // ── Pin placement — modal flow ─────────────────────────────────────────────
   const [pendingPin,      setPendingPin]      = useState(null); // { x_percent, y_percent }
   const [showPinModal,    setShowPinModal]    = useState(false);
   const [editingPin, setEditingPin] = useState(null); // pin object being edited
 
-  // ── Pin dragging (pin mode only) ────────────────────────────────────────────
-  const [draggingPin,  setDraggingPin]  = useState(null); // { pinId, x_percent, y_percent }
-  const draggingRef = useRef(null); // mirrors draggingPin for event handlers
-  const justDraggedRef = useRef(false); // true right after a move, to swallow the trailing click
 
   // ── Path drawing ───────────────────────────────────────────────────────────
   // Only one path at a time; stored as array of { x_percent, y_percent, id }
@@ -988,12 +974,10 @@ export default function MapPage({ params }) {
           : null;
 
         if (linkedMap) {
-          pendingViewRef.current = {
-            mapId: linkedMap.id,
-            cam: url.cam,
-            pinId: (pinsObj[linkedMap.id] || []).some(p => p.id === url.pinId) ? url.pinId : null,
-          };
+          if (url.cam) initialCamRef.current = { mapId: linkedMap.id, cam: url.cam };
+          const linkedPinId = (pinsObj[linkedMap.id] || []).some(p => p.id === url.pinId) ? url.pinId : null;
           await selectMap(ptOf(linkedMap.id), linkedMap, byPt);
+          if (linkedPinId != null) { setActivePinId(linkedPinId); setOpenPinId(linkedPinId); }
         } else if (restoredMap) {
           setActivePtId(ptOf(restoredMap.id));
         } else {
@@ -1013,7 +997,15 @@ export default function MapPage({ params }) {
     load();
   }, [id, user]);
 
-  useEffect(() => { getApiBase().then(setApiBase).catch(() => {}); }, []);
+  // The canvas needs the real image URL up front: a relative one would 404 against
+  // the frontend and show an error until the base arrives.
+  const [apiBaseReady, setApiBaseReady] = useState(false);
+  useEffect(() => {
+    getApiBase().then(setApiBase).catch(() => {}).finally(() => setApiBaseReady(true));
+  }, []);
+
+  // The remembered quick-add category for this game.
+  useEffect(() => { setQuickKey(loadQuickAdd(id)); }, [id]);
 
   // ── Load the per-game map defaults (type:color:label:category:trackable) ─────
   useEffect(() => {
@@ -1030,6 +1022,19 @@ export default function MapPage({ params }) {
       .then(val => setHiddenTypes(new Set(Array.isArray(val) ? val : [])))
       .catch(() => {});
   }, [id, user]);
+
+  // ── Hide-found switch, per game ─────────────────────────────────────────────
+  useEffect(() => {
+    if (!user) return;
+    api.settings.get(`map_hide_found_${id}`)
+      .then(val => setHideFound(val === true))
+      .catch(() => {});
+  }, [id, user]);
+
+  const applyHideFound = (next) => {
+    setHideFound(next);
+    api.settings.set(`map_hide_found_${id}`, next).catch(() => {});
+  };
 
   // Persist the hidden-types set (per game) and update local state in one step.
   const applyHiddenTypes = (nextSet) => {
@@ -1078,7 +1083,7 @@ export default function MapPage({ params }) {
   const arrivalScale = (pin) => {
     const s = parsePinStyle(pin.color);
     const min = minZoomByKey.get(`${s.color}:${s.icon}`) || 0;
-    return Math.max(view?.scale ?? 1, 1, min / 100);
+    return Math.max(camera?.scale ?? 1, 1, min / 100);
   };
 
   // ── Select a pin from the sidebar, or from search ───────────────────────────
@@ -1093,15 +1098,15 @@ export default function MapPage({ params }) {
     if (!pin) return;
 
     if (owner.id !== activeMap?.id) {
-      // The camera can't fly until the incoming image has decoded and been
-      // fitted, so hand the target to the effect above and let it finish.
+      // The camera can't fly until the incoming map has been built, so hand the
+      // target to the effect above and let it finish.
       pendingViewRef.current = {
         mapId: owner.id,
         focus: { x: pin.x_percent, y: pin.y_percent, scale: arrivalScale(pin) },
       };
       await selectMap(ptId ?? activePtId, owner);
     } else {
-      focusOn(pin.x_percent, pin.y_percent, { scale: arrivalScale(pin) });
+      camApi?.focusOn(pin.x_percent, pin.y_percent, { scale: arrivalScale(pin) });
     }
     // selectMap clears the selection, so claim it back afterwards either way.
     setActivePinId(pinId);
@@ -1159,9 +1164,7 @@ export default function MapPage({ params }) {
       }
 
       // 2. Measure both images so pins can be re-fitted to the new aspect ratio.
-      const oldSize = imgRef.current?.naturalWidth
-        ? { w: imgRef.current.naturalWidth, h: imgRef.current.naturalHeight }
-        : null;
+      const oldSize = camApi?.imageSize ?? null;
       let newSize = null;
       if (newAttUrl) {
         try { newSize = await loadImageSize(`${apiBase}${newAttUrl}`); } catch { /* keep percentages */ }
@@ -1199,7 +1202,7 @@ export default function MapPage({ params }) {
       });
       // The new image has its own aspect ratio — drop the stored camera so the
       // map re-fits instead of keeping a zoom framed for the old one.
-      clearMapView(mapId);
+      camApi?.clearMapView(mapId);
       done = true;
     } catch (err) {
       toast({ title: 'Failed to update image', description: err.message, status: 'error', duration: 4000 });
@@ -1242,38 +1245,71 @@ export default function MapPage({ params }) {
     }
   };
 
-  // ── Map click ───────────────────────────────────────────────────────────────
-  const handleMapClick = (e) => {
-    if (!imgRef.current) return;
-    // Don't open pin modal if we just finished dragging
-    if (draggingRef.current) return;
-    // …or if this click is only the tail end of a camera pan.
-    if (consumePanClick()) return;
+  // ── Map click (MapCanvas reports image clicks, not pan tails or marker clicks) ─
+  const handleMapClick = (x, y, ev) => {
     setOpenPinId(null);
     setActivePinId(null);
-    const rect = imgRef.current.getBoundingClientRect();
-    const x = ((e.clientX - rect.left)  / rect.width)  * 100;
-    const y = ((e.clientY - rect.top)   / rect.height) * 100;
-
     if (toolMode === 'pin') {
+      // A chosen category adds the pin at once; Shift+click or "None" asks.
+      if (quickChip && !ev?.shiftKey) { quickAddPin(x, y, quickChip); return; }
       setPendingPin({ x_percent: x, y_percent: y });
       setShowPinModal(true);
-      // defaultLabel is computed inline in the JSX via activePins.length
     } else if (toolMode === 'path') {
-      const newWp = { x_percent: x, y_percent: y, id: Date.now() };
-      setPathWaypoints(prev => [...prev, newWp]);
+      setPathWaypoints(prev => [...prev, { x_percent: x, y_percent: y, id: Date.now() }]);
     }
   };
 
-  // ── Right-click anywhere on the map to add a pin (no tool mode needed) ───────
-  const handleMapContextMenu = (e) => {
-    if (!imgRef.current || !activeMap || isLocked) return;
-    const rect = imgRef.current.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width)  * 100;
-    const y = ((e.clientY - rect.top)  / rect.height) * 100;
-    // Only intercept right-clicks that land on the map image itself.
-    if (x < 0 || x > 100 || y < 0 || y > 100) return;
-    e.preventDefault();
+  // ── Quick-add: create the pin straight away, with a 5 s Undo ────────────────
+  const quickAddPin = async (x, y, chip) => {
+    if (!activeMap) return;
+    const mapId = activeMap.id;
+    try {
+      const pin = await api.pins.create(mapId, {
+        x_percent: x,
+        y_percent: y,
+        label: chip.label,
+        description: null,
+        color: encodePinStyle(chip.color, chip.icon),
+      });
+      setPinsByMap(prev => ({ ...prev, [mapId]: [...(prev[mapId] || []), pin] }));
+      touchMap(mapId);
+      toast({
+        duration: 5000,
+        position: 'bottom',
+        render: ({ onClose }) => (
+          <UndoToast
+            text={`Added ${chip.label}`}
+            onClose={onClose}
+            onUndo={() => { onClose(); undoQuickAdd(mapId, pin.id); }}
+          />
+        ),
+      });
+    } catch (err) {
+      toast({ title: 'Failed to save pin', description: err.message, status: 'error', duration: 3000 });
+    }
+  };
+
+  const undoQuickAdd = async (mapId, pinId) => {
+    try {
+      await api.pins.delete(mapId, pinId);
+      setPinsByMap(prev => ({ ...prev, [mapId]: (prev[mapId] || []).filter(p => p.id !== pinId) }));
+      touchMap(mapId);
+      setOpenPinId(cur => (cur === pinId ? null : cur));
+    } catch (err) {
+      toast({ title: 'Failed to undo', description: err.message, status: 'error', duration: 3000 });
+    }
+  };
+
+  // ── A marker was clicked ────────────────────────────────────────────────────
+  const handlePinClick = (pin) => {
+    if (toolMode === 'pin') { openEditPin(pin); return; }
+    setOpenPinId(prev => prev === pin.id ? null : pin.id);
+    setActivePinId(pin.id);
+  };
+
+  // ── Right-click / long-press on the map adds a pin (unlocked only) ──────────
+  const handleAddAt = (x, y) => {
+    if (!activeMap || isLocked) return;
     setOpenPinId(null);
     setActivePinId(null);
     setEditingPin(null);
@@ -1386,6 +1422,21 @@ export default function MapPage({ params }) {
     }
   };
 
+  // ── Toggle "track progress" for a pin's type (Map Defaults entry) ───────────
+  const handleToggleTrackable = async (pin) => {
+    const prev = mapDefaults;
+    const d = prev.find(x => typeKey(x.color, x.icon) === pinTypeKey(pin));
+    const label = d ? d.label : pinTypeLabel(parsePinStyle(pin.color).icon);
+    const next = toggleTrackable(prev, pin, label);
+    setMapDefaults(next);
+    try {
+      await api.settings.set(`map_defaults_${id}`, next);
+    } catch (err) {
+      setMapDefaults(prev);
+      toast({ title: 'Failed to update tracking', description: err.message, status: 'error', duration: 3000 });
+    }
+  };
+
   // ── Delete pin ──────────────────────────────────────────────────────────────
   const handleDeletePin = async (pinId) => {
     try {
@@ -1402,57 +1453,31 @@ export default function MapPage({ params }) {
     }
   };
 
-  // ── Pin drag ────────────────────────────────────────────────────────────────
-  // Works in "pin" tool mode and for the currently-selected pin in normal mode.
-  // Movement is tracked so a plain click (no drag) neither saves nor is mistaken
-  // for a drag by the click handler.
-  const handlePinDragStart = (e, pin) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const info = { pinId: pin.id, x_percent: pin.x_percent, y_percent: pin.y_percent, moved: false };
-    draggingRef.current = info;
-    setDraggingPin(info);
-  };
-
-  const handleContainerMouseMove = (e) => {
-    if (!draggingRef.current || !imgRef.current) return;
-    const rect = imgRef.current.getBoundingClientRect();
-    const x = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width)  * 100));
-    const y = Math.min(100, Math.max(0, ((e.clientY - rect.top)  / rect.height) * 100));
-    const updated = { ...draggingRef.current, x_percent: x, y_percent: y, moved: true };
-    draggingRef.current = updated;
-    setDraggingPin({ ...updated });
-    setPinsByMap(prev => ({
-      ...prev,
-      [activeMap.id]: (prev[activeMap.id] || []).map(p =>
-        p.id === updated.pinId ? { ...p, x_percent: x, y_percent: y } : p
-      ),
-    }));
-  };
-
-  const handleContainerMouseUp = async () => {
-    if (!draggingRef.current) return;
-    const { pinId, x_percent, y_percent, moved } = draggingRef.current;
-    draggingRef.current = null;
-    setDraggingPin(null);
-    // A click without movement isn't a move — don't persist, and let the click
-    // handler run normally.
-    if (!moved) return;
-    justDraggedRef.current = true; // suppress the click that follows the drag
+  // ── Pin drag (MapCanvas calls this after a marker is dropped) ───────────────
+  // Resolve false to put the marker back where it was.
+  const handlePinMove = async (pinId, x, y) => {
+    if (!activeMap) return false;
+    const mapId = activeMap.id;
+    const pin = (pinsByMap[mapId] || []).find(p => p.id === pinId);
+    if (!pin) return false;
     try {
-      const pin = (pinsByMap[activeMap.id] || []).find(p => p.id === pinId);
-      if (!pin) return;
-      await api.pins.update(activeMap.id, pinId, {
+      await api.pins.update(mapId, pinId, {
         label: pin.label,
         description: pin.description,
         color: pin.color,
-        x_percent,
-        y_percent,
+        x_percent: x,
+        y_percent: y,
       });
-      touchMap(activeMap.id);
     } catch (err) {
       toast({ title: 'Failed to move pin', description: err.message, status: 'error', duration: 3000 });
+      return false;
     }
+    setPinsByMap(prev => ({
+      ...prev,
+      [mapId]: (prev[mapId] || []).map(p => p.id === pinId ? { ...p, x_percent: x, y_percent: y } : p),
+    }));
+    touchMap(mapId);
+    return true;
   };
 
   // ── Delete waypoint ─────────────────────────────────────────────────────────
@@ -1465,8 +1490,6 @@ export default function MapPage({ params }) {
     setToolMode(prev => {
       if (prev === mode) {
         // Deactivate
-        draggingRef.current = null;
-        setDraggingPin(null);
         setPendingPin(null);
         setShowPinModal(false);
         return 'none';
@@ -1479,6 +1502,28 @@ export default function MapPage({ params }) {
     });
   };
 
+  // ── Derived pin data (hooks: these stay above the sign-in return) ───────────
+  const activePins = useMemo(
+    () => (activeMap ? (pinsByMap[activeMap.id] || []) : []),
+    [activeMap, pinsByMap]);
+  const currentPtPins = useMemo(
+    () => (mapsByPt[activePtId] || []).flatMap(m => pinsByMap[m.id] || []),
+    [mapsByPt, activePtId, pinsByMap]);
+  const canvasPins = useMemo(() => disambiguatePinLabels(activePins), [activePins]);
+  const openPin = useMemo(
+    () => (openPinId != null ? canvasPins.find(p => p.id === openPinId) ?? null : null),
+    [openPinId, canvasPins]);
+
+  // Pin types configured as progress-trackable (Settings → "Track").
+  const trackableKeys = useMemo(
+    () => new Set(mapDefaults.filter(d => d.trackable).map(d => typeKey(d.color, d.icon))),
+    [mapDefaults]);
+
+  // One legend entry per pin type, tallied for the chosen scope.
+  const legendPins    = legendScope === 'pt' ? currentPtPins : activePins;
+  const legendEntries = useMemo(() => buildLegend(legendPins, mapDefaults), [legendPins, mapDefaults]);
+  const progress      = useMemo(() => legendProgress(legendEntries), [legendEntries]);
+
   if (!user) return (
     <>
       <Navbar />
@@ -1488,182 +1533,100 @@ export default function MapPage({ params }) {
     </>
   );
 
-  const activePins = activeMap ? (pinsByMap[activeMap.id] || []) : [];
-  const currentPtPins = (mapsByPt[activePtId] || []).flatMap(m => pinsByMap[m.id] || []);
+  const allTypeKeys = legendEntries.map(e => e.key);
 
-  const typeKey = (color, icon) => `${color}:${icon}`;
-
-  // Pin types configured as progress-trackable (Settings → "Track").
-  const trackableKeys = new Set(
-    mapDefaults.filter(d => d.trackable).map(d => typeKey(d.color, d.icon))
-  );
-
-  // ── Legend data ───────────────────────────────────────────────────────────
-  // One entry per pin *type* (color:icon): every configured default (even when
-  // count is 0) plus any non-default type actually present, tallied for the given
-  // pin set. Each entry carries count and "found" (for trackable types).
-  const OTHER_CAT = 'OTHER';
-  const buildLegend = (pins) => {
-    const defaultKeys = new Set(mapDefaults.map(d => typeKey(d.color, d.icon)));
-    const tally = new Map(); // key -> { count, found, labels:Map, color, icon }
-    pins.forEach(p => {
-      const s = parsePinStyle(p.color);
-      const key = typeKey(s.color, s.icon);
-      if (!tally.has(key)) tally.set(key, { count: 0, found: 0, labels: new Map(), color: s.color, icon: s.icon });
-      const t = tally.get(key);
-      t.count++;
-      if (p.found) t.found++;
-      t.labels.set(p.label, (t.labels.get(p.label) || 0) + 1);
-    });
-
-    const entries = [];
-    mapDefaults.forEach(d => {
-      const key = typeKey(d.color, d.icon);
-      const t = tally.get(key);
-      entries.push({
-        key, color: d.color, icon: d.icon,
-        name: d.label,
-        category: (d.category || '').trim() || OTHER_CAT,
-        trackable: !!d.trackable,
-        count: t ? t.count : 0,
-        found: t ? t.found : 0,
-      });
-    });
-    tally.forEach((t, key) => {
-      if (defaultKeys.has(key)) return;
-      let name = ''; let max = -1;
-      t.labels.forEach((n, lbl) => { if (n > max) { max = n; name = lbl; } });
-      entries.push({
-        key, color: t.color, icon: t.icon, name,
-        category: OTHER_CAT, trackable: false,
-        count: t.count, found: 0,
-      });
-    });
-    return entries;
+  const showAllTypes = () => { soloRef.current = null; applyHiddenTypes(new Set()); };
+  const hideAllTypes = () => { soloRef.current = null; applyHiddenTypes(new Set(allTypeKeys)); };
+  const setTypesHidden = (keys, hidden) => {
+    const next = new Set(hiddenTypes);
+    keys.forEach(k => { if (hidden) next.add(k); else next.delete(k); });
+    applyHiddenTypes(next);
   };
 
-  const legendPins    = legendScope === 'pt' ? currentPtPins : activePins;
-  const legendEntries = buildLegend(legendPins);
-  const allTypeKeys   = legendEntries.map(e => e.key);
+  // "Only this": hide every other type, remembering what was hidden before. The
+  // same type again (while it is still the only one shown) restores that set.
+  const soloType = (key) => {
+    const others = allTypeKeys.filter(k => k !== key);
+    const isSolo = !hiddenTypes.has(key) && others.every(k => hiddenTypes.has(k));
+    if (isSolo && soloRef.current?.key === key) {
+      applyHiddenTypes(soloRef.current.saved);
+      soloRef.current = null;
+      return;
+    }
+    soloRef.current = { key, saved: new Set(hiddenTypes) };
+    applyHiddenTypes(new Set(others));
+  };
 
-  // Category order = first appearance in mapDefaults, OTHER always last.
-  const catOrder = [];
-  mapDefaults.forEach(d => {
-    const c = (d.category || '').trim() || OTHER_CAT;
-    if (c !== OTHER_CAT && !catOrder.includes(c)) catOrder.push(c);
-  });
-  catOrder.push(OTHER_CAT);
+  const legendProps = {
+    entries: legendEntries,
+    defaults: mapDefaults,
+    progress,
+    hiddenTypes,
+    query: legendQuery,
+    onQueryChange: setLegendQuery,
+    scope: legendScope,
+    onScopeChange: setLegendScope,
+    hideFound,
+    onToggleHideFound: () => applyHideFound(!hideFound),
+    onToggleType: toggleTypeHidden,
+    onSetTypesHidden: setTypesHidden,
+    onSolo: soloType,
+    onShowAll: showAllTypes,
+    onHideAll: hideAllTypes,
+    settingsHref: `/game/${id}/${initialPtId}/settings#map-defaults`,
+  };
 
-  const q = legendQuery.trim().toLowerCase();
-  const legendGroups = catOrder
-    .map(cat => ({
-      category: cat,
-      rows: legendEntries.filter(e =>
-        e.category === cat &&
-        (!q || e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
-      ),
-    }))
-    .filter(g => g.rows.length > 0);
-
-  const showAllTypes = () => applyHiddenTypes(new Set());
-  const hideAllTypes = () => applyHiddenTypes(new Set(allTypeKeys));
+  // ── Quick-add (pin mode) ────────────────────────────────────────────────────
+  const quickChips = quickAddChips(mapDefaults);
+  const quickChip  = quickChips.find(c => c.key === quickKey) || null;
+  const selectQuick = (key) => { setQuickKey(key); saveQuickAdd(id, key); };
 
   // Pins the legend hasn't hidden. This is the set navigation works over —
   // "find me the next unfound chest" shouldn't care how far the camera is
   // zoomed out, only whether you've filtered that type away.
-  const typeVisiblePins = activePins.filter(p => {
-    const s = parsePinStyle(p.color);
-    return !hiddenTypes.has(typeKey(s.color, s.icon));
-  });
+  const typeVisiblePins = activePins.filter(p => !hiddenTypes.has(pinTypeKey(p)));
+  const visibleActivePins = hideFound ? typeVisiblePins.filter(p => !p.found) : typeVisiblePins;
 
-  // Types held back until the camera is close enough to read them.
-  const zoomPercent = (view?.scale ?? 1) * 100;
-  const visibleActivePins = minZoomByKey.size === 0 ? typeVisiblePins : typeVisiblePins.filter(p => {
-    const s = parsePinStyle(p.color);
-    const min = minZoomByKey.get(typeKey(s.color, s.icon));
-    return !min || zoomPercent >= min;
-  });
-
-  // Markers the camera can actually see. Every one is a DOM node carrying an
-  // inline SVG, so on a dense map the ones parked far off screen cost layout and
-  // paint for nothing. The margin keeps them alive a little past the edge so they
-  // don't pop in during a pan; the open and dragged pins are always kept, since
-  // their callout and drag must survive going off-screen. Falls back to drawing
-  // everything until the geometry is known. Takes clusters too — they carry the
-  // same coordinate fields.
-  const cullToViewport = (items) => {
-    if (!view || !viewportSize || !imageSize) return items;
-    return items.filter(p => {
-      if (p.id != null && (p.id === openPinId || p.id === draggingPin?.pinId)) return true;
-      const sx = view.x + (p.x_percent / 100) * imageSize.w * view.scale;
-      const sy = view.y + (p.y_percent / 100) * imageSize.h * view.scale;
-      return sx >= -CULL_MARGIN && sx <= viewportSize.w + CULL_MARGIN
-          && sy >= -CULL_MARGIN && sy <= viewportSize.h + CULL_MARGIN;
-    });
+  // ── Popup content ───────────────────────────────────────────────────────────
+  const categoryOf = (pin) => {
+    const d = mapDefaults.find(x => typeKey(x.color, x.icon) === pinTypeKey(pin));
+    return d ? ((d.category || '').trim() || d.label) : undefined;
   };
-
-  // At low zoom dense markers pile into an unreadable mass. Bucket them on a grid
-  // whose cells are a fixed size *on screen*, so the grouping loosens as the
-  // camera moves in and dissolves once markers have room of their own.
-  const clusterPins = (pins) => {
-    if (!markerPrefs.cluster || !view || !imageSize || pins.length < 2) {
-      return { singles: pins, clusters: [] };
-    }
-    const cell = CLUSTER_PX / view.scale; // in image pixels
-    const buckets = new Map();
-    const singles = [];
-    for (const p of pins) {
-      // The open and dragged pins stay themselves — a callout and a drag can't
-      // live inside a bubble.
-      if (p.id === openPinId || p.id === draggingPin?.pinId) { singles.push(p); continue; }
-      const key = `${Math.floor((p.x_percent / 100) * imageSize.w / cell)}:`
-                + `${Math.floor((p.y_percent / 100) * imageSize.h / cell)}`;
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(p);
-    }
-
-    const clusters = [];
-    buckets.forEach((members, key) => {
-      if (members.length === 1) { singles.push(members[0]); return; }
-      let sx = 0, sy = 0, found = 0;
-      const colors = new Map();
-      for (const p of members) {
-        sx += p.x_percent;
-        sy += p.y_percent;
-        if (p.found) found++;
-        const c = parsePinStyle(p.color).color;
-        colors.set(c, (colors.get(c) || 0) + 1);
-      }
-      // The bubble wears whichever colour dominates it.
-      let color = 'blue', best = -1;
-      colors.forEach((n, c) => { if (n > best) { best = n; color = c; } });
-      clusters.push({
-        key, members, color,
-        x_percent: sx / members.length,
-        y_percent: sy / members.length,
-        count: members.length,
-        allFound: found === members.length,
-      });
-    });
-    return { singles, clusters };
-  };
-
-  // Cluster over the whole map, then cull — the other way round, a bubble near
-  // the edge would count only the members that survived culling.
-  const grouped = clusterPins(disambiguatePinLabels(visibleActivePins));
-  const drawnPins = cullToViewport(grouped.singles);
-  const drawnClusters = cullToViewport(grouped.clusters);
+  const popupProps = (pin) => ({
+    categoryLabel: categoryOf(pin),
+    trackable: trackableKeys.has(pinTypeKey(pin)),
+    isLocked,
+    onSaveDescription: handleSaveDescription,
+    onToggleFound: handleToggleFound,
+    onToggleTrackable: handleToggleTrackable,
+    onCopyLink: handleCopyPinLink,
+    onEdit: openEditPin,
+    onDelete: (p) => handleDeletePin(p.id),
+  });
+  const renderPinPopup = (pin) => <PinPopupContent pin={pin} {...popupProps(pin)} />;
+  const renderWaypointPopup = (wp, idx) => (
+    <Flex align="center" justify="space-between" gap={2} style={{ color: 'var(--color-text-primary)' }}>
+      <Text fontSize="xs">
+        {idx === 0 ? 'Start' : idx === pathWaypoints.length - 1 ? 'End' : `Waypoint ${idx + 1}`}
+      </Text>
+      <IconButton
+        icon={<FiTrash2 size={11} />}
+        size="xs"
+        variant="ghost"
+        aria-label="Delete waypoint"
+        onClick={(e) => { e.stopPropagation(); handleDeleteWaypoint(wp.id); }}
+        style={{ color: 'var(--color-danger)', minWidth: '22px', height: '22px' }}
+      />
+    </Flex>
+  );
 
   // ── Navigation ──────────────────────────────────────────────────────────────
-  const unfoundPins = typeVisiblePins.filter(p => {
-    const s = parsePinStyle(p.color);
-    return !p.found && trackableKeys.has(typeKey(s.color, s.icon));
-  });
+  const unfoundPins = typeVisiblePins.filter(p => !p.found && trackableKeys.has(pinTypeKey(p)));
 
   const goToPin = (pin) => {
     setActivePinId(pin.id);
     setOpenPinId(pin.id);
-    focusOn(pin.x_percent, pin.y_percent, { scale: arrivalScale(pin) });
+    camApi?.focusOn(pin.x_percent, pin.y_percent, { scale: arrivalScale(pin) });
   };
 
   // Walks the un-found markers. The first press starts from whatever is nearest
@@ -1679,7 +1642,7 @@ export default function MapPage({ params }) {
     if (at >= 0) {
       target = unfoundPins[(at + 1) % unfoundPins.length];
     } else {
-      const c = centerPercent();
+      const c = camApi?.centerPercent();
       target = c
         ? unfoundPins.reduce((best, p) => {
             const d = (p.x_percent - c.x) ** 2 + (p.y_percent - c.y) ** 2;
@@ -1701,8 +1664,9 @@ export default function MapPage({ params }) {
   };
 
   // Live handler behind the one keydown listener registered above.
-  const anyModalOpen = showPinModal || editingPin !== null || !!newMapPtId
-    || updatingImage || gameModalOpen || searchOpen;
+  const otherModalOpen = showPinModal || editingPin !== null || !!newMapPtId
+    || updatingImage || gameModalOpen || searchOpen || filtersOpen;
+  const anyModalOpen = otherModalOpen || helpOpen;
 
   keyHandlerRef.current = (e) => {
     const t = e.target;
@@ -1716,24 +1680,45 @@ export default function MapPage({ params }) {
       setSearchOpen(true);
       return;
     }
-    if (typing || anyModalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    // The help toggles itself, so its own open state must not block it.
+    if (e.key === '?') {
+      if (helpOpen || !otherModalOpen) { e.preventDefault(); setHelpOpen(o => !o); }
+      return;
+    }
+    if (anyModalOpen) return;
     if (e.key === '/') { e.preventDefault(); setSearchOpen(true); return; }
     if (!activeMap) return;
 
+    // In pin mode the digits pick the quick-add category (0 = ask every time).
+    if (toolMode === 'pin' && !isLocked && /^[0-9]$/.test(e.key)) {
+      if (e.key === '0') selectQuick(null);
+      else {
+        const key = quickAddKeyForDigit(mapDefaults, e.key);
+        if (!key) return;
+        selectQuick(key);
+      }
+      e.preventDefault();
+      return;
+    }
+
     const step = e.shiftKey ? 240 : 80;
     switch (e.key) {
-      case 'ArrowLeft':  case 'a': case 'A': panBy(step, 0);  break;
-      case 'ArrowRight': case 'd': case 'D': panBy(-step, 0); break;
-      case 'ArrowUp':    case 'w': case 'W': panBy(0, step);  break;
-      case 'ArrowDown':  case 's': case 'S': panBy(0, -step); break;
-      case '+': case '=': zoomIn();  break;
-      case '-': case '_': zoomOut(); break;
-      case '1': zoomTo(1);   break;
-      case 'f': case 'F': fitToView(); break;
-      case 'c': case 'C': if (visibleActivePins.length) frameAll(visibleActivePins); break;
+      case 'ArrowLeft':  case 'a': case 'A': camApi?.panBy(step, 0);  break;
+      case 'ArrowRight': case 'd': case 'D': camApi?.panBy(-step, 0); break;
+      case 'ArrowUp':    case 'w': case 'W': camApi?.panBy(0, step);  break;
+      case 'ArrowDown':  case 's': case 'S': camApi?.panBy(0, -step); break;
+      case '+': case '=': camApi?.zoomIn();  break;
+      case '-': case '_': camApi?.zoomOut(); break;
+      case '1': camApi?.zoomTo(1);   break;
+      case 'f': case 'F': camApi?.fitToView(); break;
+      case 'c': case 'C': if (visibleActivePins.length) camApi?.frameAll(visibleActivePins); break;
       case 'n': case 'N': cyclePin(1);  break;
       case 'p': case 'P': cyclePin(-1); break;
       case 'u': case 'U': jumpToNextUnfound(); break;
+      case 'h': case 'H': applyHideFound(!hideFound); break;
+      case 'l': case 'L': toggleSidebar(); break;
+      case 'q': case 'Q': if (isLocked) return; toggleTool('pin'); break;
       case 'Escape':
         if (toolMode !== 'none') toggleTool(toolMode);
         else if (openPinId != null) setOpenPinId(null);
@@ -1744,22 +1729,8 @@ export default function MapPage({ params }) {
     e.preventDefault();
   };
 
-  // Build SVG polyline points string from waypoints
-  const buildPolylinePoints = (waypoints, containerRect) => {
-    if (!containerRect || waypoints.length < 2) return '';
-    return waypoints
-      .map(wp => `${wp.x_percent}% ${wp.y_percent}%`)
-      .join(', ');
-  };
-
   return (
     <>
-      <style>{`
-        @keyframes pin-ghost-pulse {
-          0%, 100% { transform: translate(-50%, -50%) scale(1);   opacity: 0.5; }
-          50%       { transform: translate(-50%, -50%) scale(1.6); opacity: 0.15; }
-        }
-      `}</style>
       <Navbar />
       <GameTabBar gameId={id} ptId={activePtId || initialPtId} hasPlaythroughs={loading || playthroughs.length > 0} />
       <RecentDrawer isOpen={recentOpen} onToggle={() => setRecentOpen(o => !o)} />
@@ -1802,66 +1773,22 @@ export default function MapPage({ params }) {
               )}
             </div>
 
-            {/* LEGEND section — pin types, visibility, progress */}
-            <div className={`map-sidebar-section${legendOpen ? ' open' : ''}`}>
-              <button className="map-sidebar-section-header" onClick={() => setLegendOpen(o => !o)}>
-                {legendOpen ? <ChevronDownIcon boxSize={3} /> : <ChevronRightIcon boxSize={3} />}
-                <FiList size={12} />
-                <span>Legend</span>
-              </button>
-              {legendOpen && (
-                <div className="map-sidebar-section-body">
-                  <div className="map-legend-header">
-                    <div className="map-legend-actions">
-                      <button className="map-legend-action" onClick={showAllTypes}>SHOW ALL</button>
-                      <button className="map-legend-action" onClick={hideAllTypes}>HIDE ALL</button>
-                    </div>
-                    <input
-                      className="map-legend-search"
-                      placeholder="Search…"
-                      value={legendQuery}
-                      onChange={e => setLegendQuery(e.target.value)}
-                    />
-                    <div className="map-legend-scope">
-                      <button className={legendScope === 'map' ? 'active' : ''} onClick={() => setLegendScope('map')}>Map</button>
-                      <button className={legendScope === 'pt'  ? 'active' : ''} onClick={() => setLegendScope('pt')}>Playthrough</button>
-                    </div>
-                    <div className="map-legend-tip">Tip: right-click the map to add a pin.</div>
+            {/* LEGEND section — pin types, visibility, progress. On phones the
+                same legend opens from the "Filters" button instead. */}
+            {!isMobile && (
+              <div className={`map-sidebar-section${legendOpen ? ' open' : ''}`}>
+                <button className="map-sidebar-section-header" onClick={() => setLegendOpen(o => !o)}>
+                  {legendOpen ? <ChevronDownIcon boxSize={3} /> : <ChevronRightIcon boxSize={3} />}
+                  <FiList size={12} />
+                  <span>Legend</span>
+                </button>
+                {legendOpen && (
+                  <div className="map-sidebar-section-body">
+                    <MapLegend {...legendProps} showTip={!isLocked} />
                   </div>
-
-                  <div className="map-legend-body">
-                    {legendGroups.length === 0 ? (
-                      <div className="map-legend-empty">
-                        No pin types yet. Configure default markers in Settings, or place pins on the map.
-                      </div>
-                    ) : legendGroups.map(group => (
-                      <div key={group.category} className="map-legend-group">
-                        <div className="map-legend-cat">{group.category}</div>
-                        {group.rows.map(row => {
-                          const hidden = hiddenTypes.has(row.key);
-                          return (
-                            <button
-                              key={row.key}
-                              className={`map-legend-row${hidden ? ' map-legend-row--hidden' : ''}`}
-                              onClick={() => toggleTypeHidden(row.key)}
-                              title={hidden ? 'Hidden — click to show' : 'Click to hide'}
-                            >
-                              <span className="map-legend-row-icon">
-                                <PinIcon color={row.color} icon={row.icon} size={16} />
-                              </span>
-                              <span className="map-legend-row-name">{row.name || '(unnamed)'}</span>
-                              <span className="map-legend-row-count">
-                                {row.trackable ? `${row.found}/${row.count}` : row.count}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1877,7 +1804,7 @@ export default function MapPage({ params }) {
               <div className="notes-editor-topbar">
                 <HStack spacing={2} minW={0} flex={1}>
                   {activeMap && (
-                    <Tooltip label={sidebarOpen ? 'Hide maps & legend' : 'Show maps & legend'} hasArrow placement="bottom" openDelay={300}>
+                    <Tooltip label={sidebarOpen ? 'Hide maps & legend (L)' : 'Show maps & legend (L)'} hasArrow placement="bottom" openDelay={300}>
                       <IconButton icon={<FiSidebar size={13} />} size="xs" variant="ghost"
                         aria-label={sidebarOpen ? 'Hide maps and legend' : 'Show maps and legend'} aria-pressed={sidebarOpen}
                         onClick={toggleSidebar}
@@ -1936,6 +1863,23 @@ export default function MapPage({ params }) {
                         />
                       </Tooltip>
 
+                      {/* Phones: the legend lives in a drawer */}
+                      {isMobile && (
+                        <Tooltip label="Filters" hasArrow placement="bottom" openDelay={300}>
+                          <IconButton
+                            icon={<FiFilter size={14} />}
+                            size="xs"
+                            aria-label="Filters"
+                            onClick={() => setFiltersOpen(true)}
+                            style={{
+                              background: 'var(--color-bg-subtle)',
+                              color: 'var(--color-text-secondary)',
+                              border: '1px solid var(--color-border)',
+                            }}
+                          />
+                        </Tooltip>
+                      )}
+
                       {isMobile ? (
                         // Phones: pinch zooms; the buttons live behind one compact "%" button.
                         <Popover placement="bottom-end" isLazy>
@@ -1953,7 +1897,7 @@ export default function MapPage({ params }) {
                           <button
                             className="map-zoom-btn"
                             aria-label="Zoom out"
-                            onClick={zoomOut}
+                            onClick={() => camApi?.zoomOut()}
                             disabled={!view || view.scale <= minScale}
                           >
                             <FiZoomOut size={13} />
@@ -1963,7 +1907,7 @@ export default function MapPage({ params }) {
                           <button
                             className="map-zoom-level"
                             aria-label="Zoom to actual size"
-                            onClick={() => zoomTo(1)}
+                            onClick={() => camApi?.zoomTo(1)}
                             disabled={!view}
                           >
                             {view ? `${Math.round(view.scale * 100)}%` : '—'}
@@ -1973,7 +1917,7 @@ export default function MapPage({ params }) {
                           <button
                             className="map-zoom-btn"
                             aria-label="Zoom in"
-                            onClick={zoomIn}
+                            onClick={() => camApi?.zoomIn()}
                             disabled={!view || view.scale >= maxScale}
                           >
                             <FiZoomIn size={13} />
@@ -1987,7 +1931,7 @@ export default function MapPage({ params }) {
                           icon={<FiMaximize size={14} />}
                           size="xs"
                           aria-label="Fit to screen"
-                          onClick={fitToView}
+                          onClick={() => camApi?.fitToView()}
                           style={{
                             background: 'var(--color-bg-subtle)',
                             color: 'var(--color-text-secondary)',
@@ -2008,7 +1952,7 @@ export default function MapPage({ params }) {
                           <button
                             className="map-zoom-btn"
                             aria-label="Zoom out"
-                            onClick={zoomOut}
+                            onClick={() => camApi?.zoomOut()}
                             disabled={!view || view.scale <= minScale}
                           >
                             <FiZoomOut size={13} />
@@ -2018,7 +1962,7 @@ export default function MapPage({ params }) {
                           <button
                             className="map-zoom-level"
                             aria-label="Zoom to actual size"
-                            onClick={() => zoomTo(1)}
+                            onClick={() => camApi?.zoomTo(1)}
                             disabled={!view}
                           >
                             {view ? `${Math.round(view.scale * 100)}%` : '—'}
@@ -2028,7 +1972,7 @@ export default function MapPage({ params }) {
                           <button
                             className="map-zoom-btn"
                             aria-label="Zoom in"
-                            onClick={zoomIn}
+                            onClick={() => camApi?.zoomIn()}
                             disabled={!view || view.scale >= maxScale}
                           >
                             <FiZoomIn size={13} />
@@ -2042,7 +1986,7 @@ export default function MapPage({ params }) {
                           icon={<FiMaximize size={14} />}
                           size="xs"
                           aria-label="Fit to screen"
-                          onClick={fitToView}
+                          onClick={() => camApi?.fitToView()}
                           style={{
                             background: 'var(--color-bg-subtle)',
                             color: 'var(--color-text-secondary)',
@@ -2134,7 +2078,7 @@ export default function MapPage({ params }) {
                           icon={<FiCrosshair size={14} />}
                           size="xs"
                           aria-label="Frame all pins"
-                          onClick={() => frameAll(visibleActivePins)}
+                          onClick={() => camApi?.frameAll(visibleActivePins)}
                           isDisabled={visibleActivePins.length === 0}
                           style={{
                             background: 'var(--color-bg-subtle)',
@@ -2161,6 +2105,22 @@ export default function MapPage({ params }) {
                       </Tooltip>
                       )}
 
+                      {!isMobile && (
+                        <Tooltip label="Keyboard shortcuts (?)" hasArrow placement="bottom" openDelay={300}>
+                          <IconButton
+                            icon={<FiHelpCircle size={14} />}
+                            size="xs"
+                            aria-label="Keyboard shortcuts"
+                            onClick={() => setHelpOpen(true)}
+                            style={{
+                              background: 'var(--color-bg-subtle)',
+                              color: 'var(--color-text-secondary)',
+                              border: '1px solid var(--color-border)',
+                            }}
+                          />
+                        </Tooltip>
+                      )}
+
                       {/* Phones only: unlock to edit pins, lock to go back to viewing */}
                       {isMobile && (
                         <IconButton
@@ -2185,20 +2145,8 @@ export default function MapPage({ params }) {
               </div>
 
               {/* Canvas — a fixed window; the camera moves the map beneath it */}
-              <Box
-                ref={viewportRef}
-                flex={1}
-                position="relative"
-                overflow="hidden"
-                p={activeMap ? 0 : 4}
-                onPointerDown={activeMap ? onPointerDown : undefined}
-                style={activeMap ? {
-                  // The canvas owns every touch gesture; the page must not scroll
-                  // or rubber-band while one is in progress.
-                  touchAction: 'none',
-                  cursor: panning ? 'grabbing' : toolMode !== 'none' ? 'crosshair' : 'grab',
-                } : undefined}
-              >
+              {/* Canvas — Leaflet owns pan, zoom, markers and clusters */}
+              <Box flex={1} position="relative" overflow="hidden" p={activeMap ? 0 : 4}>
                 {!activeMap ? (
                   <Flex
                     direction="column" align="center" justify="center"
@@ -2220,7 +2168,7 @@ export default function MapPage({ params }) {
                         stacked above it, so it never eats space the fit
                         calculation has already handed to the map. */}
                     {toolMode !== 'none' && (
-                      <Box className="map-hint" px={3} py={2} borderRadius="md" data-no-pan style={{
+                      <Box className="map-hint" px={3} py={2} borderRadius="md" style={{
                         background: 'var(--color-accent-subtle)',
                         border: '1px solid var(--color-accent)',
                         color: 'var(--color-accent)',
@@ -2231,15 +2179,30 @@ export default function MapPage({ params }) {
                         justifyContent: 'space-between',
                         gap: '0.75rem',
                       }}>
-                        <span>
-                          {toolMode === 'pin'
-                            ? 'Click anywhere on the map to place a pin'
-                            : pathWaypoints.length === 0
-                              ? 'Click to set the start of the path'
-                              : `${pathWaypoints.length} waypoint${pathWaypoints.length > 1 ? 's' : ''} — keep clicking to add more`}
-                        </span>
+                        <Box flex={1} minW={0}>
+                          <span>
+                            {toolMode === 'pin'
+                              ? (quickChip
+                                  ? `Click to add ${quickChip.label}${isMobile ? '' : ' · Shift+click to add details'}`
+                                  : 'Click anywhere on the map to place a pin')
+                              : pathWaypoints.length === 0
+                                ? 'Click to set the start of the path'
+                                : `${pathWaypoints.length} waypoint${pathWaypoints.length > 1 ? 's' : ''} — keep clicking to add more`}
+                          </span>
+                          {toolMode === 'pin' && mapDefaults.length > 0 && (
+                            <Box mt={2}>
+                              <QuickAddBar
+                                defaults={mapDefaults}
+                                selected={quickChip?.key ?? null}
+                                onSelect={selectQuick}
+                                showHints={!isMobile}
+                              />
+                            </Box>
+                          )}
+                        </Box>
                         <Box
                           as="button"
+                          aria-label="Leave pin mode"
                           onClick={() => toggleTool(toolMode)}
                           style={{
                             background: 'none', border: 'none', cursor: 'pointer',
@@ -2251,376 +2214,33 @@ export default function MapPage({ params }) {
                       </Box>
                     )}
 
-                    {/* The camera. Everything inside is laid out in the image's
-                        own pixels — pins keep their 0-100% coordinates — and this
-                        transform is the only thing that pans or zooms. Hidden
-                        until the first fit, so a natural-size image never flashes
-                        at the wrong scale. */}
-                    <div
-                      className="map-container"
-                      onClick={handleMapClick}
-                      onContextMenu={handleMapContextMenu}
-                      onMouseMove={handleContainerMouseMove}
-                      onMouseUp={handleContainerMouseUp}
-                      onMouseLeave={handleContainerMouseUp}
-                      style={{
-                        transform: `translate(${view?.x ?? 0}px, ${view?.y ?? 0}px) scale(${view?.scale ?? 1})`,
-                        visibility: view ? 'visible' : 'hidden',
-                        // Markers counter-scale by --map-scale to hold a constant
-                        // on-screen size; pinning it at 1 lets them grow with the
-                        // map instead.
-                        '--map-scale': markerPrefs.scaleWithMap ? 1 : (view?.scale ?? 1),
-                        '--map-pin-size': `${markerPrefs.size}px`,
-                        cursor: draggingPin ? 'grabbing' : undefined,
-                      }}
-                    >
-                      {/* Keyed so each map gets a fresh element: a reused <img>
-                          keeps painting the previous map until the new one
-                          decodes, at the new map's zoom. */}
-                      <img
-                        key={activeMap.id}
-                        ref={imgRef}
-                        src={`${apiBase}${activeMap.image_url}`}
-                        alt={activeMap.name}
-                        className="map-image"
-                        draggable={false}
-                        onLoad={handleImageLoad}
+                    {apiBaseReady && (
+                      <MapCanvas
+                        gameId={id}
+                        mapId={activeMap.id}
+                        imageUrl={`${apiBase}${activeMap.image_url}`}
+                        pins={canvasPins}
+                        hiddenKeys={hiddenTypes}
+                        hideFound={hideFound}
+                        minZoomByKey={minZoomByKey}
+                        markerPrefs={markerPrefs}
+                        openPinId={openPinId}
+                        editable={!isLocked}
+                        toolMode={toolMode}
+                        pendingPin={pendingPin}
+                        pathWaypoints={pathWaypoints}
+                        initialCamera={initialCamRef.current?.mapId === activeMap.id ? initialCamRef.current.cam : undefined}
+                        renderPopup={isMobile ? undefined : renderPinPopup}
+                        renderWaypointPopup={renderWaypointPopup}
+                        onReady={handleCanvasReady}
+                        onCameraChange={setCamera}
+                        onMapClick={handleMapClick}
+                        onAddAt={handleAddAt}
+                        onPinClick={handlePinClick}
+                        onPinMove={handlePinMove}
+                        onClosePopup={() => setOpenPinId(null)}
                       />
-
-                      {/* Path polyline (SVG overlay using normalized 0-100 viewBox) */}
-                      {pathWaypoints.length >= 2 && (
-                        <svg
-                          viewBox="0 0 100 100"
-                          preserveAspectRatio="none"
-                          style={{
-                            position: 'absolute',
-                            top: 0, left: 0,
-                            width: '100%', height: '100%',
-                            pointerEvents: 'none',
-                            zIndex: 5,
-                          }}
-                        >
-                          <polyline
-                            points={pathWaypoints.map(wp => `${wp.x_percent},${wp.y_percent}`).join(' ')}
-                            fill="none"
-                            stroke="var(--color-accent)"
-                            strokeWidth="0.6"
-                            strokeLinejoin="round"
-                            strokeLinecap="round"
-                            vectorEffect="non-scaling-stroke"
-                          />
-                        </svg>
-                      )}
-
-                      {/* Path waypoints */}
-                      {pathWaypoints.map((wp, idx) => (
-                        <Popover
-                          key={wp.id}
-                          placement="top"
-                          closeOnBlur
-                          offset={[0, 4]}
-                        >
-                          <PopoverTrigger>
-                            <div
-                              style={{
-                                position: 'absolute',
-                                left: `${wp.x_percent}%`,
-                                top:  `${wp.y_percent}%`,
-                                transform: 'translate(-50%, -50%) scale(calc(1 / var(--map-scale, 1)))',
-                                zIndex: 15,
-                                cursor: 'pointer',
-                                width: '14px',
-                                height: '14px',
-                                borderRadius: '50%',
-                                background: idx === 0 ? 'var(--color-success, #48bb78)' : 'var(--color-accent)',
-                                border: '2px solid white',
-                                boxShadow: '0 1px 4px rgba(0,0,0,0.4)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <Text fontSize="8px" style={{ color: 'white', fontWeight: 700, lineHeight: 1, userSelect: 'none' }}>
-                                {idx + 1}
-                              </Text>
-                            </div>
-                          </PopoverTrigger>
-                          <PopoverContent
-                            className="map-pin-popover"
-                            style={{ color: 'var(--color-text-primary)', maxWidth: '160px' }}
-                          >
-                            <PopoverBody>
-                              <Flex align="center" justify="space-between" gap={2}>
-                                <Text fontSize="xs">
-                                  {idx === 0 ? 'Start' : idx === pathWaypoints.length - 1 ? 'End' : `Waypoint ${idx + 1}`}
-                                </Text>
-                                <IconButton
-                                  icon={<FiTrash2 size={11} />}
-                                  size="xs"
-                                  variant="ghost"
-                                  aria-label="Delete waypoint"
-                                  onClick={(e) => { e.stopPropagation(); handleDeleteWaypoint(wp.id); }}
-                                  style={{ color: 'var(--color-danger)', minWidth: '22px', height: '22px' }}
-                                />
-                              </Flex>
-                            </PopoverBody>
-                          </PopoverContent>
-                        </Popover>
-                      ))}
-
-                      {/* Ghost dot — shows where pin will land while modal is open */}
-                      {pendingPin && (
-                        <div style={{
-                          position: 'absolute',
-                          left: `${pendingPin.x_percent}%`,
-                          top:  `${pendingPin.y_percent}%`,
-                          transform: 'translate(-50%, -50%) scale(calc(1 / var(--map-scale, 1)))',
-                          zIndex: 20,
-                          pointerEvents: 'none',
-                        }}>
-                          {/* Outer pulse ring */}
-                          <div style={{
-                            position: 'absolute',
-                            width: '24px', height: '24px',
-                            borderRadius: '50%',
-                            top: '50%', left: '50%',
-                            transform: 'translate(-50%, -50%)',
-                            border: '2px solid var(--color-accent)',
-                            opacity: 0.5,
-                            animation: 'pin-ghost-pulse 1.2s ease-in-out infinite',
-                          }} />
-                          {/* Inner dot */}
-                          <div style={{
-                            width: '10px', height: '10px',
-                            borderRadius: '50%',
-                            background: 'var(--color-accent)',
-                            border: '2px solid white',
-                            boxShadow: '0 1px 6px rgba(0,0,0,0.4)',
-                          }} />
-                        </div>
-                      )}
-
-                      {/* Crowds of markers, collapsed into one bubble each */}
-                      {drawnClusters.map(cluster => (
-                        <div
-                          key={`cluster:${cluster.key}`}
-                          className={`map-cluster${cluster.allFound ? ' map-cluster--found' : ''}`}
-                          style={{
-                            left: `${cluster.x_percent}%`,
-                            top:  `${cluster.y_percent}%`,
-                            transform: 'translate(-50%, -50%) scale(calc(1 / var(--map-scale, 1)))',
-                            background: `var(--color-pin-${cluster.color})`,
-                          }}
-                          title={`${cluster.count} markers — click to zoom in`}
-                          onMouseDown={(e) => e.stopPropagation()}
-                          onClick={(e) => { e.stopPropagation(); frameAll(cluster.members); }}
-                        >
-                          {cluster.count}
-                        </div>
-                      ))}
-
-                      {/* Placed pins — disambiguated across the whole map, then
-                          grouped and culled to what the camera can see. */}
-                      {drawnPins.map(pin => {
-                        const isDragging = draggingPin?.pinId === pin.id;
-                        const { color: pinColor, icon: pinIcon } = parsePinStyle(pin.color);
-                        const isHovered = openPinId === pin.id;
-                        const isTrackable = trackableKeys.has(typeKey(pinColor, pinIcon));
-                        const isFound = !!pin.found;
-                        // Draggable in pin tool mode, or when this pin is the selected one.
-                        const isDraggable = !isLocked && (toolMode === 'pin' || isHovered);
-                        return (
-                          <div
-                            key={pin.id}
-                            className={`map-pin${isFound ? ' map-pin--found' : ''}`}
-                            style={{
-                              left: `${pin.x_percent}%`,
-                              top: `${pin.y_percent}%`,
-                              // Counter-scales the camera so the marker keeps the
-                              // same size on screen at every zoom level.
-                              transform: 'translate(-50%, -50%) scale(calc(1 / var(--map-scale, 1)))',
-                              cursor: isDragging ? 'grabbing' : (isDraggable ? 'grab' : 'pointer'),
-                              opacity: isDragging ? 0.85 : (isFound ? 0.45 : 1),
-                              filter: isDragging ? 'drop-shadow(0 4px 8px rgba(0,0,0,0.5))' : undefined,
-                              zIndex: isDragging ? 50 : isHovered ? 30 : undefined,
-                            }}
-                            onMouseDown={isDraggable ? (e) => {
-                              handlePinDragStart(e, pin);
-                              if (toolMode === 'pin') setOpenPinId(null);
-                            } : undefined}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (justDraggedRef.current) { justDraggedRef.current = false; return; }
-                              if (toolMode === 'pin') { openEditPin(pin); return; }
-                              setOpenPinId(prev => prev === pin.id ? null : pin.id);
-                              setActivePinId(pin.id);
-                            }}
-                          >
-                            <PinIcon color={pinColor} icon={pinIcon} size={markerPrefs.size} />
-                            {/* Found check badge */}
-                            {isFound && (
-                              <span className="map-pin-found-badge"><FiCheck size={9} /></span>
-                            )}
-                            {/* Pin tooltip */}
-                            {isHovered && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                onMouseDown={(e) => e.stopPropagation()}
-                                style={{
-                                  position: 'absolute',
-                                  bottom: 'calc(100% + 8px)',
-                                  left: '50%',
-                                  transform: 'translateX(-50%)',
-                                  zIndex: 100,
-                                  pointerEvents: 'auto',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-
-                                }}
-                              >
-                                {/* Callout */}
-                                <div style={{
-                                  background: 'rgba(10, 10, 14, 0.62)',
-                                  backdropFilter: 'blur(14px)',
-                                  WebkitBackdropFilter: 'blur(14px)',
-                                  border: '1px solid rgba(255,255,255,0.08)',
-                                  borderRadius: '7px',
-                                  minWidth: '140px',
-                                  maxWidth: '230px',
-                                  cursor: 'default',
-                                  boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
-                                  overflow: 'hidden',
-                                }}>
-                                  {/* Header row: the name, across the full
-                                      width. The actions used to share this row
-                                      and left it about two characters wide. */}
-                                  <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    padding: '3px 8px',
-                                    borderBottom: '1px solid rgba(255,255,255,0.06)',
-                                  }}>
-                                    {/* Always one line, and centred. The line box
-                                        has to clear the glyphs: at 10px a 1.3 line
-                                        height is shorter than the font's own
-                                        content area, and overflow:hidden was
-                                        shaving the descenders off. */}
-                                    <div style={{
-                                      flex: 1,
-                                      minWidth: 0,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      minHeight: '17px',
-                                    }}>
-                                      <span style={{
-                                        width: '100%',
-                                        fontWeight: 600,
-                                        fontSize: '10px',
-                                        lineHeight: 1.6,
-                                        color: 'rgba(255,255,255,0.95)',
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        whiteSpace: 'nowrap',
-                                      }}>
-                                        {pin.displayLabel}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  {/* Editable description / note */}
-                                  <textarea
-                                    key={pin.id}
-                                    className="map-pin-note"
-                                    defaultValue={pin.description || ''}
-                                    placeholder="Add a note…"
-                                    rows={2}
-                                    onClick={(e) => e.stopPropagation()}
-                                    onBlur={(e) => handleSaveDescription(pin, e.target.value)}
-                                  />
-                                  {/* Actions — their own row, so the name above
-                                      keeps the full width of the bubble. */}
-                                  <div style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'flex-end',
-                                    gap: '2px',
-                                    padding: '1px 4px 2px',
-                                    borderTop: '1px solid rgba(255,255,255,0.06)',
-                                  }}>
-                                    {isTrackable && (
-                                      <Tooltip label={isFound ? 'Found — click to unmark' : 'Mark as found'} hasArrow placement="top" openDelay={400}>
-                                        <button
-                                          onClick={(e) => { e.stopPropagation(); handleToggleFound(pin); }}
-                                          style={{
-                                            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                            width: '22px', height: '22px', borderRadius: '4px',
-                                            background: isFound ? 'var(--color-accent)' : 'transparent',
-                                            border: 'none',
-                                            color: isFound ? 'white' : 'rgba(255,255,255,0.45)',
-                                            cursor: 'pointer',
-                                            transition: 'color 0.15s, background 0.15s',
-                                          }}
-                                          onMouseEnter={e => { if (!isFound) { e.currentTarget.style.color = 'rgba(255,255,255,0.9)'; e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; } }}
-                                          onMouseLeave={e => { if (!isFound) { e.currentTarget.style.color = 'rgba(255,255,255,0.45)'; e.currentTarget.style.background = 'transparent'; } }}
-                                        >
-                                          <FiCheck size={11} />
-                                        </button>
-                                      </Tooltip>
-                                    )}
-                                    <Tooltip label="Copy link to this pin" hasArrow placement="top" openDelay={400}>
-                                      <button
-                                        onClick={(e) => { e.stopPropagation(); handleCopyPinLink(pin); }}
-                                        style={{
-                                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                          width: '22px', height: '22px', borderRadius: '4px',
-                                          background: 'transparent', border: 'none',
-                                          color: 'rgba(255,255,255,0.45)', cursor: 'pointer',
-                                          transition: 'color 0.15s, background 0.15s',
-                                        }}
-                                        onMouseEnter={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.9)'; e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
-                                        onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.45)'; e.currentTarget.style.background = 'transparent'; }}
-                                      >
-                                        <FiLink size={10} />
-                                      </button>
-                                    </Tooltip>
-                                    {!isLocked && (<>
-                                    <Tooltip label="Edit" hasArrow placement="top" openDelay={400}>
-                                      <button
-                                        onClick={(e) => { e.stopPropagation(); openEditPin(pin); }}
-                                        style={{
-                                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                          width: '22px', height: '22px', borderRadius: '4px',
-                                          background: 'transparent', border: 'none',
-                                          color: 'rgba(255,255,255,0.45)', cursor: 'pointer',
-                                          transition: 'color 0.15s, background 0.15s',
-                                        }}
-                                        onMouseEnter={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.9)'; e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; }}
-                                        onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.45)'; e.currentTarget.style.background = 'transparent'; }}
-                                      >
-                                        <FiEdit2 size={10} />
-                                      </button>
-                                    </Tooltip>
-                                    <HoldToDelete onDelete={() => handleDeletePin(pin.id)} inMap />
-                                    </>)}
-                                  </div>
-                                </div>
-                                {/* Arrow */}
-                                <div style={{
-                                  width: '7px', height: '7px',
-                                  background: 'rgba(10, 10, 14, 0.62)',
-                                  border: '1px solid rgba(255,255,255,0.08)',
-                                  borderTop: 'none', borderLeft: 'none',
-                                  transform: 'rotate(45deg)',
-                                  marginTop: '-4px',
-                                  flexShrink: 0,
-                                }} />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    )}
                   </>
                 )}
               </Box>
@@ -2651,6 +2271,23 @@ export default function MapPage({ params }) {
         defaultLabel={`Pin ${activePins.length + 1}`}
         mapDefaults={mapDefaults}
       />
+
+      {/* ── Phones: the pin as a bottom sheet (desktop uses the Leaflet popup) ── */}
+      {isMobile && (
+        <PinSheet
+          isOpen={openPinId != null}
+          onClose={() => setOpenPinId(null)}
+          pin={openPin}
+          {...(openPin ? popupProps(openPin) : {})}
+        />
+      )}
+
+      {/* ── Phones: legend / filters drawer ── */}
+      {isMobile && (
+        <MapLegendDrawer isOpen={filtersOpen} onClose={() => setFiltersOpen(false)} {...legendProps} />
+      )}
+
+      <ShortcutHelp isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
 
       {/* ── Map Modal ── */}
       <NewMapModal

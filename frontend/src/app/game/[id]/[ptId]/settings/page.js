@@ -18,9 +18,10 @@ import { PIN_COLORS, PIN_TYPES, PinIcon } from '@/constants/pins';
 import { slugifyGroup, normalizeIcon, resolveGroupCodes } from '@/utils/noteIcons';
 
 // ── Section wrapper ────────────────────────────────────────────────────────────
-function Section({ icon: Icon, title, description, children }) {
+function Section({ id, icon: Icon, title, description, children }) {
   return (
     <Box
+      id={id}
       mb={3}
       style={{
         background: 'var(--color-bg-surface)',
@@ -216,6 +217,13 @@ export default function GameSettingsPage({ params }) {
     };
     load();
   }, [id, user]);
+
+  // Jump to a #hash section (e.g. #map-defaults) once the page has rendered.
+  useEffect(() => {
+    if (loading || typeof window === 'undefined' || !window.location.hash) return;
+    const el = document.getElementById(window.location.hash.slice(1));
+    if (el) el.scrollIntoView({ block: 'start' });
+  }, [loading]);
 
   // ── Debounced auto-save whenever settings change ────────────────────────────
   useEffect(() => {
@@ -489,6 +497,7 @@ export default function GameSettingsPage({ params }) {
 
           {/* ── Map Defaults ── */}
           <Section
+            id="map-defaults"
             icon={FiMap}
             title="Map Defaults"
             description="Map a pin type + color to a default label and category. In the map editor these appear as one-click markers and as the legend. Enable Track to count found/total progress for that type, and set From zoom to keep a dense type hidden until the map is zoomed in that far."
