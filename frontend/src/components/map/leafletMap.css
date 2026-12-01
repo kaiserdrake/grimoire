@@ -1,0 +1,172 @@
+/* ── Leaflet map viewer (MapCanvas) ────────────────────────────────────────────
+   Loaded only with the map chunk. Reuses the existing .map-pin / .map-cluster /
+   .map-pin-found-badge looks from globals.css and adapts them to Leaflet's panes,
+   themed with the app's CSS variables. */
+
+.map-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.map-canvas-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+}
+.map-canvas .leaflet-container {
+  width: 100%;
+  height: 100%;
+  background: var(--color-bg-page);
+  font: inherit;
+  outline: none;
+}
+.map-canvas--tool .leaflet-container,
+.map-canvas--tool .leaflet-container.leaflet-grab { cursor: crosshair; }
+
+/* ── Pins ── */
+/* Leaflet positions markers with an inline transform; the old viewer's
+   translate(-50%,-50%) rule for .map-pin must never apply here (the divIcon's
+   iconAnchor does the centring). Inline styles still win where Leaflet sets them. */
+.leaflet-marker-icon.map-pin {
+  transform: none;
+  background: transparent;
+  border: none;
+}
+.leaflet-marker-icon.map-pin.leaflet-marker-draggable { cursor: grab; }
+.leaflet-marker-icon.map-pin.leaflet-drag-target,
+.leaflet-dragging .leaflet-marker-icon.map-pin.leaflet-marker-draggable {
+  cursor: grabbing;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5));
+}
+.map-pin-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform: scale(var(--pin-zoom-scale, 1));
+  transform-origin: 50% 50%;
+}
+/* Dimmed on the body, not the icon: Leaflet and markercluster write the icon's
+   inline opacity during animations. */
+.leaflet-marker-icon.map-pin--found .map-pin-body { opacity: 0.45; }
+.leaflet-marker-icon.map-pin--found:hover .map-pin-body { opacity: 0.8; }
+/* The open pin: lifted and ringed. */
+.leaflet-marker-icon.map-pin--open .map-pin-body {
+  filter: drop-shadow(0 0 3px var(--color-accent)) drop-shadow(0 0 6px var(--color-accent));
+}
+.leaflet-marker-icon.map-pin--open .map-pin-body { opacity: 1; }
+
+/* ── Clusters ── */
+/* Zero-size icon on the cluster's point; the bubble centres itself on it. */
+.leaflet-marker-icon.map-cluster-icon {
+  background: transparent;
+  border: none;
+  overflow: visible;
+}
+.map-cluster-icon .map-cluster {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+/* ── Hover label ── */
+.leaflet-tooltip.map-pin-label {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.leaflet-tooltip-top.map-pin-label::before { border-top-color: var(--color-border); }
+
+/* ── Popups ── */
+.map-canvas .leaflet-popup-content-wrapper {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+.map-canvas .leaflet-popup-content {
+  margin: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.map-canvas .leaflet-popup-tip {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+}
+.map-canvas .leaflet-container a.leaflet-popup-close-button {
+  color: var(--color-text-muted);
+}
+.map-canvas .leaflet-container a.leaflet-popup-close-button:hover {
+  color: var(--color-text-primary);
+}
+
+/* ── Path ── */
+.map-canvas path.map-path {
+  stroke: var(--color-accent);
+}
+.leaflet-marker-icon.map-waypoint-icon {
+  background: transparent;
+  border: none;
+}
+.map-waypoint {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--color-accent);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 10px;
+  text-align: center;
+  user-select: none;
+  cursor: pointer;
+}
+.map-waypoint--start { background: var(--color-success, #48bb78); }
+
+/* ── Ghost dot: where a pin is about to land ── */
+.leaflet-marker-icon.map-ghost {
+  background: transparent;
+  border: none;
+  pointer-events: none;
+}
+.map-ghost-ring,
+.map-ghost-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.map-ghost-ring {
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--color-accent);
+  opacity: 0.5;
+  animation: map-ghost-pulse 1.2s ease-in-out infinite;
+}
+.map-ghost-dot {
+  width: 10px;
+  height: 10px;
+  background: var(--color-accent);
+  border: 2px solid #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+}
+@keyframes map-ghost-pulse {
+  0%, 100% { transform: translate(-50%, -50%) scale(1);   opacity: 0.5; }
+  50%      { transform: translate(-50%, -50%) scale(1.6); opacity: 0; }
+}
