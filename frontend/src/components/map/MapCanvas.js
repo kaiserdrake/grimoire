@@ -61,15 +61,15 @@
  *   onClosePopup()      The user closed the pin popup (its close button, a click
  *                       on the map background, or opening a waypoint popup).
  *
- * ── Camera API (same shape as useMapView where it applies) ─────────────────
+ * ── Camera API ─────────────────────────────────────────────────────────
  *   zoomIn() / zoomOut()          one 1.25x step about the centre
  *   zoomTo(scale)                 absolute scale (1 = natural size)
- *   panBy(dx, dy)                 moves the *image* by dx,dy screen px, like
- *                                 useMapView (ArrowLeft → panBy(step, 0))
+ *   panBy(dx, dy)                 moves the *image* by dx,dy screen px
+ *                                 (ArrowLeft → panBy(step, 0))
  *   fitToView()                   animated fit of the whole image
  *   focusOn(x%, y%, {scale, animate = true})  centre a point; animate false jumps
  *   frameAll(points)              fit pins ({x_percent, y_percent}), 15% floor
- *   centerPercent() → {x, y, scale} | null    (as useMapView; feeds encodeCamera)
+ *   centerPercent() → {x, y, scale} | null    (feeds encodeCamera)
  *   getView() → {cx, cy, scale} | null
  *   getZoom() → number | null
  *   showPin(pinId) → Promise<boolean>   un-cluster a pin (zoomToShowLayer); false
