@@ -711,7 +711,7 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
                   >
                     <FiUpload size={24} style={{ marginBottom: '0.5rem' }} />
                     <Text fontSize="sm">{file ? file.name : 'Click to upload image'}</Text>
-                    <input id="map-upload" type="file" accept="image/*" style={{ display: 'none' }}
+                    <input id="map-upload" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: 'none' }}
                       onChange={e => setFile(e.target.files[0] || null)} />
                   </Box>
                 </TabPanel>

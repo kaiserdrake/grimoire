@@ -10,6 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { query, withTransaction } from './db.js';
 import { safeFetch, SafeFetchError } from './safeFetch.js';
+import { finalizeUploadedFile } from './uploadSniff.js';
 import { checkIconImage, ICON_MAX_BYTES } from './uploadCheck.js';
 import {
   parseId, validateCategoryInput, styleString, iconAttachmentId, resolvePinCategoryUpdate,
@@ -54,9 +55,10 @@ const upload = multer({
       fs.mkdirSync(dir, { recursive: true });
       cb(null, dir);
     },
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).toLowerCase() || '.bin';
-      cb(null, `${crypto.randomUUID()}${ext}`);
+    // Temporary name: the route sniffs the content and renames the file to the
+    // real image extension (finalizeUploadedFile). Client names are never used.
+    filename: (_req, _file, cb) => {
+      cb(null, `${crypto.randomUUID()}.upload`);
     },
   }),
   limits: { fileSize: UPLOAD_MAX_BYTES },
@@ -1388,6 +1390,7 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
 }, upload.single('file'), async (req, res) => {
   const { gameId, set } = req.params;
   const userId = req.user.id;
+  let uploadedPath = req.file ? req.file.path : null; // follows the rename after the content check
 
   try {
     const gameCheck = await query('SELECT id FROM games WHERE id=$1 AND user_id=$2', [gameId, userId]);
@@ -1412,36 +1415,35 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
 
     // ── Case 1: local file upload ──
     if (req.file) {
+      // Content check: the stored type and extension come from the bytes, not the client.
+      const checked = await finalizeUploadedFile(req.file.path);
+      if (!checked.ok) {
+        uploadedPath = null; // already deleted
+        return res.status(checked.status).json({ message: checked.message });
+      }
+      uploadedPath = checked.filePath;
       const remaining = await checkQuota(req.file.size);
       if (remaining !== null) {
-        fs.unlink(req.file.path, () => {});
+        fs.unlink(checked.filePath, () => {});
         return res.status(413).json({ message: `Storage quota exceeded. You have ${formatBytes(remaining)} remaining.` });
       }
-      // ── icons set: content check (size, sniffed type, dimensions), then store under the sniffed ext ──
+      // ── icons set: stricter limits (2 MiB, 2048 px) on top of the general content check ──
       if (set === 'icons') {
-        let check;
-        if (req.file.size > ICON_MAX_BYTES) {
-          check = { ok: false, status: 413, message: 'Icon is too large (max 2 MB).' };
-        } else {
-          check = checkIconImage(fs.readFileSync(req.file.path));
-        }
+        const check = req.file.size > ICON_MAX_BYTES
+          ? { ok: false, status: 413, message: 'Icon is too large (max 2 MB).' }
+          : checkIconImage(fs.readFileSync(checked.filePath));
         if (!check.ok) {
-          fs.unlink(req.file.path, () => {});
+          fs.unlink(checked.filePath, () => {});
+          uploadedPath = null;
           return res.status(check.status).json({ message: check.message });
         }
-        const newName = `${path.basename(req.file.filename, path.extname(req.file.filename))}${check.ext}`;
-        const newPath = path.join(path.dirname(req.file.path), newName);
-        if (newPath !== req.file.path) fs.renameSync(req.file.path, newPath);
-        req.file.filename = newName;
-        req.file.path = newPath;
-        req.file.mimetype = check.mime;
       }
       // ── end icons block ──
-      const url = `/uploads/games/${gameId}/${set}/${req.file.filename}`;
+      const url = `/uploads/games/${gameId}/${set}/${checked.filename}`;
       const result = await query(
         `INSERT INTO game_attachments (game_id, user_id, set_type, filename, original_name, mime_type, file_path, url, source, file_size)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'upload',$9) RETURNING id, set_type, filename, original_name, mime_type, url, source, created_at`,
-        [gameId, userId, set, req.file.filename, req.file.originalname, req.file.mimetype, req.file.path, url, req.file.size]
+        [gameId, userId, set, checked.filename, req.file.originalname, checked.mime, checked.filePath, url, req.file.size]
       );
       return res.status(201).json(result.rows[0]);
     }
@@ -1497,7 +1499,7 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
     return res.status(201).json(result.rows[0]);
 
   } catch (err) {
-    if (req.file) fs.unlink(req.file.path, () => {});
+    if (uploadedPath) fs.unlink(uploadedPath, () => {});
     console.error('Error creating attachment:', err);
     res.status(500).json({ message: 'Server error.' });
   }
