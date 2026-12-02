@@ -289,7 +289,7 @@ export default function GameSettingsPage({ params }) {
           <Spinner style={{ color: 'var(--color-accent)' }} />
         </Flex>
       ) : (
-        <Box style={{ maxWidth: '760px', margin: '0 auto', padding: '1rem 1rem 3rem' }}>
+        <Box className="settings-tight" style={{ maxWidth: '760px', margin: '0 auto', padding: '1rem 1rem 3rem' }}>
           <Flex align="center" justify="space-between" mb={4} gap={3} wrap="wrap">
             <HStack spacing={2} minW={0}>
               <FiSettings size={15} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />
@@ -470,7 +470,7 @@ export default function GameSettingsPage({ params }) {
       {/* ── Add-icon-by-URL modal ── */}
       <Modal isOpen={urlModalIdx != null} onClose={() => setUrlModalIdx(null)} size="sm" isCentered>
         <ModalOverlay />
-        <ModalContent style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}>
+        <ModalContent className="settings-tight" style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}>
           <ModalHeader fontSize="sm">Add icon from URL</ModalHeader>
           <ModalCloseButton />
           <ModalBody>
