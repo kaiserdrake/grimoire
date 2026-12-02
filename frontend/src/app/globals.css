@@ -1966,6 +1966,11 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   .page-container { padding: 1rem; }
 }
 
+/* Settings surfaces: Chakra runs with resetCSS={false}, so Text (<p>) and Heading
+   (<h2>) keep the browser's 1em margins, which shows as a blank line after each line.
+   :where() has zero specificity, so explicit Chakra mt/mb props still apply. */
+:where(.settings-tight) :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }
+
 /* ── Settings modal ────────────────────────────────────────────────────────── */
 .settings-section {
   background: var(--color-bg-subtle);

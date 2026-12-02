@@ -150,6 +150,7 @@ export default function SettingsModal({ isOpen, onClose }) {
     <Modal isOpen={isOpen} onClose={handleClose} size="md" isCentered scrollBehavior="inside">
       <ModalOverlay backdropFilter="blur(4px)" />
       <ModalContent
+        className="settings-tight"
         bg="var(--color-bg-surface)"
         borderColor="var(--color-border)"
         borderWidth="1px"

@@ -106,7 +106,7 @@ export default function CategoryIconPicker({ isOpen, onClose, gameId, apiBase, c
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="lg" isCentered scrollBehavior="inside">
       <ModalOverlay />
-      <ModalContent style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}>
+      <ModalContent className="settings-tight" style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}>
         <ModalHeader fontSize="sm">Choose an icon</ModalHeader>
         <ModalCloseButton />
         <ModalBody pb={4}>
