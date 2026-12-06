@@ -1,12 +1,17 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
   Box, Flex, HStack, VStack, Text, Spinner, SimpleGrid,
   Badge, Tooltip, Button, Input, useToast,
 } from '@chakra-ui/react';
 import { api } from '@/utils/api';
+import {
+  normalizePrefs, getPlatforms, optionsFor, suggestOrder, diffOrders, mergeSavedOrder,
+} from '@/utils/backlogSuggest.mjs';
+import SuggestQuestionnaire from '@/components/backlog/SuggestQuestionnaire';
+import SuggestPreview from '@/components/backlog/SuggestPreview';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
@@ -48,21 +53,6 @@ const fmtHours = (h) => {
   if (h < 1) return `${Math.round(h * 60)}m`;
   return `${h % 1 === 0 ? h : h.toFixed(1)}h`;
 };
-
-const getPlatforms = (game) => {
-  const fromPT = (game.playthroughs || []).map((p) => p.platform).filter(Boolean);
-  if (fromPT.length) return [...new Set(fromPT)];
-  if (game.releases) {
-    try {
-      const r = typeof game.releases === 'string' ? JSON.parse(game.releases) : game.releases;
-      return [...new Set(r.map((x) => x.platform).filter(Boolean))];
-    } catch { /**/ }
-  }
-  return [];
-};
-
-const suggestOrder = (games) =>
-  [...games].sort((a, b) => (a.time_to_beat ?? Infinity) - (b.time_to_beat ?? Infinity));
 
 // ── Stat Card ─────────────────────────────────────────────────────────────────
 const StatCard = ({ label, value, sub, accent }) => (
@@ -312,6 +302,9 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
   const [ordered, setOrdered]         = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving]   = useState(false);
+  const [mode, setMode]       = useState('list');   // 'list' | 'questionnaire' | 'preview'
+  const [prefs, setPrefs]     = useState(() => normalizePrefs(null));
+  const [applying, setApplying] = useState(false);
   const toast = useToast();
   const dragSrc   = useRef(null);
   const orderedRef = useRef([]);   // kept in sync so handleDragEnd can read latest
@@ -322,12 +315,14 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
   // Load on open
   useEffect(() => {
     if (!isOpen) return;
+    setMode('list');
     setLoading(true);
     (async () => {
       try {
-        const [allGamesResult, savedResult] = await Promise.allSettled([
+        const [allGamesResult, savedResult, prefsResult] = await Promise.allSettled([
           api.games.list(),
           api.settings.get('backlog_priority'),
+          api.settings.get('backlog_suggest_prefs'),
         ]);
         const allGames = allGamesResult.status === 'fulfilled' ? allGamesResult.value : [];
         const savedIds = savedResult.status === 'fulfilled' && Array.isArray(savedResult.value) ? savedResult.value : [];
@@ -340,14 +335,9 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
         setGames(priorityGames);
         setActiveGames(active);
 
-        if (savedIds.length > 0) {
-          const byId = Object.fromEntries(priorityGames.map((g) => [g.id, g]));
-          const savedOrdered = savedIds.map((id) => byId[id]).filter(Boolean);
-          const newGames = priorityGames.filter((g) => !savedIds.includes(g.id));
-          setOrdered([...savedOrdered, ...suggestOrder(newGames)]);
-        } else {
-          setOrdered(suggestOrder(priorityGames));
-        }
+        const loadedPrefs = normalizePrefs(prefsResult.status === 'fulfilled' ? prefsResult.value : null);
+        setPrefs(loadedPrefs);
+        setOrdered(mergeSavedOrder(priorityGames, savedIds, loadedPrefs));
       } catch (err) {
         console.error(err);
       } finally {
@@ -384,19 +374,36 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
     }
   }, [toast]);
 
-  // Reset to suggested order and auto-save
-  const resetOrder = async () => {
-    const next = suggestOrder(games);
-    setOrdered(next);
-    setSaving(true);
+  // ── Suggest (nothing is written until Apply) ─────────────────────────────────
+  const options = useMemo(() => optionsFor(games), [games]);
+
+  const suggestion = useMemo(() => {
+    if (mode === 'list') return null;
+    const currentIds = ordered.map((g) => g.id);
+    const { ids, reasons } = suggestOrder(games, prefs, currentIds);
+    const byId = Object.fromEntries(games.map((g) => [g.id, g]));
+    return { ids, reasons, games: ids.map((id) => byId[id]), diff: diffOrders(currentIds, ids) };
+  }, [mode, games, prefs, ordered]);
+
+  const applySuggestion = async () => {
+    if (!suggestion) return;
+    setApplying(true);
     try {
-      await api.settings.set('backlog_priority', next.map((g) => g.id));
-      toast({ title: 'Order reset to suggestion', status: 'success', duration: 2000, isClosable: true });
+      await api.settings.set('backlog_priority', suggestion.ids);
     } catch {
-      toast({ title: 'Failed to save priority', status: 'error', duration: 3000, isClosable: true });
-    } finally {
-      setSaving(false);
+      toast({ title: 'Failed to save the new order', status: 'error', duration: 3000, isClosable: true });
+      setApplying(false);
+      return;
     }
+    setOrdered(suggestion.games);
+    try {
+      await api.settings.set('backlog_suggest_prefs', prefs);
+      toast({ title: 'Order applied', status: 'success', duration: 2000, isClosable: true });
+    } catch {
+      toast({ title: 'Order applied, but your answers could not be saved', status: 'warning', duration: 4000, isClosable: true });
+    }
+    setApplying(false);
+    setMode('list');
   };
 
   // Update time_to_beat in local state after inline edit
@@ -412,8 +419,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
   const avgHours     = gamesWithTTB.length ? totalHours / gamesWithTTB.length : 0;
   const shortest     = gamesWithTTB.length ? gamesWithTTB.reduce((a, b) => a.time_to_beat < b.time_to_beat ? a : b) : null;
 
-  const platformCounts = {};
-  games.forEach((g) => getPlatforms(g).forEach((p) => { platformCounts[p] = (platformCounts[p] || 0) + 1; }));
+  const platformCounts = options.platformCounts;
   const topPlatforms = Object.entries(platformCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   return (
@@ -423,7 +429,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
         bg="var(--color-bg-surface)"
         border="1px solid var(--color-border)"
         borderRadius="14px"
-        maxW="680px"
+        maxW={mode === 'preview' ? '900px' : '680px'}
         mx={4}
       >
         <ModalHeader pb={2}>
@@ -437,13 +443,13 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                 {saving && <Text as="span" ml={2} fontSize="11px" color="var(--color-accent)">Saving…</Text>}
               </Text>
             </Box>
-            <Tooltip label="Reset to suggested order (shortest first)">
+            <Tooltip label="Suggest an order (preview first)">
               <Button
                 size="xs"
                 variant="ghost"
                 leftIcon={<ResetIcon />}
-                onClick={resetOrder}
-                isDisabled={loading || games.length === 0}
+                onClick={() => setMode('questionnaire')}
+                isDisabled={loading || games.length === 0 || mode !== 'list'}
                 color="var(--color-text-muted)"
                 _hover={{ color: 'var(--color-text-primary)' }}
               >
@@ -464,6 +470,30 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
               <Text fontSize="28px">📋</Text>
               <Text fontSize="13px">No games in your backlog or wishlist yet.</Text>
             </Flex>
+          ) : mode === 'questionnaire' ? (
+            <VStack spacing={4} align="stretch">
+              <SuggestQuestionnaire prefs={prefs} options={options} onChange={(p) => setPrefs(normalizePrefs(p))} />
+              <Text fontSize="12px" color="var(--color-text-muted)">
+                Play next would be: <b style={{ color: 'var(--color-text-primary)' }}>{suggestion?.games[0]?.title || '—'}</b>
+              </Text>
+              <HStack justify="flex-end">
+                <Button size="sm" variant="ghost" onClick={() => setMode('list')}>Cancel</Button>
+                <Button size="sm" onClick={() => setMode('preview')} style={{ background: 'var(--color-accent)', color: 'white' }}>
+                  Preview
+                </Button>
+              </HStack>
+            </VStack>
+          ) : mode === 'preview' && suggestion ? (
+            <VStack spacing={4} align="stretch">
+              <HStack justify="flex-end">
+                <Button size="sm" variant="ghost" onClick={() => setMode('list')} isDisabled={applying}>Discard</Button>
+                <Button size="sm" variant="outline" onClick={() => setMode('questionnaire')} isDisabled={applying}>Change answers</Button>
+                <Button size="sm" isLoading={applying} onClick={applySuggestion} style={{ background: 'var(--color-accent)', color: 'white' }}>
+                  Apply
+                </Button>
+              </HStack>
+              <SuggestPreview current={ordered} suggested={suggestion.games} diff={suggestion.diff} reasons={suggestion.reasons} />
+            </VStack>
           ) : (
             <VStack spacing={5} align="stretch">
               {/* Stats */}
