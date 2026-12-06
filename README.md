@@ -12,6 +12,7 @@ A personal video game journal. Track your backlog, write markdown notes, and ann
 ## Features
 
 - **Backlog** — Add games via IGDB search or manually. Filter by status: Backlog, Playing, Completed, Dropped.
+- **Suggest order** — In Examine Backlog, answer a short questionnaire (length, ratings, platform, release, genres) and preview the suggested order side by side with the current one. Nothing is saved until you Apply.
 - **Notes** — Per-game markdown editor with live inline preview and auto-save.
 - **Maps** — Upload a game map image and place annotated pins with labels, descriptions, and colors.
 
