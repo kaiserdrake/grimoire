@@ -7,11 +7,12 @@ import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalCloseButton,
 } from '@chakra-ui/react';
 import { FiPlus, FiTrash2, FiSettings, FiMap, FiTag, FiLink, FiCheck, FiCamera, FiHardDrive, FiSearch } from 'react-icons/fi';
+import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
 import GameTabBar from '@/components/GameTabBar';
-import GameDetailModal from '@/components/GameDetailModal';
+import { GameDetailModal } from '@/components/LazyModals';
 import RecentDrawer from '@/components/RecentDrawer';
-import { SnapshotCameraSetting } from '@/components/CameraCapture';
+import { SnapshotCameraSetting } from '@/components/SnapshotCameraSetting';
 import { useAuth } from '@/context/AuthContext';
 import { api, getApiBase } from '@/utils/api';
 import MapCategoriesEditor from '@/components/settings/MapCategoriesEditor';
@@ -273,7 +274,7 @@ export default function GameSettingsPage({ params }) {
     <>
       <Navbar />
       <div className="page-container" style={{ textAlign: 'center', paddingTop: '4rem' }}>
-        <Text style={{ color: 'var(--color-text-muted)' }}>Please sign in to view settings.</Text>
+        <SignInPrompt>Please sign in to view settings.</SignInPrompt>
       </div>
     </>
   );
@@ -470,7 +471,7 @@ export default function GameSettingsPage({ params }) {
       {/* ── Add-icon-by-URL modal ── */}
       <Modal isOpen={urlModalIdx != null} onClose={() => setUrlModalIdx(null)} size="sm" isCentered>
         <ModalOverlay />
-        <ModalContent className="settings-tight" style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}>
+        <ModalContent className="settings-tight">
           <ModalHeader fontSize="sm">Add icon from URL</ModalHeader>
           <ModalCloseButton />
           <ModalBody>
@@ -488,20 +489,18 @@ export default function GameSettingsPage({ params }) {
             </Text>
           </ModalBody>
           <ModalFooter gap={2}>
-            <Button size="sm" variant="ghost" onClick={() => setUrlModalIdx(null)}
-              style={{ color: 'var(--color-text-secondary)' }}>
+            <Button size="sm" variant="ghost" onClick={() => setUrlModalIdx(null)}>
               Cancel
             </Button>
-            <Button size="sm" isLoading={addingUrl} loadingText="Adding…" isDisabled={!urlInput.trim()}
-              onClick={handleAddUrl}
-              style={{ background: 'var(--color-accent)', color: 'white', border: 'none' }}>
+            <Button size="sm" variant="primary" isLoading={addingUrl} loadingText="Adding…" isDisabled={!urlInput.trim()}
+              onClick={handleAddUrl}>
               Add
             </Button>
           </ModalFooter>
         </ModalContent>
       </Modal>
 
-      {game && (
+      {game && gameModalOpen && (
         <GameDetailModal
           game={game}
           isOpen={gameModalOpen}

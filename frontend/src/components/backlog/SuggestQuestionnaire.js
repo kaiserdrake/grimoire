@@ -5,7 +5,7 @@ import {
 } from '@chakra-ui/react';
 
 const Q = ({ title, hint, children }) => (
-  <Box bg="var(--color-bg)" border="1px solid var(--color-border)" borderRadius="8px" p={3}>
+  <Box bg="var(--color-bg-surface)" border="1px solid var(--color-border)" borderRadius="var(--radius-md)" p={3}>
     <Text fontSize="13px" fontWeight="700" color="var(--color-text-primary)">{title}</Text>
     {hint && <Text fontSize="10px" color="var(--color-text-muted)" mb={2}>{hint}</Text>}
     <Box mt={hint ? 0 : 2}>{children}</Box>
@@ -33,7 +33,7 @@ const Importance = ({ value, onChange, isDisabled }) => (
           key={w}
           onClick={() => onChange(w)}
           aria-pressed={value === w}
-          style={value === w ? { background: 'var(--color-accent)', color: 'white' } : undefined}
+          style={value === w ? { background: 'var(--color-accent)', color: 'var(--color-accent-text)' } : undefined}
         >
           {label}
         </Button>
@@ -56,7 +56,7 @@ const Chips = ({ items, counts, selected, onToggle }) => (
               variant="outline"
               aria-pressed={on}
               onClick={() => onToggle(item)}
-              style={on ? { background: 'var(--color-accent)', color: 'white', borderColor: 'var(--color-accent)' } : undefined}
+              style={on ? { background: 'var(--color-accent)', color: 'var(--color-accent-text)', borderColor: 'var(--color-accent)' } : undefined}
             >
               {item} <Text as="span" ml={1} opacity={0.7}>×{counts[item]}</Text>
             </Button>

@@ -3,9 +3,13 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
-  Box, Flex, HStack, VStack, Text, Spinner, SimpleGrid,
+  Box, Flex, HStack, VStack, Text, SimpleGrid,
   Badge, Tooltip, Button, Input, useToast,
 } from '@chakra-ui/react';
+import { FiClock, FiMonitor, FiMenu, FiRotateCcw, FiEdit2, FiList } from 'react-icons/fi';
+import EmptyState from '@/components/EmptyState';
+import Loading from '@/components/Loading';
+import { interactiveProps } from '@/utils/a11y.mjs';
 import { api } from '@/utils/api';
 import {
   normalizePrefs, getPlatforms, optionsFor, suggestOrder, diffOrders, mergeSavedOrder,
@@ -15,37 +19,11 @@ import SuggestPreview from '@/components/backlog/SuggestPreview';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
-const ClockIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-  </svg>
-);
-
-const ControllerIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="2" y="6" width="20" height="12" rx="2"/>
-    <path d="M6 12h4M8 10v4"/><circle cx="16" cy="11" r="1" fill="currentColor"/><circle cx="18" cy="13" r="1" fill="currentColor"/>
-  </svg>
-);
-
-const DragIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-    <line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="18" x2="16" y2="18"/>
-  </svg>
-);
-
-const ResetIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4"/>
-  </svg>
-);
-
-const EditIcon = () => (
-  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-  </svg>
-);
+const ClockIcon      = () => <FiClock size={13} />;
+const ControllerIcon = () => <FiMonitor size={13} />;
+const DragIcon       = () => <FiMenu size={13} />;
+const ResetIcon      = () => <FiRotateCcw size={13} />;
+const EditIcon       = () => <FiEdit2 size={11} />;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const fmtHours = (h) => {
@@ -56,9 +34,9 @@ const fmtHours = (h) => {
 
 // ── Stat Card ─────────────────────────────────────────────────────────────────
 const StatCard = ({ label, value, sub, accent }) => (
-  <Box bg="var(--color-bg)" border="1px solid var(--color-border)" borderRadius="8px" p={3} minW={0}>
+  <Box bg="var(--color-bg-surface)" border="1px solid var(--color-border)" borderRadius="var(--radius-md)" p={3} minW={0}>
     <Text fontSize="10px" color="var(--color-text-muted)" fontWeight="600" textTransform="uppercase" letterSpacing="0.08em" mb={1}>{label}</Text>
-    <Text fontSize="20px" fontWeight="800" color={accent || 'var(--color-text-primary)'} lineHeight="1.1">{value}</Text>
+    <Text fontSize="20px" fontWeight="800" color={accent || 'var(--color-text-primary)'} lineHeight="1.1" style={{ fontVariantNumeric: 'tabular-nums' }}>{value}</Text>
     {sub && <Text fontSize="10px" color="var(--color-text-muted)" mt={0.5}>{sub}</Text>}
   </Box>
 );
@@ -110,7 +88,7 @@ const PriorityRow = ({ game, rank, isTop, onDragStart, onDragEnter, onDragEnd, o
   // Text colors depend on whether there's a cover (dark overlay means white text)
   const textPrimary = hasCover ? '#fff' : 'var(--color-text-primary)';
   const textMuted   = hasCover ? 'rgba(255,255,255,0.65)' : 'var(--color-text-muted)';
-  const chipBg      = hasCover ? 'rgba(255,255,255,0.15)' : 'var(--color-surface-hover)';
+  const chipBg      = hasCover ? 'rgba(255,255,255,0.15)' : 'var(--color-bg-hover)';
 
   return (
     <Box
@@ -124,12 +102,12 @@ const PriorityRow = ({ game, rank, isTop, onDragStart, onDragEnter, onDragEnd, o
       onDragStart={editing ? undefined : onDragStart}
       onDragEnter={editing ? undefined : onDragEnter}
       onDragEnd={editing ? undefined : onDragEnd}
-      onClick={editing ? undefined : () => onOpen(game)}
+      {...(editing ? {} : interactiveProps(() => onOpen(game), { label: `Open ${game.title}` }))}
       // cover-as-background
       backgroundImage={hasCover ? `url(${game.cover_url})` : 'none'}
       backgroundSize="cover"
       backgroundPosition="center 30%"
-      backgroundColor={isTop ? 'var(--color-accent-subtle)' : 'var(--color-bg)'}
+      backgroundColor={isTop ? 'var(--color-accent-subtle)' : 'var(--color-bg-surface)'}
       _hover={{ borderColor: 'var(--color-accent)' }}
       transition="border-color 0.15s"
       userSelect="none"
@@ -193,10 +171,10 @@ const PriorityRow = ({ game, rank, isTop, onDragStart, onDragEnter, onDragEnd, o
               <Text fontSize="10px" color={textMuted}>hrs</Text>
               <Button
                 size="xs"
+                variant="primary"
                 isLoading={saving}
                 onClick={commitEdit}
-                style={{ background: 'var(--color-accent)', color: 'white' }}
-                borderRadius="4px"
+                borderRadius="var(--radius-xs)"
                 h="22px"
                 px={2}
                 fontSize="10px"
@@ -217,17 +195,25 @@ const PriorityRow = ({ game, rank, isTop, onDragStart, onDragEnter, onDragEnd, o
             </HStack>
           ) : (
             <Tooltip label={hours ? 'Edit time to beat' : 'Add time to beat'} openDelay={400}>
-              <HStack
-                spacing={1} cursor="pointer" onClick={startEdit}
-                px={1.5} py={1} borderRadius="4px"
-                _hover={{ bg: hasCover ? 'rgba(255,255,255,0.1)' : 'var(--color-surface-hover)' }}
+              <Box
+                as="button"
+                type="button"
+                display="inline-flex"
+                alignItems="center"
+                gap={1}
+                cursor="pointer"
+                onClick={startEdit}
+                bg="transparent"
+                border="none"
+                px={1.5} py={1} borderRadius="var(--radius-xs)"
+                _hover={{ bg: hasCover ? 'rgba(255,255,255,0.1)' : 'var(--color-bg-hover)' }}
               >
                 <Box color={hours ? textMuted : 'var(--color-accent)'}><ClockIcon /></Box>
                 <Text fontSize="11px" color={hours ? textMuted : 'var(--color-accent)'} whiteSpace="nowrap">
                   {hours || 'Add time'}
                 </Text>
                 <Box color={textMuted} opacity={0.6}><EditIcon /></Box>
-              </HStack>
+              </Box>
             </Tooltip>
           )}
         </Box>
@@ -259,7 +245,8 @@ const CARD_H = '120px';
 const ActiveGameCard = ({ game }) => {
   const activePT    = (game.playthroughs || []).find(pt => pt.status === 'playing' || pt.status === 'pend');
   const status      = activePT?.status ?? 'playing';
-  const statusColor = status === 'playing' ? '#4a90d9' : '#999999';
+  const statusBg    = status === 'playing' ? 'var(--color-status-bg-playing)' : 'var(--color-status-bg-pend)';
+  const statusFg    = status === 'playing' ? 'var(--color-status-playing)' : 'var(--color-status-pend)';
   const statusLabel = status === 'playing' ? 'PLAYING' : 'PENDED';
 
   return (
@@ -267,21 +254,21 @@ const ActiveGameCard = ({ game }) => {
       {/* Cover */}
       <Box
         position="relative" w={CARD_W} h={CARD_H}
-        borderRadius="7px" overflow="hidden"
+        borderRadius="var(--radius-sm)" overflow="hidden"
         border="1px solid var(--color-border)"
-        bg="var(--color-surface-hover)"
+        bg="var(--color-bg-hover)"
         mb={1.5}
       >
-        <Box as="img" src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover}
+        <Box as="img" loading="lazy" decoding="async" src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover}
           position="absolute" inset={0} w="100%" h="100%"
           style={{ objectFit: 'cover' }}
         />
         {/* Status pill overlay — top-left */}
         <Box
           position="absolute" top="5px" left="5px"
-          px="5px" py="2px" borderRadius="3px"
+          px="5px" py="2px" borderRadius="var(--radius-xs)"
           fontSize="8px" fontWeight="700" letterSpacing="0.08em"
-          style={{ background: `${statusColor}cc`, color: '#fff' }}
+          style={{ background: statusBg, color: statusFg, border: `1px solid ${statusFg}` }}
         >
           {statusLabel}
         </Box>
@@ -423,12 +410,9 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
   const topPlatforms = Object.entries(platformCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="xl" scrollBehavior="inside">
-      <ModalOverlay backdropFilter="blur(4px)" />
+    <Modal isOpen={isOpen} onClose={onClose} size="xl" scrollBehavior="inside" isCentered>
+      <ModalOverlay />
       <ModalContent
-        bg="var(--color-bg-surface)"
-        border="1px solid var(--color-border)"
-        borderRadius="14px"
         maxW={mode === 'preview' ? '900px' : '680px'}
         mx={4}
       >
@@ -462,14 +446,12 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
 
         <ModalBody pb={6}>
           {loading ? (
-            <Flex justify="center" align="center" h="160px">
-              <Spinner color="var(--color-accent)" size="lg" />
-            </Flex>
+            <Loading py={12} label="Loading backlog…" />
           ) : games.length === 0 ? (
-            <Flex direction="column" align="center" justify="center" h="160px" gap={2} color="var(--color-text-muted)">
-              <Text fontSize="28px">📋</Text>
-              <Text fontSize="13px">No games in your backlog or wishlist yet.</Text>
-            </Flex>
+            <EmptyState
+              icon={<FiList size={22} />}
+              title="No games in your backlog or wishlist yet."
+            />
           ) : mode === 'questionnaire' ? (
             <VStack spacing={4} align="stretch">
               <SuggestQuestionnaire prefs={prefs} options={options} onChange={(p) => setPrefs(normalizePrefs(p))} />
@@ -478,7 +460,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
               </Text>
               <HStack justify="flex-end">
                 <Button size="sm" variant="ghost" onClick={() => setMode('list')}>Cancel</Button>
-                <Button size="sm" onClick={() => setMode('preview')} style={{ background: 'var(--color-accent)', color: 'white' }}>
+                <Button size="sm" variant="primary" onClick={() => setMode('preview')}>
                   Preview
                 </Button>
               </HStack>
@@ -487,8 +469,8 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
             <VStack spacing={4} align="stretch">
               <HStack justify="flex-end">
                 <Button size="sm" variant="ghost" onClick={() => setMode('list')} isDisabled={applying}>Discard</Button>
-                <Button size="sm" variant="outline" onClick={() => setMode('questionnaire')} isDisabled={applying}>Change answers</Button>
-                <Button size="sm" isLoading={applying} onClick={applySuggestion} style={{ background: 'var(--color-accent)', color: 'white' }}>
+                <Button size="sm" variant="secondary" onClick={() => setMode('questionnaire')} isDisabled={applying}>Change answers</Button>
+                <Button size="sm" variant="primary" isLoading={applying} onClick={applySuggestion}>
                   Apply
                 </Button>
               </HStack>
@@ -501,18 +483,18 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                 <StatCard label="Total Games" value={games.length} sub={`${gamesWithTTB.length} with estimates`} />
                 <StatCard label="Total Hours" value={fmtHours(totalHours) || '—'} sub="estimated total" accent="var(--color-accent)" />
                 <StatCard label="Avg. Per Game" value={avgHours ? fmtHours(avgHours) : '—'} sub="avg time to beat" />
-                <StatCard label="Quick Win" value={shortest ? fmtHours(shortest.time_to_beat) : '—'} sub={shortest?.title || 'no data'} accent="#4caf82" />
+                <StatCard label="Quick Win" value={shortest ? fmtHours(shortest.time_to_beat) : '—'} sub={shortest?.title || 'no data'} accent="var(--color-success)" />
               </SimpleGrid>
 
               {/* Platform breakdown */}
               {topPlatforms.length > 0 && (
-                <Box bg="var(--color-bg)" border="1px solid var(--color-border)" borderRadius="8px" p={3}>
+                <Box bg="var(--color-bg-surface)" border="1px solid var(--color-border)" borderRadius="var(--radius-md)" p={3}>
                   <Text fontSize="10px" color="var(--color-text-muted)" fontWeight="600" textTransform="uppercase" letterSpacing="0.08em" mb={2}>
                     By Platform
                   </Text>
                   <HStack spacing={2} flexWrap="wrap">
                     {topPlatforms.map(([platform, count]) => (
-                      <HStack key={platform} spacing={1} bg="var(--color-surface)" border="1px solid var(--color-border)" px={2} py={0.5} borderRadius="5px">
+                      <HStack key={platform} spacing={1} bg="var(--color-bg-subtle)" border="1px solid var(--color-border)" px={2} py={0.5} borderRadius="var(--radius-xs)">
                         <Box color="var(--color-text-muted)"><ControllerIcon /></Box>
                         <Text fontSize="11px" color="var(--color-text-primary)" fontWeight="600">{platform}</Text>
                         <Text fontSize="11px" color="var(--color-text-muted)">×{count}</Text>
@@ -565,14 +547,15 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                 return (
                   <Flex
                     gap={4} p={3}
-                    bg="rgba(74,144,217,0.07)"
-                    border="1px solid rgba(74,144,217,0.28)"
-                    borderRadius="10px"
+                    bg="var(--color-accent-subtle)"
+                    border="1px solid var(--color-border)"
+                    borderRadius="var(--radius-md)"
                     align="flex-start"
                   >
                     {/* Large cover card */}
                     <Box
                       as="img"
+                      loading="lazy" decoding="async"
                       src={coverSrc(top.cover_url)}
                       alt={top.title}
                       onError={fallbackToGenericCover}
@@ -600,7 +583,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                         {topHours && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                            <Box color="#4a90d9" display="flex"><ClockIcon /></Box>
+                            <Box color="var(--color-accent)" display="flex"><ClockIcon /></Box>
                             <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>~{topHours} to beat</span>
                           </div>
                         )}
@@ -610,7 +593,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                             {topPlatforms.slice(0, 3).map((p) => (
                               <span key={p} style={{
                                 fontSize: '11px', color: 'var(--color-text-muted)',
-                                background: 'var(--color-surface-hover)',
+                                background: 'var(--color-bg-hover)',
                                 padding: '1px 6px', borderRadius: '4px',
                               }}>{p}</span>
                             ))}

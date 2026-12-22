@@ -2,330 +2,38 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Flex, HStack, VStack, Text, Button, Spinner, useToast, IconButton, Box, Tooltip,
+  Flex, HStack, Text, Button, useToast, Box, Tooltip,
 } from '@chakra-ui/react';
-import { ChevronDownIcon, ChevronRightIcon } from '@chakra-ui/icons';
-import { FiTrash2, FiEdit2, FiTarget } from 'react-icons/fi';
+import { FiTarget, FiChevronDown, FiChevronRight, FiBookOpen } from 'react-icons/fi';
+import EmptyState from '@/components/EmptyState';
+import Loading from '@/components/Loading';
+import { interactiveProps } from '@/utils/a11y.mjs';
+import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
 import GameTabBar from '@/components/GameTabBar';
 import RecentDrawer from '@/components/RecentDrawer';
-import GameDetailModal from '@/components/GameDetailModal';
+import { GameDetailModal } from '@/components/LazyModals';
 import RatingPopover from '@/components/RatingPopover';
 import { useAuth } from '@/context/AuthContext';
 import { useFocus } from '@/context/FocusContext';
 import { useLastVisited } from '@/context/LastVisitedContext';
 import { api } from '@/utils/api';
 import { useRouter } from 'next/navigation';
-import { PT_STATUS_LABELS, PT_STATUS_COLORS } from '@/constants/playthroughs';
 import { ptDisplayLabel } from '@/utils/playthroughs';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 import { syncDraft } from '@/utils/drafts.mjs';
 import { FavoriteIcon } from '@/constants/tags';
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function fmtDate(dateStr) {
-  if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
-function sessionDays(session) {
-  const start = new Date(session.start_date);
-  const end   = session.end_date ? new Date(session.end_date) : new Date();
-  return Math.max(0, Math.round((end - start) / 86400000));
-}
-
-function ptTotalDays(sessions) {
-  return sessions.reduce((sum, s) => sum + sessionDays(s), 0);
-}
-
-function deriveStatus(sessions, fallback) {
-  if (!sessions || sessions.length === 0) return fallback;
-  const sorted = [...sessions].sort((a, b) =>
-    new Date(b.start_date) - new Date(a.start_date) || new Date(b.created_at) - new Date(a.created_at)
-  );
-  return sorted[0].status ?? fallback;
-}
-
-const inputStyle = {
-  fontSize: '0.75rem', padding: '3px 7px',
-  background: 'var(--color-bg-page)',
-  border: '1px solid var(--color-border)',
-  borderRadius: '4px', color: 'var(--color-text-primary)', outline: 'none',
-};
-
-const HOLD_DURATION = 1800;
-
-// ── Hold-to-delete ────────────────────────────────────────────────────────────
-function HoldToDelete({ onDelete }) {
-  const [progress, setProgress] = useState(0);
-  const [holding,  setHolding]  = useState(false);
-  const startRef = useRef(null);
-  const rafRef   = useRef(null);
-  const firedRef = useRef(false);
-
-  const tick = useCallback(() => {
-    if (!startRef.current) return;
-    const p = Math.min((Date.now() - startRef.current) / HOLD_DURATION, 1);
-    setProgress(p);
-    if (p < 1) { rafRef.current = requestAnimationFrame(tick); }
-    else if (!firedRef.current) { firedRef.current = true; onDelete(); reset(); }
-  }, [onDelete]);
-
-  const reset = () => {
-    cancelAnimationFrame(rafRef.current);
-    startRef.current = null; firedRef.current = false;
-    setProgress(0); setHolding(false);
-  };
-
-  const start = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    startRef.current = Date.now(); firedRef.current = false;
-    setHolding(true); rafRef.current = requestAnimationFrame(tick);
-  };
-  const stop = (e) => { e.stopPropagation(); if (!firedRef.current) reset(); };
-
-  const r = 9, svgSize = r * 2 + 4, circumference = 2 * Math.PI * r;
-
-  return (
-    <Tooltip label="Hold to delete" hasArrow placement="top" openDelay={400}>
-      <Box as="button" display="inline-flex" alignItems="center" justifyContent="center"
-        borderRadius="md" border="none" cursor="pointer" background="none"
-        color={holding ? 'var(--color-danger)' : 'var(--color-text-muted)'}
-        onMouseDown={start} onMouseUp={stop} onMouseLeave={stop}
-        onTouchStart={start} onTouchEnd={stop}
-        style={{ padding: '3px', flexShrink: 0 }}>
-        {holding ? (
-          <svg width={svgSize} height={svgSize}>
-            <circle cx={svgSize/2} cy={svgSize/2} r={r} fill="none" stroke="var(--color-danger)" strokeOpacity={0.2} strokeWidth={2} />
-            <circle cx={svgSize/2} cy={svgSize/2} r={r} fill="none" stroke="var(--color-danger)" strokeWidth={2}
-              strokeDasharray={circumference} strokeDashoffset={circumference * (1 - progress)}
-              strokeLinecap="round" transform={`rotate(-90 ${svgSize/2} ${svgSize/2})`} />
-          </svg>
-        ) : (
-          <FiTrash2 size={12} />
-        )}
-      </Box>
-    </Tooltip>
-  );
-}
-
-// ── Status badge ──────────────────────────────────────────────────────────────
-function StatusBadge({ status }) {
-  return (
-    <span style={{
-      fontSize: '0.65rem', fontWeight: 600,
-      padding: '2px 7px', borderRadius: '4px',
-      background: `${PT_STATUS_COLORS[status] ?? '#888'}22`,
-      color: PT_STATUS_COLORS[status] ?? '#888',
-    }}>
-      {PT_STATUS_LABELS[status] ?? status}
-    </span>
-  );
-}
-
-// ── Session row ───────────────────────────────────────────────────────────────
-function SessionRow({ session, index, ptId, onUpdated, onDeleted }) {
-  const toast = useToast();
-  const [editing,   setEditing]   = useState(false);
-  const [startDate, setStartDate] = useState(session.start_date?.slice(0, 10) || '');
-  const [endDate,   setEndDate]   = useState(session.end_date?.slice(0, 10)   || '');
-  const [status,    setStatus]    = useState(session.status);
-  const [saving,    setSaving]    = useState(false);
-
-  useEffect(() => {
-    if (!editing) {
-      setStartDate(session.start_date?.slice(0, 10) || '');
-      setEndDate(session.end_date?.slice(0, 10) || '');
-      setStatus(session.status);
-    }
-  }, [session.start_date, session.end_date, session.status, editing]);
-
-  const days    = sessionDays(session);
-  const ongoing = !session.end_date;
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      const updated = await api.sessions.update(ptId, session.id, {
-        start_date: startDate, end_date: endDate || null, status,
-      });
-      onUpdated(updated); setEditing(false);
-    } catch (err) {
-      toast({ title: 'Error saving session', description: err.message, status: 'error', duration: 3000 });
-    } finally { setSaving(false); }
-  };
-
-  const handleDelete = async () => {
-    try {
-      await api.sessions.delete(ptId, session.id);
-      onDeleted(session.id);
-    } catch (err) {
-      toast({ title: 'Error deleting session', description: err.message, status: 'error', duration: 3000 });
-    }
-  };
-
-  const handleMarkToday = async () => {
-    const today = new Date().toISOString().slice(0, 10);
-    setSaving(true);
-    try {
-      const updated = await api.sessions.update(ptId, session.id, { end_date: today });
-      onUpdated(updated);
-    } catch (err) {
-      toast({ title: 'Error updating session', description: err.message, status: 'error', duration: 3000 });
-    } finally { setSaving(false); }
-  };
-
-  const row = { borderBottom: '1px solid var(--color-border-subtle)' };
-  const cell = { padding: '7px 10px', fontSize: '0.78rem', color: 'var(--color-text-primary)', verticalAlign: 'middle' };
-  const muted = { ...cell, color: 'var(--color-text-muted)' };
-
-  if (editing) return (
-    <tr style={{ ...row, background: 'var(--color-bg-subtle)' }}>
-      <td style={muted}>{index + 1}</td>
-      <td style={{ padding: '6px 10px', verticalAlign: 'middle' }}>
-        <input type="date" style={{ ...inputStyle, width: '130px' }} value={startDate} onChange={e => setStartDate(e.target.value)} />
-      </td>
-      <td style={{ padding: '6px 10px', verticalAlign: 'middle' }}>
-        <input type="date" style={{ ...inputStyle, width: '130px' }} value={endDate} onChange={e => setEndDate(e.target.value)} />
-      </td>
-      <td style={{ padding: '6px 10px', verticalAlign: 'middle' }}>
-        <select value={status} onChange={e => setStatus(e.target.value)} style={{ ...inputStyle, width: '120px' }}>
-          <option value="playing">▶ Playing</option>
-          <option value="pend">⏸ Pended</option>
-          <option value="completed">✓ Completed</option>
-          <option value="dropped">✖ Dropped</option>
-        </select>
-      </td>
-      <td style={muted}>—</td>
-      <td style={{ padding: '6px 10px', verticalAlign: 'middle' }}>
-        <HStack spacing={1}>
-          <Button size="xs" bg="var(--color-accent)" color="white" _hover={{ opacity: 0.85 }}
-            isLoading={saving} onClick={handleSave}>Save</Button>
-          <Button size="xs" variant="ghost" bg="transparent" border="none" boxShadow="none"
-            _hover={{ bg: 'transparent', opacity: 0.7 }} onClick={() => setEditing(false)}>Cancel</Button>
-        </HStack>
-      </td>
-    </tr>
-  );
-
-  return (
-    <tr style={row}>
-      <td style={muted}>{index + 1}</td>
-      <td style={cell}>{fmtDate(session.start_date)}</td>
-      <td style={cell}>
-        {ongoing ? (
-          <HStack spacing={2}>
-            <span style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>ongoing</span>
-            <button onClick={handleMarkToday} disabled={saving} style={{
-              fontSize: '0.7rem', color: 'var(--color-accent)', background: 'none',
-              border: '1px solid var(--color-accent)', borderRadius: '4px',
-              padding: '1px 6px', cursor: 'pointer',
-            }}>Mark today</button>
-          </HStack>
-        ) : fmtDate(session.end_date)}
-      </td>
-      <td style={cell}><StatusBadge status={session.status} /></td>
-      <td style={{ ...cell, color: 'var(--color-text-muted)', textAlign: 'right' }}>
-        {ongoing ? `${days}d+` : `${days}d`}
-      </td>
-      <td style={{ padding: '4px 10px', verticalAlign: 'middle' }}>
-        <HStack spacing={0} justify="flex-end">
-          <Tooltip label="Edit" hasArrow placement="top" openDelay={400}>
-            <IconButton size="xs" variant="ghost" aria-label="Edit" icon={<FiEdit2 size={11} />}
-              color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
-              onClick={() => setEditing(true)} />
-          </Tooltip>
-          <HoldToDelete onDelete={handleDelete} />
-        </HStack>
-      </td>
-    </tr>
-  );
-}
-
-// ── Add session row ───────────────────────────────────────────────────────────
-function AddSessionRow({ ptId, onAdded }) {
-  const toast = useToast();
-  const [open,      setOpen]      = useState(false);
-  const [startDate, setStartDate] = useState('');
-  const [endDate,   setEndDate]   = useState('');
-  const [status,    setStatus]    = useState('playing');
-  const [saving,    setSaving]    = useState(false);
-
-  const handleAdd = async () => {
-    if (!startDate) { toast({ title: 'Start date is required', status: 'warning', duration: 2500 }); return; }
-    setSaving(true);
-    try {
-      const session = await api.sessions.create(ptId, { start_date: startDate, end_date: endDate || null, status });
-      onAdded(session);
-      setOpen(false); setStartDate(''); setEndDate(''); setStatus('playing');
-    } catch (err) {
-      toast({ title: 'Error adding session', description: err.message, status: 'error', duration: 3000 });
-    } finally { setSaving(false); }
-  };
-
-  const row = { borderBottom: '1px solid var(--color-border-subtle)' };
-
-  if (!open) return (
-    <tr style={row}>
-      <td colSpan={6} style={{ padding: '8px 10px' }}>
-        <button onClick={() => setOpen(true)} style={{
-          fontSize: '0.72rem', color: 'var(--color-accent)', background: 'none',
-          border: '1px dashed var(--color-accent)', borderRadius: '4px',
-          padding: '4px 12px', cursor: 'pointer',
-        }}>+ Add session</button>
-      </td>
-    </tr>
-  );
-
-  return (
-    <>
-      <tr style={{ ...row, background: 'var(--color-bg-subtle)' }}>
-        <td style={{ padding: '6px 10px', color: 'var(--color-text-muted)', fontSize: '0.78rem' }}>—</td>
-        <td style={{ padding: '6px 10px' }}>
-          <input type="date" style={{ ...inputStyle, width: '130px' }} value={startDate} onChange={e => setStartDate(e.target.value)} />
-        </td>
-        <td style={{ padding: '6px 10px' }}>
-          <input type="date" style={{ ...inputStyle, width: '130px' }} value={endDate} onChange={e => setEndDate(e.target.value)} />
-        </td>
-        <td style={{ padding: '6px 10px' }}>
-          <select value={status} onChange={e => setStatus(e.target.value)} style={{ ...inputStyle, width: '120px' }}>
-            <option value="playing">▶ Playing</option>
-            <option value="pend">⏸ Pended</option>
-            <option value="completed">✓ Completed</option>
-            <option value="dropped">✖ Dropped</option>
-          </select>
-        </td>
-        <td /><td />
-      </tr>
-      <tr style={{ ...row, background: 'var(--color-bg-subtle)' }}>
-        <td colSpan={6} style={{ padding: '4px 10px 8px' }}>
-          <HStack spacing={2}>
-            <Button size="xs" variant="ghost" bg="transparent" border="none" boxShadow="none"
-              _hover={{ bg: 'transparent', opacity: 0.7 }}
-              onClick={() => { setOpen(false); setStartDate(''); setEndDate(''); setStatus('playing'); }}>Cancel</Button>
-            <Button size="xs" bg="var(--color-accent)" color="white" _hover={{ opacity: 0.85 }} isLoading={saving} onClick={handleAdd}>Add</Button>
-          </HStack>
-        </td>
-      </tr>
-    </>
-  );
-}
+import { RatingBadge, StatusBadge, SessionRow, AddSessionRow } from '@/components/SessionRows';
+import { derivePlaythroughStatus, ptSummaryLine } from '@/utils/sessions.mjs';
 
 // ── Playthrough card (collapsible) ────────────────────────────────────────────
 function PlaythroughCard({ pt, allPlaythroughs, defaultOpen, onUpdated }) {
   const [open, setOpen] = useState(defaultOpen);
-  const [sessions, setSessions] = useState(pt.sessions || []);
-
-  const status  = deriveStatus(sessions, pt.status);
-  const total   = ptTotalDays(sessions);
-  const ongoing = sessions.some(s => !s.end_date);
-  const count   = sessions.length;
-
-  const summary = [
-    count > 0 ? `${count} session${count !== 1 ? 's' : ''}` : null,
-    total > 0 ? `${total}d${ongoing ? '+' : ''}` : ongoing ? 'ongoing' : null,
-  ].filter(Boolean).join(' · ');
+  const [adding, setAdding] = useState(false);
+  const sessions = pt.sessions || [];
+  const status = derivePlaythroughStatus(sessions, pt.status);
+  const summary = ptSummaryLine(pt);
 
   return (
     <Box borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="md" overflow="hidden" mb={2}>
@@ -333,11 +41,12 @@ function PlaythroughCard({ pt, allPlaythroughs, defaultOpen, onUpdated }) {
       <HStack
         px={3} py={1.5} justify="space-between" align="center" cursor="pointer"
         bg="var(--color-bg-subtle)" _hover={{ bg: 'var(--color-bg-hover)' }}
-        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        {...interactiveProps(() => setOpen(v => !v))}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
-          <span style={{ color: 'var(--color-text-muted)', flexShrink: 0, lineHeight: 1 }}>
-            {open ? <ChevronDownIcon boxSize={3} /> : <ChevronRightIcon boxSize={3} />}
+          <span style={{ color: 'var(--color-text-muted)', flexShrink: 0, lineHeight: 1, display: 'inline-flex' }}>
+            {open ? <FiChevronDown size={14} /> : <FiChevronRight size={14} />}
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', lineHeight: 1.2 }}>
@@ -382,13 +91,14 @@ function PlaythroughCard({ pt, allPlaythroughs, defaultOpen, onUpdated }) {
               {sessions.map((s, i) => (
                 <SessionRow
                   key={s.id} session={s} index={i} ptId={pt.id}
-                  onUpdated={updated => setSessions(prev => prev.map(x => x.id === updated.id ? updated : x))}
-                  onDeleted={sessionId => setSessions(prev => prev.filter(x => x.id !== sessionId))}
+                  onUpdated={onUpdated}
+                  onDeleted={onUpdated}
                 />
               ))}
-              <AddSessionRow ptId={pt.id} onAdded={s => setSessions(prev => [...prev, s])} />
+              {adding && <AddSessionRow ptId={pt.id} onAdded={onUpdated} onClose={() => setAdding(false)} />}
             </tbody>
           </table>
+          {!adding && <Button size="xs" variant="ghost" m={2} onClick={() => setAdding(true)}>+ Add session</Button>}
         </Box>
       )}
     </Box>
@@ -396,32 +106,6 @@ function PlaythroughCard({ pt, allPlaythroughs, defaultOpen, onUpdated }) {
 }
 
 // ── Game info card ────────────────────────────────────────────────────────────
-const ratingColor = (score) => {
-  if (score >= 75) return '#3a7d44';
-  if (score >= 50) return '#b07d10';
-  return '#a03030';
-};
-
-function RatingBadge({ score, label }) {
-  const bg = ratingColor(score);
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontWeight: 800, fontSize: '0.9rem', color: bg, letterSpacing: '-0.5px',
-      }}>
-        {Math.round(score)}
-      </div>
-      <span style={{
-        fontSize: '0.58rem', fontWeight: 700, textTransform: 'uppercase',
-        letterSpacing: '0.07em', color: 'var(--color-text-muted)',
-      }}>
-        {label}
-      </span>
-    </div>
-  );
-}
-
 function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clearFocus, playthroughs, onTagUpdate }) {
   const [synopsisOpen, setSynopsisOpen] = useState(false);
   if (!game) return null;
@@ -463,7 +147,7 @@ function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clear
         {/* Cover */}
         <Box flexShrink={0} borderRadius="md" overflow="hidden" w="105px" h="140px"
           boxShadow="0 2px 8px rgba(0,0,0,0.25)">
-          <img src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover}
+          <img loading="lazy" decoding="async" src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
         </Box>
 
@@ -473,27 +157,27 @@ function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clear
           {/* Title + action buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px' }}>
             <button onClick={onOpenModal} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left', flex: 1, minWidth: 0 }}>
-              <span style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--color-text-primary)', lineHeight: 1 }}>
+              <span style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-text-primary)', lineHeight: 1.15 }}>
                 {game.title}
               </span>
             </button>
             <Tooltip label={game.tag === 'favorite' ? 'Remove from Favorites' : 'Mark as Favorite'} hasArrow placement="top" openDelay={200}>
-              <button onClick={() => onTagUpdate?.(game.tag === 'favorite' ? null : 'favorite')} style={{
+              <button type="button" aria-label={game.tag === 'favorite' ? 'Remove from Favorites' : 'Mark as Favorite'} onClick={() => onTagUpdate?.(game.tag === 'favorite' ? null : 'favorite')} style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                width: '30px', height: '30px', borderRadius: '7px', border: 'none',
-                background: game.tag === 'favorite' ? '#e05c5c22' : 'transparent',
-                color: game.tag === 'favorite' ? '#e05c5c' : 'var(--color-text-muted)',
+                width: '30px', height: '30px', borderRadius: 'var(--radius-sm)', border: 'none',
+                background: game.tag === 'favorite' ? 'var(--color-gold-subtle)' : 'transparent',
+                color: game.tag === 'favorite' ? 'var(--color-gold)' : 'var(--color-text-muted)',
                 cursor: 'pointer', flexShrink: 0, transition: 'all 0.15s',
               }}>
                 <FavoriteIcon size={15} />
               </button>
             </Tooltip>
             <Tooltip label={focused ? 'Remove from Focus' : hasPts ? 'Set In Focus' : 'Add a playthrough first'} hasArrow placement="top" openDelay={200}>
-              <button onClick={handleFocusToggle} disabled={!hasPts && !focused} style={{
+              <button type="button" aria-label={focused ? 'Remove from Focus' : 'Set In Focus'} onClick={handleFocusToggle} disabled={!hasPts && !focused} style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                width: '30px', height: '30px', borderRadius: '7px', border: 'none',
-                background: focused ? 'var(--color-accent-subtle)' : 'transparent',
-                color: focused ? 'var(--color-accent)' : 'var(--color-text-muted)',
+                width: '30px', height: '30px', borderRadius: 'var(--radius-sm)', border: 'none',
+                background: focused ? 'var(--color-gold-subtle)' : 'transparent',
+                color: focused ? 'var(--color-gold)' : 'var(--color-text-muted)',
                 cursor: (!hasPts && !focused) ? 'default' : 'pointer',
                 opacity: (!hasPts && !focused) ? 0.4 : 1,
                 flexShrink: 0, transition: 'all 0.15s',
@@ -544,14 +228,14 @@ function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clear
       {/* ── Synopsis (collapsible) ── */}
       {game.summary && (
         <div style={{ marginTop: '10px', borderTop: '1px solid var(--color-border-subtle)', paddingTop: '8px' }}>
-          <button onClick={() => setSynopsisOpen(v => !v)} style={{
+          <button type="button" aria-expanded={synopsisOpen} onClick={() => setSynopsisOpen(v => !v)} style={{
             display: 'flex', alignItems: 'center', gap: '4px',
             background: 'none', border: 'none', padding: 0, cursor: 'pointer',
             fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase',
             letterSpacing: '0.06em', color: 'var(--color-text-muted)',
           }}>
-            <ChevronRightIcon
-              boxSize={3}
+            <FiChevronRight
+              size={13}
               style={{ transform: synopsisOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }}
             />
             Synopsis
@@ -581,7 +265,7 @@ export default function PlaythroughPage({ params }) {
   const { visitNotes } = useLastVisited();
 
   const [game,                  setGame]                  = useState(null);
-  const [playthroughs,          setPlaythroughs]          = useState([]);
+  const playthroughs = game?.playthroughs || [];
   const [loading,               setLoading]               = useState(true);
   const [recentOpen,            setRecentOpen]            = useState(false);
   const [gameModalOpen,         setGameModalOpen]         = useState(false);
@@ -598,7 +282,6 @@ export default function PlaythroughPage({ params }) {
     savedRemarksRef.current = next;
     const sameGame = prev.gameId === next.gameId;
     setGame(g);
-    setPlaythroughs(g.playthroughs || []);
     setRemarksDraft(draft => syncDraft(draft, sameGame ? prev.remarks : undefined, next.remarks));
     setWishlistRemarksDraft(draft => syncDraft(draft, sameGame ? prev.wishlist : undefined, next.wishlist));
   }, []);
@@ -621,7 +304,7 @@ export default function PlaythroughPage({ params }) {
       <Navbar />
       <GameTabBar gameId={id} ptId={ptId} hasPlaythroughs={loading || playthroughs.length > 0} />
       <Flex justify="center" align="center" height="calc(100vh - 94px)">
-        <Text style={{ color: 'var(--color-text-muted)' }}>Please sign in.</Text>
+        <SignInPrompt>Please sign in.</SignInPrompt>
       </Flex>
     </>
   );
@@ -641,15 +324,9 @@ export default function PlaythroughPage({ params }) {
         boxSizing: 'border-box',
       }}>
         {loading ? (
-          <Flex justify="center" align="center" height="200px">
-            <Spinner style={{ color: 'var(--color-accent)' }} />
-          </Flex>
+          <Loading py={16} />
         ) : !game ? (
-          <Flex justify="center" align="center" height="200px">
-            <Text style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-              Game not found.
-            </Text>
-          </Flex>
+          <EmptyState icon={<FiBookOpen size={22} />} title="Game not found." />
         ) : (
           <>
             <GameInfoCard
@@ -673,11 +350,8 @@ export default function PlaythroughPage({ params }) {
             </Text>
 
             {playthroughs.length === 0 ? (
-              <Box p={4} borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="md"
-                textAlign="center">
-                <Text fontSize="0.85rem" style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                  No playthroughs yet. Open the game detail to add one.
-                </Text>
+              <Box borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="var(--radius-md)">
+                <EmptyState compact title="No playthroughs yet. Open the game detail to add one." />
               </Box>
             ) : (
               playthroughs.map(pt => (
@@ -707,9 +381,8 @@ export default function PlaythroughPage({ params }) {
                   fontSize: '0.8rem', lineHeight: 1.6,
                   background: 'var(--color-bg-subtle)',
                   border: '1px solid var(--color-border-subtle)',
-                  borderRadius: '6px',
+                  borderRadius: 'var(--radius-sm)',
                   color: 'var(--color-text-primary)',
-                  outline: 'none',
                 }}
               />
               {game.tag === 'wishlist' && (
@@ -728,9 +401,8 @@ export default function PlaythroughPage({ params }) {
                       fontSize: '0.8rem', lineHeight: 1.6,
                       background: 'var(--color-bg-subtle)',
                       border: '1px solid var(--color-border-subtle)',
-                      borderRadius: '6px',
+                      borderRadius: 'var(--radius-sm)',
                       color: 'var(--color-text-primary)',
-                      outline: 'none',
                     }}
                   />
                 </>
@@ -738,8 +410,7 @@ export default function PlaythroughPage({ params }) {
               <HStack justify="flex-end" mt={2}>
                 <Button
                   size="xs"
-                  bg="var(--color-accent)" color="white"
-                  _hover={{ opacity: 0.85 }}
+                  variant="primary"
                   isLoading={savingRemarks}
                   onClick={async () => {
                     setSavingRemarks(true);
@@ -765,7 +436,7 @@ export default function PlaythroughPage({ params }) {
         )}
       </div>
 
-      {game && (
+      {game && gameModalOpen && (
         <GameDetailModal
           game={game}
           isOpen={gameModalOpen}

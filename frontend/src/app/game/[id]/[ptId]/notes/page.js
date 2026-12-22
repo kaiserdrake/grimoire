@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
+import { cellIndexAt, lineOffset, tableColumnInsertion, tableRowInsertion, replacePreviewRange } from '@/utils/noteEdits.mjs';
+import { memo, useSyncExternalStore, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Flex, HStack, Text, Button, Spinner, useToast, IconButton, Box, Tooltip,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
@@ -8,23 +10,25 @@ import {
   ModalFooter, VStack,
   Popover, PopoverTrigger, PopoverContent, PopoverBody, Portal,
 } from '@chakra-ui/react';
-import { ChevronRightIcon, ChevronDownIcon } from '@chakra-ui/icons';
-import { FiSave, FiPlus, FiTrash2, FiFileText, FiFolder, FiHelpCircle, FiBold, FiItalic, FiCode, FiList, FiMinus, FiImage, FiUpload, FiLink, FiGrid, FiEye, FiEdit3, FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCamera, FiCheckSquare, FiColumns, FiPlusSquare, FiSidebar, FiCheckCircle } from 'react-icons/fi';
-import { BsController } from 'react-icons/bs';
-import { TbPin } from 'react-icons/tb';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkDirective from 'remark-directive';
-import remarkFrontmatter from 'remark-frontmatter';
-import rehypeRaw from 'rehype-raw';
+import {
+  FiSave, FiPlus, FiFileText, FiFolder, FiHelpCircle, FiBold, FiItalic,
+  FiCode, FiList, FiMinus, FiImage, FiUpload, FiLink, FiGrid, FiEye, FiEdit3,
+  FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCamera, FiCheckSquare,
+  FiColumns, FiPlusSquare, FiSidebar, FiCheckCircle, FiChevronRight, FiChevronDown,
+  FiCpu, FiBookmark,
+} from 'react-icons/fi';
+import Loading from '@/components/Loading';
+import { interactiveProps } from '@/utils/a11y.mjs';
 import ShareLinkControls from '@/components/ShareLinkControls';
+import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
-import GameDetailModal from '@/components/GameDetailModal';
-import NotesDrawer from '@/components/NotesDrawer';
+import { loadGameFiles, prepareNoteRead } from '@/utils/gameFiles.mjs';
+import HoldToDelete from '@/components/HoldToDelete';
+import { GameDetailModal, CameraCapture } from '@/components/LazyModals';
 import RecentDrawer from '@/components/RecentDrawer';
 import SidebarSortControl, { useSidebarSort } from '@/components/SidebarSortControl';
 import GameTabBar from '@/components/GameTabBar';
-import CameraCapture, { captureCameraFrame } from '@/components/CameraCapture';
+import { captureCameraFrame } from '@/utils/camera';
 import { useAuth } from '@/context/AuthContext';
 import { api, getApiBase } from '@/utils/api';
 import { copyText } from '@/utils/clipboard';
@@ -32,14 +36,18 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useLastVisited } from '@/context/LastVisitedContext';
 import { useTabState } from '@/context/TabStateContext';
 import { ptSidebarLabel } from '@/utils/playthroughs';
-import { detectGamepad, makeRemarkGamepadPlugin, GAMEPAD_MAP, PICKER_SECTIONS } from '@/utils/gamepad';
-import { makeRemarkNoteIconPlugin, buildIconMap, iconTokenFor, normalizeIcon } from '@/utils/noteIcons';
-import { makeRemarkNoteTablePlugin } from '@/utils/noteTables';
-import { makeRemarkMetaPlugin } from '@/utils/metaBlocks';
-import { makeRemarkFrontmatterPlugin } from '@/utils/frontmatter';
+import { detectGamepad, GAMEPAD_MAP, PICKER_SECTIONS } from '@/utils/gamepad';
+import { buildIconMap, iconTokenFor, normalizeIcon } from '@/utils/noteIcons';
 import NoteTable from '@/components/NoteTable';
-import { slugify, rehypeHeadingIds, withHeadingSlugs } from '@/utils/headings';
+import { slugify, withHeadingSlugs } from '@/utils/headings';
 import TierList from '@/components/TierList';
+
+const NotePreview = dynamic(() => import('@/components/NotePreview'));
+
+function SourceEditor({ session, textareaRef, ...props }) {
+  const { content } = useSyncExternalStore(session.subscribe, session.current, session.current);
+  return <textarea {...props} ref={textareaRef} value={content} />;
+}
 
 // ── Markdown editor helpers ───────────────────────────────────────────────────
 function insertAtCursor(textarea, before, after = '', placeholder = '') {
@@ -52,85 +60,6 @@ function insertAtCursor(textarea, before, after = '', placeholder = '') {
   const newStart = start + before.length;
   const newEnd   = newStart + selected.length;
   textarea.setSelectionRange(newStart, newEnd);
-}
-
-// ── Table row / column insertion ─────────────────────────────────────────────
-// Used by the toolbar's "Add table row/column" — on a textarea at the cursor, or in
-// render-edit on the table cell last clicked in the preview. Both work on lines of
-// the markdown source; `at` is the 0-based line the cursor / clicked row is on.
-const TABLE_DELIM_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-
-const lineOffset = (lines, i) => lines.slice(0, i).reduce((n, l) => n + l.length + 1, 0);
-
-// The table (header line index `start`, last row `end`) that line `at` belongs to.
-function findTableBlock(lines, at) {
-  const isRow = (l) => l != null && l.trim() !== '' && l.includes('|');
-  if (!isRow(lines[at])) return null;
-  let start = at;
-  while (isRow(lines[start - 1])) start--;
-  let end = at;
-  while (isRow(lines[end + 1])) end++;
-  if (start + 1 > end || !TABLE_DELIM_RE.test(lines[start + 1])) return null;
-  return { start, end };
-}
-
-// Offsets of the pipes that separate cells (escaped `\|` excluded).
-const pipePositions = (line) => [...line.matchAll(/(?<!\\)\|/g)].map(m => m.index);
-
-// Index of the cell `col` points into on `line` (0-based, ignoring a leading pipe).
-function cellIndexAt(line, col) {
-  const pipes = pipePositions(line);
-  const lead = line.trim().startsWith('|') ? 1 : 0;
-  return Math.max(0, pipes.filter(p => p < col).length - lead);
-}
-
-// Insert a blank row below line `at` (below the delimiter when `at` is the header).
-// Cells are seeded like the preview's "+ Row": `[ ]` under `:check` columns, `-`
-// under `:prio`.
-function tableRowInsertion(text, at) {
-  const lines = text.split('\n');
-  const t = findTableBlock(lines, at);
-  if (!t) return null;
-  const header = lines[t.start].trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
-  const cells = header.split(/(?<!\\)\|/).map((cell) => (
-    /:(check|checkbox)(?![a-z0-9])/i.test(cell) ? '[ ]'
-      : /:(prio|priority)(?![a-z0-9])/i.test(cell) ? '-'
-      : ''
-  ));
-  const after = Math.max(at, t.start + 1);
-  const insertAt = lineOffset(lines, after + 1) - 1;
-  return { insertAt, insert: `\n| ${cells.join(' | ')} |`, caret: insertAt + 3 };
-}
-
-// Insert a column to the right of cell `cell` on every line of the table holding
-// line `at`. `kind: 'check'` makes it a `:check` column of unticked `[ ]` boxes.
-// Returns the table's source range, its replacement, and the range of the new
-// header's name (so it can be selected for renaming).
-function tableColumnInsertion(text, at, cell, kind = 'text') {
-  const lines = text.split('\n');
-  const t = findTableBlock(lines, at);
-  if (!t) return null;
-  const NAME = kind === 'check' ? 'Done' : 'New column';
-  const header = kind === 'check' ? `${NAME} :check` : NAME;
-  const blank = kind === 'check' ? '[ ]' : '';
-  let nameAt = 0;
-  const out = lines.slice(t.start, t.end + 1).map((line, i) => {
-    const value = i === 0 ? header : i === 1 ? '---' : blank;
-    const pipes = pipePositions(line);
-    const lead = line.trim().startsWith('|') ? 1 : 0;
-    const endPipe = pipes[cell + lead];
-    if (endPipe == null) {
-      // Short row or no trailing pipe: append as the last cell.
-      const base = line.replace(/\s+$/, '');
-      if (i === 0) nameAt = base.length + 3;
-      return base.endsWith('|') ? `${base} ${value} |` : `${base} | ${value}`;
-    }
-    if (i === 0) nameAt = endPipe + 2;
-    return `${line.slice(0, endPipe + 1)} ${value} |${line.slice(endPipe + 1)}`;
-  });
-  const start = lineOffset(lines, t.start);
-  const end = lineOffset(lines, t.end) + lines[t.end].length;
-  return { start, end, replacement: out.join('\n'), select: [start + nameAt, start + nameAt + NAME.length] };
 }
 
 // Textarea wrappers: edit through execCommand so Ctrl+Z undoes them.
@@ -315,18 +244,14 @@ function ImageUploadModal({ isOpen, onClose, onInsert, gameId }) {
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} isCentered size="md" returnFocusOnClose={false}>
-      <ModalOverlay backdropFilter="blur(4px)" />
-      <ModalContent style={{
-        background: 'var(--color-bg-surface)',
-        border: '1px solid var(--color-border)',
-        color: 'var(--color-text-primary)',
-      }}>
-        <ModalHeader style={{ borderBottom: '1px solid var(--color-border-subtle)', fontSize: '0.95rem' }}>
+      <ModalOverlay />
+      <ModalContent>
+        <ModalHeader fontSize="0.95rem">
           Insert Image
         </ModalHeader>
         <ModalCloseButton />
         <ModalBody py={4}>
-          <Tabs index={tabIndex} onChange={setTabIndex} size="sm" variant="unstyled">
+          <Tabs index={tabIndex} onChange={next => { setFile(null); setTabIndex(next); }} size="sm" variant="unstyled">
             <TabList mb={3}>
               <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
                 _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
@@ -417,7 +342,7 @@ function ImageUploadModal({ isOpen, onClose, onInsert, gameId }) {
                 </VStack>
               </TabPanel>
               <TabPanel p={0}>
-                <CameraCapture active={isOpen && tabIndex === 3} onCapture={setFile} />
+                {isOpen && tabIndex === 3 && <CameraCapture active onCapture={setFile} />}
               </TabPanel>
             </TabPanels>
           </Tabs>
@@ -428,7 +353,7 @@ function ImageUploadModal({ isOpen, onClose, onInsert, gameId }) {
               <Button size="sm" variant="ghost" onClick={handleClose}>Cancel</Button>
               <Button size="sm" isLoading={uploading} loadingText="Uploading…" spinnerPlacement="start"
                 isDisabled={!canInsert} onClick={handleInsert}
-                style={{ background: 'var(--color-accent)', color: 'white', border: 'none' }}>
+                style={{ background: 'var(--color-accent)', color: 'var(--color-accent-text)', border: 'none' }}>
                 Insert
               </Button>
             </HStack>
@@ -437,55 +362,6 @@ function ImageUploadModal({ isOpen, onClose, onInsert, gameId }) {
       </ModalContent>
     </Modal>
   );
-}
-
-// ── Source-line mapping ───────────────────────────────────────────────────
-// Tags each top-level preview block with the markdown line it starts on, so the
-// block matching the editor cursor can be highlighted.
-function rehypeSourceLine() {
-  const tag = (node) => {
-    const line = node.type === 'element' && node.position?.start?.line;
-    if (line) {
-      node.properties = node.properties || {};
-      node.properties['data-source-line'] = line;
-    }
-  };
-  return (tree) => {
-    // Top-level blocks (paragraphs, headings, lists, tables, …). Their full line
-    // range lets render-edit mode swap one block for its raw markdown.
-    for (const node of tree.children || []) {
-      tag(node);
-      const pos = node.type === 'element' && node.position;
-      if (pos?.start?.line && pos?.end?.line) {
-        node.properties['data-block-start'] = pos.start.line;
-        node.properties['data-block-end']   = pos.end.line;
-      }
-    }
-    // Also tag table rows so the cursor highlights a single row, not the whole table.
-    const visit = (node) => {
-      if (node.type === 'element' && node.tagName === 'tr') tag(node);
-      for (const child of node.children || []) visit(child);
-    };
-    visit(tree);
-  };
-}
-
-// ── Render-edit mode ──────────────────────────────────────────────────────
-// The top-level block being edited is replaced by a <block-editor> element, which
-// markdownComponents renders as a textarea over that block's markdown lines. The
-// rest of the note renders as usual, so list numbering, table indexes and the
-// frontmatter panel are unaffected. Reads a ref because react-markdown re-runs its
-// plugins on every render, and a stable plugin list keeps NoteTable state intact.
-function makeRehypeBlockEditor(targetRef) {
-  return () => (tree) => {
-    const t = targetRef.current;
-    if (!t || t.append) return;
-    tree.children = (tree.children || []).map((node) => (
-      node.type === 'element' && node.position?.start?.line === t.start
-        ? { type: 'element', tagName: 'block-editor', properties: { 'data-start': t.start, 'data-end': t.end }, children: [] }
-        : node
-    ));
-  };
 }
 
 // Inline markdown editor for one block. Blur or Ctrl/Cmd+Enter commits, Escape
@@ -556,7 +432,7 @@ function extractHeadings(markdown) {
 // picker opening/closing, so render-edit can keep its block open meanwhile.
 // `onPreviewTable(kind)` handles "Add table row/column" when there's no textarea
 // to act on (render-edit), using the table cell last clicked in the preview.
-function MarkdownToolbar({ textareaRef, onChange, onOpenImageModal, platform, iconGroups, apiBase,
+const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, onOpenImageModal, platform, iconGroups, apiBase,
   ensureTarget = (fn) => fn(), onPopover, onPreviewTable }) {
   const apply = (before, after = '', placeholder = '') => ensureTarget(() => {
     if (!textareaRef.current) return;
@@ -628,7 +504,7 @@ function MarkdownToolbar({ textareaRef, onChange, onOpenImageModal, platform, ic
       '\n```tier\nS: \nA: \nB: \nC: \nD: \nUnranked: \n```\n'
     )},
     null,
-    { icon: <BsController size={12} />, label: 'Insert gamepad button', action: () => openPicker(setPickerOpen) },
+    { icon: <FiCpu size={12} />, label: 'Insert gamepad button', action: () => openPicker(setPickerOpen) },
     { icon: <FiTag size={12} />, label: 'Insert preset icon', action: () => openPicker(setIconPickerOpen) },
   ];
 
@@ -663,7 +539,7 @@ function MarkdownToolbar({ textareaRef, onChange, onOpenImageModal, platform, ic
       )}
     </div>
   );
-}
+});
 
 // ── Markdown help modal ───────────────────────────────────────────────────────
 function MarkdownHelpModal({ isOpen, onClose }) {
@@ -684,13 +560,10 @@ function MarkdownHelpModal({ isOpen, onClose }) {
     ] },
   ];
   return (
-    <Modal isOpen={isOpen} onClose={onClose} isCentered size="sm">
-      <ModalOverlay backdropFilter="blur(4px)" />
-      <ModalContent style={{
-        background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)',
-        color: 'var(--color-text-primary)', maxHeight: '80vh', overflowY: 'auto',
-      }}>
-        <ModalHeader style={{ borderBottom: '1px solid var(--color-border-subtle)', fontSize: '0.9rem' }}>
+    <Modal isOpen={isOpen} onClose={onClose} isCentered size="sm" scrollBehavior="inside">
+      <ModalOverlay />
+      <ModalContent maxH="80vh">
+        <ModalHeader fontSize="0.9rem">
           Markdown Reference
         </ModalHeader>
         <ModalCloseButton />
@@ -739,15 +612,15 @@ function RenameInput({ value, onConfirm, onCancel }) {
       onBlur={() => onConfirm(val.trim() || 'Untitled')}
       style={{
         background: 'var(--color-bg-page)', border: '1px solid var(--color-accent)',
-        borderRadius: '3px', color: 'var(--color-text-primary)',
-        fontSize: '0.8rem', padding: '1px 4px', width: '100%', outline: 'none',
+        borderRadius: 'var(--radius-xs)', color: 'var(--color-text-primary)',
+        fontSize: '0.8rem', padding: '1px 4px', width: '100%',
       }}
     />
   );
 }
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
-function Sidebar({ game, playthroughs, filesByPt, activePtId, activeFileId,
+const Sidebar = memo(function Sidebar({ game, playthroughs, filesByPt, activePtId, activeFileId,
   onSelectFile, onNewFile, onDeleteFile, onRenameFile, onOpenGame, initialPtId, gameId,
   sort, onToggleSortMode, onToggleSortDir }) {
   const router = useRouter();
@@ -781,10 +654,11 @@ function Sidebar({ game, playthroughs, filesByPt, activePtId, activeFileId,
           return (
             <div key={pt.id}>
               <div className={`notes-sidebar-folder${isActivePt ? ' active-folder' : ''}`}
-                onClick={() => togglePt(pt.id)}>
+                aria-expanded={isOpen}
+                {...interactiveProps(() => togglePt(pt.id))}>
                 {isOpen
-                  ? <ChevronDownIcon  boxSize={3} style={{ flexShrink: 0 }} />
-                  : <ChevronRightIcon boxSize={3} style={{ flexShrink: 0 }} />}
+                  ? <FiChevronDown  size={12} style={{ flexShrink: 0 }} />
+                  : <FiChevronRight size={12} style={{ flexShrink: 0 }} />}
                 <FiFolder size={12} style={{ flexShrink: 0, color: isOpen ? 'var(--color-accent)' : 'var(--color-text-muted)' }} />
                 <Tooltip label={pt.platform} hasArrow placement="right" openDelay={300}>
                   <Text fontSize="11px" noOfLines={1} flex={1}>{ptSidebarLabel(pt, playthroughs)}</Text>
@@ -803,7 +677,7 @@ function Sidebar({ game, playthroughs, filesByPt, activePtId, activeFileId,
                   {files.map(file => (
                     <div key={file.id}
                       className={`notes-sidebar-file${file.id === activeFileId ? ' active' : ''}`}
-                      onClick={() => onSelectFile(pt.id, file.id)}>
+                      {...interactiveProps(() => onSelectFile(pt.id, file.id))}>
                       <FiFileText size={11} style={{ flexShrink: 0 }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         {renamingFileId === file.id ? (
@@ -830,67 +704,7 @@ function Sidebar({ game, playthroughs, filesByPt, activePtId, activeFileId,
       </div>
     </div>
   );
-}
-
-// ── Hold-to-delete ────────────────────────────────────────────────────────────
-const HOLD_DURATION = 1800;
-
-function HoldToDelete({ onDelete }) {
-  const [progress, setProgress] = useState(0);
-  const [holding,  setHolding]  = useState(false);
-  const startRef = useRef(null);
-  const rafRef   = useRef(null);
-  const firedRef = useRef(false);
-
-  const tick = useCallback(() => {
-    if (!startRef.current) return;
-    const p = Math.min((Date.now() - startRef.current) / HOLD_DURATION, 1);
-    setProgress(p);
-    if (p < 1) { rafRef.current = requestAnimationFrame(tick); }
-    else if (!firedRef.current) { firedRef.current = true; onDelete(); reset(); }
-  }, [onDelete]);
-
-  const reset = () => {
-    cancelAnimationFrame(rafRef.current);
-    startRef.current = null;
-    firedRef.current = false;
-    setProgress(0);
-    setHolding(false);
-  };
-
-  const start = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    startRef.current = Date.now(); firedRef.current = false;
-    setHolding(true); rafRef.current = requestAnimationFrame(tick);
-  };
-  const stop = (e) => { e.stopPropagation(); if (!firedRef.current) reset(); };
-
-  const radius = 10;
-  const svgSize = radius * 2 + 4;
-  const circumference = 2 * Math.PI * radius;
-
-  return (
-    <Tooltip label="Hold to delete" hasArrow placement="top" openDelay={400}>
-      <Box as="button" display="inline-flex" alignItems="center" justifyContent="center"
-        borderRadius="md" border="none" cursor="pointer" background="none"
-        color={holding ? 'var(--color-danger)' : 'var(--color-text-muted)'}
-        onMouseDown={start} onMouseUp={stop} onMouseLeave={stop}
-        onTouchStart={start} onTouchEnd={stop}
-        style={{ padding: '1px', flexShrink: 0 }}>
-        {holding ? (
-          <svg width={svgSize} height={svgSize} style={{ display: 'block' }}>
-            <circle cx={svgSize/2} cy={svgSize/2} r={radius} fill="none" stroke="var(--color-danger)" strokeOpacity={0.2} strokeWidth={2} />
-            <circle cx={svgSize/2} cy={svgSize/2} r={radius} fill="none" stroke="var(--color-danger)" strokeWidth={2}
-              strokeDasharray={circumference} strokeDashoffset={circumference * (1 - progress)}
-              strokeLinecap="round" transform={`rotate(-90 ${svgSize/2} ${svgSize/2})`} />
-          </svg>
-        ) : (
-          <FiTrash2 size={11} />
-        )}
-      </Box>
-    </Tooltip>
-  );
-}
+});
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function NotesPage({ params }) {
@@ -898,11 +712,17 @@ export default function NotesPage({ params }) {
   const toast    = useToast();
   const { user } = useAuth();
   const { visitNotes } = useLastVisited();
-  const { notesState, noteSession } = useTabState();
+  const { noteSession } = useTabState();
+  const notesState = useSyncExternalStore(noteSession.subscribe, noteSession.preview, noteSession.preview);
+  const dirty = () => noteSession.current().content !== noteSession.current().saved;
+  const isDirty = useSyncExternalStore(noteSession.subscribe, dirty, dirty);
+  const [previewReady, setPreviewReady] = useState(false);
+  const onPreviewReady = useCallback(() => setPreviewReady(true), []);
   const router = useRouter();
   const searchParams = useSearchParams();
-  // Incremented each render pass to assign 1-based index to each NoteTable
-  const tableCounterRef = useRef(0);
+  // URL search terms seed tables only when they mount.
+  const tableParams = useRef(searchParams);
+  tableParams.current = searchParams;
 
   const [game, setGame]                     = useState(null);
   const [playthroughs, setPlaythroughs]     = useState([]);
@@ -952,7 +772,6 @@ export default function NotesPage({ params }) {
   const [drawerTab,  setDrawerTab]          = useState('recent');
   const [publishing, setPublishing]         = useState(false);
   const [previewZoom, setPreviewZoom]       = useState(100);
-  const [recentOpen, setRecentOpen]         = useState(false);
 
   // ── All persisted via TabStateContext (survives tab switches) ─────────────
   const activePtId   = notesState.activePtId;
@@ -969,15 +788,10 @@ export default function NotesPage({ params }) {
   const textareaRef      = useRef(null);
   const previewRef       = useRef(null);
   const lastNavSlug      = useRef(null); // last heading slug auto-scrolled from the URL
-  const contentRef       = useRef(content); // kept in sync below — lets markdownComponents read latest content without being a dep
   const isPresentModeRef = useRef(false);
-  const editBlockRef     = useRef(null);
   const blockTaRef       = useRef(null);  // textarea of the open render-edit block
   const blockHoldRef     = useRef(false); // keeps that block open while a picker/modal has focus
   const pendingToolRef   = useRef(null);  // toolbar action waiting for a block to open
-
-  // Keep contentRef current so markdownComponents can read it without being recreated.
-  contentRef.current = content;
 
   // Lock state is per active note file.
   // While a new file is loading, keep the previous file's lock state so the
@@ -987,7 +801,6 @@ export default function NotesPage({ params }) {
     : !!(activeFileId != null && (lockedFiles[activeFileId] || (isMobile && !mobileUnlocked[activeFileId])));
   if (!isLoadingFile) isPresentModeRef.current = isPresentMode;
   const isRenderEdit = !isPresentMode && editMode === 'render';
-  editBlockRef.current = editBlock;
 
   const changeEditMode = (mode) => {
     setEditMode(mode);
@@ -1019,7 +832,6 @@ export default function NotesPage({ params }) {
     });
   };
 
-  const isDirty = content !== saved;
 
   // Sync the editor cursor's line to the matching preview block.
   const updateCursorLine = useCallback(() => {
@@ -1044,7 +856,7 @@ export default function NotesPage({ params }) {
   // Controls inside the preview (table cells, checkboxes, links…) keep their own
   // double-click; a handled one calls preventDefault.
   const handlePreviewDoubleClick = useCallback((e) => {
-    if (!isRenderEdit || e.defaultPrevented) return;
+    if (content !== noteSession.current().content || !isRenderEdit || e.defaultPrevented) return;
     if (e.target.closest?.('input, textarea, button, select, a')) return;
     const el = e.target.closest?.('[data-block-start]');
     if (!el || !previewRef.current?.contains(el)) return;
@@ -1053,8 +865,8 @@ export default function NotesPage({ params }) {
     if (!start || !end) return;
     e.preventDefault();
     window.getSelection?.()?.removeAllRanges();
-    setEditBlock({ start, end, original: contentRef.current.split('\n').slice(start - 1, end).join('\n') });
-  }, [isRenderEdit]);
+    setEditBlock({ start, end, original: noteSession.current().content.split('\n').slice(start - 1, end).join('\n') });
+  }, [isRenderEdit, content, noteSession]);
 
   // Highlight the top-level preview block that contains the cursor line.
   useEffect(() => {
@@ -1094,20 +906,28 @@ export default function NotesPage({ params }) {
     let cancelled = false;
     const load = async () => {
       try {
-        const [g, pts] = await Promise.all([api.games.get(id), api.playthroughs.list(id)]);
-
+        const urlFileId = Number(searchParams.get('fileId'));
+        const { activeFileId: savedFileId, activePtId: savedPtId } = noteSession.current();
+        const knownFile = urlFileId || (String(savedPtId) === String(initialPtId) ? savedFileId : null);
+        let read = prepareNoteRead(noteSession, knownFile, api.noteFiles.get);
+        const listFiles = async ptId => {
+          const files = await api.noteFiles.list(ptId);
+          if (!cancelled && !knownFile && !savedFileId && String(ptId) === String(initialPtId)) {
+            const first = sortFiles(files, f => f.title, f => f.updated_at ?? f.created_at)[0];
+            read = prepareNoteRead(noteSession, first?.id, api.noteFiles.get);
+          }
+          return files;
+        };
+        const [g, { pts, byPt }] = await Promise.all([
+          api.games.get(id),
+          loadGameFiles(api, id, initialPtId, listFiles),
+        ]);
         if (cancelled) return;
         setGame(g);
         setPlaythroughs(pts);
-        const fileLists = await Promise.all(pts.map(pt => api.noteFiles.list(pt.id)));
-        if (cancelled) return;
-        const byPt = {};
-        pts.forEach((pt, i) => { byPt[pt.id] = fileLists[i]; });
         setFilesByPt(byPt);
 
         // Refresh clean notes, including a cached file opened via a deep link.
-        const urlFileId = searchParams.get('fileId') ? Number(searchParams.get('fileId')) : null;
-        const savedFileId = noteSession.current().activeFileId;
         const allFiles = Object.values(byPt).flat();
         const restoredFile = urlFileId
           ? allFiles.find(f => f.id === urlFileId)
@@ -1117,13 +937,13 @@ export default function NotesPage({ params }) {
           const restoredPtId = Object.keys(byPt).find(ptId =>
             byPt[ptId].some(f => f.id === restoredFile.id)
           );
-          await openFile(restoredPtId, restoredFile.id, false);
+          await openFile(restoredPtId, restoredFile.id, false, read);
         } else {
           const targetPt = pts.find(p => String(p.id) === String(initialPtId)) ?? pts[0];
           if (targetPt) {
             // Open whichever file the sidebar will show first under the current sort.
             const files = sortFiles(byPt[targetPt.id] || [], f => f.title, f => f.updated_at ?? f.created_at);
-            if (files.length > 0) await openFile(targetPt.id, files[0].id);
+            if (files.length > 0) await openFile(targetPt.id, files[0].id, true, read);
             else await openFile(targetPt.id, null, false);
           } else await openFile(null, null, false);
         }
@@ -1178,13 +998,13 @@ export default function NotesPage({ params }) {
     };
   }, [flush]);
 
-  const openFile = async (ptId, fileId, updateUrl = true) => {
+  const openFile = useCallback(async (ptId, fileId, updateUrl = true, read = api.noteFiles.get) => {
     const request = ++openRequest.current;
     clearTimeout(saveTimer.current);
     setIsLoadingFile(true);
     try {
       const discard = () => window.confirm('Save failed. Discard unsaved changes and switch notes? Cancel to keep editing.');
-      if (!await noteSession.open(ptId, fileId, api.noteFiles.get, write, discard) || !updateUrl) return;
+      if (!await noteSession.open(ptId, fileId, read, write, discard) || !updateUrl) return;
       // Drop the heading anchor from the previously open file.
       const params = new URLSearchParams(searchParams.toString());
       params.set('fileId', fileId);
@@ -1196,19 +1016,18 @@ export default function NotesPage({ params }) {
     } finally {
       if (request === openRequest.current) setIsLoadingFile(false);
     }
-  };
+  }, [noteSession, write, searchParams, router, toast]);
 
   // Update immediately so consecutive preview edits build on the latest text.
-  const applySourceChange = useCallback((next) => {
-    if (!noteSession.edit(activeFileId, next)) return false;
-    contentRef.current = next;
+  const applySourceChange = useCallback((next, typing = false) => {
+    if (!noteSession.edit(activeFileId, next, typing)) return false;
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(flush, 2000);
     return true;
   }, [activeFileId, noteSession, flush]);
 
   const handleChange = (e) => {
-    applySourceChange(e.target.value);
+    applySourceChange(e.target.value, true);
     updateCursorLine();
   };
 
@@ -1216,32 +1035,28 @@ export default function NotesPage({ params }) {
 
   // Replace a ```tier block (by its line range) with regenerated body text.
   // Used by the interactive TierList.
-  const persistTierBlock = useCallback((position, body) => {
-    if (!position) return;
-    const lines = contentRef.current.split('\n');
+  const persistTierBlock = useCallback((source, position, body) => {
+    if (!position || source !== noteSession.current().content) return;
+    const lines = noteSession.current().content.split('\n');
     const block = '```tier\n' + body + '\n```';
     applySourceChange([
       ...lines.slice(0, position.start.line - 1),
       block,
       ...lines.slice(position.end.line),
     ].join('\n'));
-  }, [applySourceChange]);
+  }, [noteSession, applySourceChange]);
 
   // Replace a source range [start, end) — used by note-table checkbox toggles and
   // priority nudges, which carry the offsets of their token in the markdown, and by
   // inline text-cell edits.
-  // `expected`, when given, is what the range must still hold — async writers (the
-  // table camera button, the cell editor) pass it so an edit made while they waited
-  // isn't clobbered.
-  const persistSourceRange = useCallback((start, end, text, expected) => {
-    if (!Number.isInteger(start) || !Number.isInteger(end)) return;
-    const cur = contentRef.current;
-    if (expected != null && cur.slice(start, end) !== expected) {
-      toast({ title: 'Note changed meanwhile — table edit not applied', status: 'warning', duration: 3000 });
+  const persistSourceRange = useCallback((source, start, end, text, expected) => {
+    const next = replacePreviewRange(noteSession.current().content, source, start, end, text, expected);
+    if (next == null) {
+      toast({ title: 'Note changed meanwhile — edit not applied', status: 'warning', duration: 3000 });
       return;
     }
-    applySourceChange(cur.slice(0, start) + text + cur.slice(end));
-  }, [applySourceChange, toast]);
+    applySourceChange(next);
+  }, [noteSession, applySourceChange, toast]);
 
   // Render-edit commit: swap lines [start, end] for the edited text. Bails if those
   // lines changed since editing began (e.g. a checkbox toggled meanwhile).
@@ -1249,7 +1064,7 @@ export default function NotesPage({ params }) {
     setEditBlock(null);
     const { start, end, original } = target;
     if (text === original) return;
-    const lines = contentRef.current.split('\n');
+    const lines = noteSession.current().content.split('\n');
     if (lines.slice(start - 1, end).join('\n') !== original) {
       toast({ title: 'Note changed meanwhile — block edit not applied', status: 'warning', duration: 3000 });
       return;
@@ -1260,16 +1075,16 @@ export default function NotesPage({ params }) {
       ...(replacement ? replacement.split('\n') : []),
       ...lines.slice(end),
     ].join('\n'));
-  }, [applySourceChange, toast]);
+  }, [noteSession, applySourceChange, toast]);
 
   // Render-edit "Add block": append a new block to the end of the note.
   const appendBlock = useCallback((text) => {
     setEditBlock(null);
     const add = text.replace(/\n+$/, '');
     if (!add.trim()) return;
-    const cur = contentRef.current.replace(/\s+$/, '');
+    const cur = noteSession.current().content.replace(/\s+$/, '');
     applySourceChange(cur ? `${cur}\n\n${add}\n` : `${add}\n`);
-  }, [applySourceChange]);
+  }, [noteSession, applySourceChange]);
 
   // Render-edit toolbar plumbing. A toolbar action with no block open starts a new
   // block at the end of the note and runs once that editor is mounted.
@@ -1301,7 +1116,7 @@ export default function NotesPage({ params }) {
     const el = anchor?.closest?.('td[data-cell-kind="text"][data-src-start], [data-block-start]');
     if (!el) return false;
 
-    const src = contentRef.current;
+    const src = noteSession.current().content;
     let from, to;
     if (el.hasAttribute('data-src-start')) {
       from = Number(el.getAttribute('data-src-start'));
@@ -1335,9 +1150,9 @@ export default function NotesPage({ params }) {
       return true;
     }
     sel.removeAllRanges();
-    persistSourceRange(from + at, from + at + text.length, before + text + after, text);
+    persistSourceRange(content, from + at, from + at + text.length, before + text + after, text);
     return true;
-  }, [persistSourceRange, toast]);
+  }, [content, noteSession, persistSourceRange, toast]);
 
   const ensureBlockTarget = useCallback((fn, wrap) => {
     if (toolTargetRef.current) { fn(); return; }
@@ -1348,6 +1163,7 @@ export default function NotesPage({ params }) {
   // Render-edit "Add table row/column" (kind 'row' | 'text' | 'check') with no editor open: act on the table cell
   // that's focused (cell editor), holds the selection, or was last clicked.
   const previewTableAction = useCallback((kind) => {
+    if (content !== noteSession.current().content) return;
     const root = previewRef.current;
     const inPreview = (el) => el && el.isConnected && root?.contains(el);
     const active = document.activeElement;
@@ -1364,7 +1180,7 @@ export default function NotesPage({ params }) {
     const col = cell.cellIndex;
     editing?.blur(); // commits a pending cell edit first
 
-    const cur = contentRef.current;
+    const cur = noteSession.current().content;
     if (kind === 'row') {
       const r = tableRowInsertion(cur, line - 1);
       if (r) { applySourceChange(cur.slice(0, r.insertAt) + r.insert + cur.slice(r.insertAt)); return; }
@@ -1373,7 +1189,7 @@ export default function NotesPage({ params }) {
       if (r) { applySourceChange(cur.slice(0, r.start) + r.replacement + cur.slice(r.end)); return; }
     }
     toast({ title: 'Could not find that table in the markdown', status: 'warning', duration: 3000 });
-  }, [applySourceChange, toast]);
+  }, [content, noteSession, applySourceChange, toast]);
 
   const handleBlockReady = useCallback(() => {
     const fn = pendingToolRef.current;
@@ -1389,9 +1205,9 @@ export default function NotesPage({ params }) {
   // server won't delete a file a saved note still references), then delete the
   // attachment so its file stops using disk space. A 409 means another note in this
   // game still shows the same image, so the file is kept — nothing to report.
-  const clearTableImage = useCallback(async (start, end, expected) => {
-    const cur = contentRef.current;
-    if (cur.slice(start, end) !== expected) {
+  const clearTableImage = useCallback(async (source, start, end, expected) => {
+    const cur = noteSession.current().content;
+    if (cur !== source || cur.slice(start, end) !== expected) {
       toast({ title: 'Note changed meanwhile — image not removed', status: 'warning', duration: 3000 });
       return;
     }
@@ -1411,7 +1227,7 @@ export default function NotesPage({ params }) {
         toast({ title: 'Image removed from the note, but its file could not be deleted', description: err.message, status: 'warning', duration: 4000 });
       }
     }
-  }, [id, flush, applySourceChange, toast]);
+  }, [id, noteSession, flush, applySourceChange, toast]);
 
   // One-click snapshot for `:img` table cells: grab a frame from the remembered
   // camera, upload it to the game's notes attachments, hand back its markdown.
@@ -1437,10 +1253,11 @@ export default function NotesPage({ params }) {
     if (writeUrl) {
       const params = new URLSearchParams(window.location.search);
       params.set('heading', slug);
-      router.replace(`?${params.toString()}`, { scroll: false });
+      lastNavSlug.current = slug;
+      window.history.replaceState(window.history.state, '', `?${params}${window.location.hash}`);
     }
     return !!el;
-  }, [router]);
+  }, []);
 
   // Deep-link: when the URL carries a ?heading=<slug>, scroll the preview to it
   // once the file's content has rendered. Guarded so typing (which changes
@@ -1448,19 +1265,9 @@ export default function NotesPage({ params }) {
   useEffect(() => {
     const slug = searchParams.get('heading');
     if (!slug) { lastNavSlug.current = null; return; }
-    if (!content || lastNavSlug.current === slug) return;
-    // The preview may not be painted yet on first load — retry briefly.
-    let tries = 0;
-    const tryScroll = () => {
-      if (navigateSection(slug, { writeUrl: false })) {
-        lastNavSlug.current = slug;
-      } else if (tries++ < 10) {
-        setTimeout(tryScroll, 100);
-      }
-    };
-    const t = setTimeout(tryScroll, 50);
-    return () => clearTimeout(t);
-  }, [content, searchParams, navigateSection]);
+    if (!previewReady || loading || isLoadingFile || !content || lastNavSlug.current === slug) return;
+    if (navigateSection(slug, { writeUrl: false })) lastNavSlug.current = slug;
+  }, [previewReady, loading, isLoadingFile, content, searchParams, navigateSection]);
 
   const handleImageInsert = (markdown) => {
     if (activeFileId !== noteSession.current().activeFileId) return;
@@ -1473,7 +1280,7 @@ export default function NotesPage({ params }) {
       insertAtCursor(ta, markdown);
       applySourceChange(ta.value);
     } else {
-      applySourceChange(contentRef.current + '\n' + markdown);
+      applySourceChange(noteSession.current().content + '\n' + markdown);
     }
   };
 
@@ -1520,15 +1327,15 @@ export default function NotesPage({ params }) {
     }
   };
 
-  const handleNewFile = async (ptId) => {
+  const handleNewFile = useCallback(async (ptId) => {
     try {
       const file = await api.noteFiles.create(ptId, { title: 'Untitled' });
       setFilesByPt(prev => ({ ...prev, [ptId]: [...(prev[ptId] || []), file] }));
       await openFile(ptId, file.id);
     } catch (err) { toast({ title: 'Failed to create file', description: err.message, status: 'error', duration: 3000 }); }
-  };
+  }, [openFile, toast]);
 
-  const handleDeleteFile = async (ptId, fileId) => {
+  const handleDeleteFile = useCallback(async (ptId, fileId) => {
     try {
       await api.noteFiles.delete(fileId);
       const remaining = (filesByPt[ptId] || []).filter(f => f.id !== fileId);
@@ -1540,9 +1347,9 @@ export default function NotesPage({ params }) {
         if (displayed.length > 0) await openFile(ptId, displayed[0].id);
       }
     } catch (err) { toast({ title: 'Failed to delete file', description: err.message, status: 'error', duration: 3000 }); }
-  };
+  }, [filesByPt, noteSession, sortFiles, openFile, toast]);
 
-  const handleRenameFile = async (fileId, title) => {
+  const handleRenameFile = useCallback(async (fileId, title) => {
     try {
       const updated = await api.noteFiles.save(fileId, { title });
       setFilesByPt(prev => {
@@ -1551,7 +1358,14 @@ export default function NotesPage({ params }) {
         return next;
       });
     } catch (err) { toast({ title: 'Rename failed', description: err.message, status: 'error', duration: 3000 }); }
-  };
+  }, [toast]);
+
+  const selectFile = useCallback((ptId, fileId) => {
+    if (isMobile) setSidebarOpen(false);
+    return openFile(ptId, fileId);
+  }, [isMobile, openFile]);
+  const openGame = useCallback(() => setGameModalOpen(true), []);
+  const openImageModal = useCallback(() => setImageModalOpen(true), []);
 
   // Sidebar file lists under the user's chosen sort (recent/alphabetical, asc/desc).
   const sortedFilesByPt = useMemo(() => {
@@ -1566,20 +1380,9 @@ export default function NotesPage({ params }) {
   const activePt = playthroughs.find(p => String(p.id) === String(activePtId));
   const gamepad  = useMemo(() => detectGamepad(activePt?.platform), [activePt?.platform]);
 
-  // Stable plugin/component identities for the markdown preview. Recreating these
-  // inline on every render makes react-markdown remount custom components (e.g.
-  // NoteTable), which would wipe a table's active filter and sort. That is why the
-  // preview→source callbacks below read `contentRef` instead of closing over
-  // `content`: depending on `content` would rebuild them on every keystroke.
-  // These hooks must run before any early return below to satisfy the Rules of Hooks.
-  const remarkPlugins = useMemo(
-    // The note-table plugin runs directly after the meta plugin (which restores
-    // `:check` & co. from directive nodes to text) and before the gamepad/icon
-    // plugins, so it still sees each cell's text nodes intact.
-    () => [remarkGfm, remarkFrontmatter, makeRemarkFrontmatterPlugin(), remarkDirective, makeRemarkMetaPlugin(), makeRemarkNoteTablePlugin(), makeRemarkGamepadPlugin(gamepad), makeRemarkNoteIconPlugin(iconMap)],
-    [gamepad, iconMap],
-  );
-  const rehypePlugins = useMemo(() => [rehypeRaw, rehypeSourceLine, rehypeHeadingIds, makeRehypeBlockEditor(editBlockRef)], []);
+  const headings = useMemo(() => withHeadingSlugs(extractHeadings(content)), [content]);
+  // Keep the renderer types stable across edits and URL changes. Each node
+  // carries its own source snapshot for validating preview actions.
   // Headings render with a hover "#" anchor that copies a deep-link to the section
   // (and scrolls to it). The id is assigned by rehypeHeadingIds. Works in locked /
   // present mode too, since the preview is the visible pane there.
@@ -1628,12 +1431,18 @@ export default function NotesPage({ params }) {
       if (typeof props.className === 'string' && props.className.includes('note-frontmatter')) {
         return <table {...props} />;
       }
-      const idx = ++tableCounterRef.current;
+      const { source, tableIndex: idx } = node.data;
       // Tables are keyed st1, st2, … by their order on the page. Accept a bare
       // `st` as a convenience alias for the first table.
-      const fromUrl = searchParams.get(`st${idx}`) ?? (idx === 1 ? searchParams.get('st') : null);
+      const fromUrl = tableParams.current.get(`st${idx}`) ?? (idx === 1 ? tableParams.current.get('st') : null);
       const init = props['data-search-cols'] ? (fromUrl ?? '') : '';
-      return <NoteTable tableIndex={idx} initialSearch={init} onSourceEdit={persistSourceRange} onCaptureImage={captureTableImage} onClearImage={clearTableImage} locked={isPresentMode} {...props} />;
+      return (
+        <NoteTable tableIndex={idx} initialSearch={init} locked={isPresentMode}
+          onSourceEdit={(...args) => persistSourceRange(source, ...args)}
+          onCaptureImage={captureTableImage}
+          onClearImage={(...args) => clearTableImage(source, ...args)}
+          {...props} />
+      );
     },
     pre: ({ node, children, ...props }) => {
       const codeEl = node?.children?.[0];
@@ -1645,9 +1454,9 @@ export default function NotesPage({ params }) {
             <TierList
               raw={raw}
               iconMap={iconMap}
-              headings={extractHeadings(contentRef.current).map(h => ({ ...h, slug: slugify(h.text) }))}
+              headings={extractHeadings(node.data.source).map(h => ({ ...h, slug: slugify(h.text) }))}
               position={node.position}
-              onPersist={isPresentMode ? undefined : persistTierBlock}
+              onPersist={isPresentMode ? undefined : (...args) => persistTierBlock(node.data.source, ...args)}
               onNavigateSection={navigateSection}
             />
           </div>
@@ -1655,19 +1464,19 @@ export default function NotesPage({ params }) {
       }
       return <pre {...props}>{children}</pre>;
     },
-    'block-editor': () => {
-      const target = editBlockRef.current;
+    'block-editor': ({ node }) => {
+      const target = node.data.target;
       if (!target || target.append) return null;
       return <BlockEditor initial={target.original} onCommit={(text) => commitBlock(target, text)} onCancel={() => setEditBlock(null)}
         taRef={blockTaRef} holdRef={blockHoldRef} onReady={handleBlockReady} />;
     },
-  }), [iconMap, searchParams, persistTierBlock, persistSourceRange, captureTableImage, clearTableImage, navigateSection, isPresentMode, commitBlock, handleBlockReady]);
+  }), [iconMap, persistTierBlock, persistSourceRange, captureTableImage, clearTableImage, navigateSection, isPresentMode, commitBlock, handleBlockReady]);
 
   if (!user) return (
     <>
       <Navbar />
       <div className="page-container" style={{ textAlign: 'center', paddingTop: '4rem' }}>
-        <Text style={{ color: 'var(--color-text-muted)' }}>Please sign in to view notes.</Text>
+        <SignInPrompt>Please sign in to view notes.</SignInPrompt>
       </div>
     </>
   );
@@ -1687,11 +1496,11 @@ export default function NotesPage({ params }) {
             filesByPt={sortedFilesByPt}
             activePtId={activePtId}
             activeFileId={activeFileId}
-            onSelectFile={(ptId, fileId) => { if (isMobile) setSidebarOpen(false); return openFile(ptId, fileId); }}
+            onSelectFile={selectFile}
             onNewFile={handleNewFile}
             onDeleteFile={handleDeleteFile}
             onRenameFile={handleRenameFile}
-            onOpenGame={() => setGameModalOpen(true)}
+            onOpenGame={openGame}
             initialPtId={initialPtId}
             gameId={id}
             sort={fileSort}
@@ -1705,7 +1514,7 @@ export default function NotesPage({ params }) {
 
           {loading ? (
             <Flex justify="center" align="center" height="100%">
-              <Spinner style={{ color: 'var(--color-accent)' }} />
+              <Loading />
             </Flex>
           ) : activeFileId ? (
             <>
@@ -1801,7 +1610,7 @@ export default function NotesPage({ params }) {
                   </Button> }
                   <Button
                     size="xs"
-                    leftIcon={<TbPin size={12} />}
+                    leftIcon={<FiBookmark size={12} />}
                     onClick={handlePublish}
                     isLoading={publishing}
                     style={{
@@ -1860,15 +1669,15 @@ export default function NotesPage({ params }) {
                   <MarkdownToolbar
                     textareaRef={textareaRef}
                     onChange={applySourceChange}
-                    onOpenImageModal={() => setImageModalOpen(true)}
+                    onOpenImageModal={openImageModal}
                     platform={gamepad}
                     iconGroups={iconGroups}
                     apiBase={apiBase}
                   />
-                  <textarea
-                    ref={textareaRef}
+                  <SourceEditor
+                    session={noteSession}
+                    textareaRef={textareaRef}
                     className="notes-textarea notes-textarea-full"
-                    value={content}
                     onChange={handleChange}
                     onSelect={updateCursorLine}
                     onClick={updateCursorLine}
@@ -1890,11 +1699,8 @@ export default function NotesPage({ params }) {
                   onClick={handlePreviewClick}
                   onDoubleClick={handlePreviewDoubleClick}>
                   {content.trim()
-                    ? (tableCounterRef.current = 0, <ReactMarkdown
-                        remarkPlugins={remarkPlugins}
-                        rehypePlugins={rehypePlugins}
-                        components={markdownComponents}
-                      >{content}</ReactMarkdown>)
+                    ? <NotePreview key={activeFileId} content={content} gamepad={gamepad} iconMap={iconMap}
+                        editBlock={editBlock} components={markdownComponents} onReady={onPreviewReady} />
                     : !isRenderEdit && <Text style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>Nothing to preview yet…</Text>
                   }
                   {isRenderEdit && (editBlock?.append
@@ -1909,30 +1715,7 @@ export default function NotesPage({ params }) {
                     ))}
                 </div>
 
-                {/* TOC drawer + pull tab */}
-                <NotesDrawer
-                  isOpen={drawerOpen}
-                  onToggle={() => setDrawerOpen(o => !o)}
-                  activeTab={drawerTab}
-                  onTabChange={setDrawerTab}
-                  headings={withHeadingSlugs(extractHeadings(content))}
-                  onHeadingClick={(h) => {
-                    // Scroll the preview and deep-link the section — works whether
-                    // locked/present or split.
-                    lastNavSlug.current = h.slug;
-                    navigateSection(h.slug);
-                    // In edit mode, also move the editor caret to the heading.
-                    if (!isPresentMode && textareaRef.current) {
-                      const idx = content.indexOf(h.text);
-                      if (idx >= 0) {
-                        textareaRef.current.focus();
-                        textareaRef.current.setSelectionRange(idx, idx);
-                        textareaRef.current.scrollTop =
-                          (idx / content.length) * textareaRef.current.scrollHeight;
-                      }
-                    }
-                  }}
-                />
+
               </div>
             </>
           ) : (
@@ -1947,7 +1730,7 @@ export default function NotesPage({ params }) {
         </div>
       </div>
 
-      {game && (
+      {game && gameModalOpen && (
         <GameDetailModal game={game} isOpen={gameModalOpen}
           onClose={() => setGameModalOpen(false)}
           onUpdated={() => api.games.get(id).then(setGame).catch(() => {})}
@@ -1960,11 +1743,30 @@ export default function NotesPage({ params }) {
         onInsert={handleImageInsert}
         gameId={id}
       />
-      {/* Standalone Recent/Bulletin drawer — only for the no-file empty state.
-          When a file is open, NotesDrawer (which also has the CONTENTS/TOC tab)
-          is rendered instead; showing both stacks them on the same edge and
-          hides the TOC. */}
-      {!activeFile && <RecentDrawer isOpen={recentOpen} onToggle={() => setRecentOpen(o => !o)} />}
+      <RecentDrawer
+        isOpen={drawerOpen}
+        onToggle={() => setDrawerOpen(o => !o)}
+        activeTab={!activeFile && drawerTab === 'contents' ? 'recent' : drawerTab}
+        onTabChange={setDrawerTab}
+        headings={activeFile ? headings : undefined}
+        onHeadingClick={(h) => {
+          // Scroll the preview and deep-link the section — works whether
+          // locked/present or split.
+          lastNavSlug.current = h.slug;
+          navigateSection(h.slug);
+          // In edit mode, also move the editor caret to the heading.
+          if (!isPresentMode && textareaRef.current) {
+            const source = textareaRef.current.value;
+            const idx = source.indexOf(h.text);
+            if (idx >= 0) {
+              textareaRef.current.focus();
+              textareaRef.current.setSelectionRange(idx, idx);
+              textareaRef.current.scrollTop =
+                (idx / source.length) * textareaRef.current.scrollHeight;
+            }
+          }
+        }}
+      />
     </>
   );
 }

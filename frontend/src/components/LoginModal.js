@@ -6,7 +6,7 @@ import {
   ModalBody, ModalFooter, FormControl, FormLabel, Input, Button,
   VStack, Text, useToast, InputGroup, InputRightElement, IconButton,
 } from '@chakra-ui/react';
-import { ViewIcon, ViewOffIcon } from '@chakra-ui/icons';
+import { FiEye, FiEyeOff } from 'react-icons/fi';
 import { useAuth } from '@/context/AuthContext';
 
 export default function LoginModal({ isOpen, onClose }) {
@@ -39,14 +39,9 @@ export default function LoginModal({ isOpen, onClose }) {
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} isCentered>
-      <ModalOverlay backdropFilter="blur(4px)" />
-      <ModalContent
-        bg="var(--color-bg-surface)"
-        borderColor="var(--color-border)"
-        borderWidth="1px"
-        color="var(--color-text-primary)"
-      >
-        <ModalHeader borderBottomWidth="1px" borderColor="var(--color-border-subtle)">
+      <ModalOverlay />
+      <ModalContent>
+        <ModalHeader>
           Sign in to Grimoire
         </ModalHeader>
         <ModalCloseButton />
@@ -81,7 +76,7 @@ export default function LoginModal({ isOpen, onClose }) {
                   <IconButton
                     size="sm"
                     variant="ghost"
-                    icon={showPassword ? <ViewOffIcon /> : <ViewIcon />}
+                    icon={showPassword ? <FiEyeOff size={15} /> : <FiEye size={15} />}
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label="Toggle password visibility"
                   />
@@ -90,16 +85,13 @@ export default function LoginModal({ isOpen, onClose }) {
             </FormControl>
           </VStack>
         </ModalBody>
-        <ModalFooter gap={2} borderTopWidth="1px" borderColor="var(--color-border-subtle)">
-          <Button variant="ghost" onClick={onClose} size="sm" bg="transparent" border="none" boxShadow="none"
-            _hover={{ bg: 'transparent', opacity: 0.75 }}>Cancel</Button>
+        <ModalFooter gap={2}>
+          <Button variant="ghost" onClick={onClose} size="sm">Cancel</Button>
           <Button
+            variant="primary"
             onClick={handleSubmit}
             isLoading={isLoading}
             size="sm"
-            bg="var(--color-accent)"
-            color="white"
-            _hover={{ bg: 'var(--color-accent-hover)' }}
           >
             Sign In
           </Button>

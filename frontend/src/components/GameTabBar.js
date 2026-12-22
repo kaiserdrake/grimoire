@@ -22,13 +22,18 @@ export default function GameTabBar({ gameId, ptId, hasPlaythroughs = true }) {
   ];
 
   return (
-    <div className="game-tab-bar">
+    <div className="game-tab-bar" role="tablist" aria-label="Game sections">
       {tabs.map(tab => {
         const Icon = tab.icon;
+        const isActive = activeTab === tab.key;
         const btn = (
           <button
             key={tab.key}
-            className={`game-tab-btn${activeTab === tab.key ? ' active' : ''}${tab.disabled ? ' disabled' : ''}`}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            aria-current={isActive ? 'page' : undefined}
+            className={`game-tab-btn${isActive ? ' active' : ''}${tab.disabled ? ' disabled' : ''}`}
             onClick={() => !tab.disabled && router.push(tab.href)}
             disabled={tab.disabled}
           >

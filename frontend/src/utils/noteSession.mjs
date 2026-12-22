@@ -5,9 +5,31 @@ export function createNoteSession(initial, publish, backup = () => false) {
   let request = 0;
   let closed = false;
 
-  function update(changes) {
+  // Typing updates the controlled editor and the save queue immediately.
+  // Only publish a new page snapshot after a short pause in typing.
+  let preview = initial;
+  let timer;
+  const listeners = new Set();
+  const subscribe = listener => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+
+  function publishPreview() {
+    preview = state;
+    for (const listener of listeners) listener();
+  }
+
+  function update(changes, typing = false) {
     state = { ...state, ...changes };
-    publish(state);
+    clearTimeout(timer);
+    if (typing) {
+      timer = setTimeout(publishPreview, 180);
+      for (const listener of listeners) listener();
+    } else {
+      publishPreview();
+    }
+    publish?.(state);
   }
 
   function select(activePtId, activeFileId, content = '') {
@@ -17,9 +39,9 @@ export function createNoteSession(initial, publish, backup = () => false) {
     update({ activePtId, activeFileId, content, saved: content, saving: false });
   }
 
-  function edit(fileId, content) {
+  function edit(fileId, content, typing = false) {
     if (closed || fileId == null || fileId !== state.activeFileId) return false;
-    update({ content });
+    update({ content }, typing);
     return true;
   }
 
@@ -30,6 +52,7 @@ export function createNoteSession(initial, publish, backup = () => false) {
   function close() {
     if (unsaved()) backup(state);
     request++;
+    clearTimeout(timer);
     closed = true;
     state = initial;
     pending = null;
@@ -116,6 +139,6 @@ export function createNoteSession(initial, publish, backup = () => false) {
     if (unsaved()) return write(state.activeFileId, state.content);
   }
 
-  return { edit, flush, open, select, close, beforeUnload, pageHide,
+  return { subscribe, preview: () => preview, edit, flush, open, select, close, beforeUnload, pageHide,
     cancelOpen: () => { request++; }, current: () => state };
 }

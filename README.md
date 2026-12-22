@@ -33,7 +33,13 @@ Grimoire supports two deployment modes using Docker Compose override files.
 
 Uses **pre-built images** published to GitHub Container Registry (GHCR). No local build required.
 
-`docker-compose.yml` is the production config. Just pull and run:
+`docker-compose.yml` is the production config. Before the first upgrade to Node 22, apply the following settings on the server.
+
+- Update the server's `docker-compose.yml` from this repository. It now waits for PostgreSQL to accept connections before starting the backend and no longer publishes the database port. Image pulls alone cannot change Compose.
+- For Nginx Proxy Manager, set `TRUSTED_PROXY_IP` as described below before restarting. Set `NODE_ENV=production` for HTTPS.
+- The backend adds session versioning on startup. Existing browser cookies expire on upgrade. Sign in again once. Changing a password or role revokes existing browser sessions. A self-service password change issues a fresh cookie in that browser. API tokens remain separate.
+
+After merging the settings, pull and run as usual.
 
 ```bash
 docker compose pull
@@ -188,6 +194,10 @@ API_PUBLIC_URL=https://grimoire.yourdomain.com
 
 > **How it works:** The frontend fetches its backend URL at runtime via `/api/config` — nothing is baked into the Docker image at build time. This makes the same image portable across environments (local, Unraid, reverse proxy, etc.).
 
+For login throttling, set `TRUSTED_PROXY_IP` to the fixed source IP of Nginx Proxy Manager as seen by the backend. Restrict backend ingress to that proxy in production. Use a dedicated address, never a shared NAT gateway. Configure NPM to overwrite `X-Forwarded-For` with `$remote_addr` or append the actual client IP as the last entry. Only the rightmost address from that one peer is trusted. Leave the variable unset for direct development access. With a missing or incorrect proxy address, all proxied clients share the proxy's limit.
+
+Each backend process allows 30 failed attempts per IP (IPv6 /56) and 10 per account from that IP in 15 minutes. Username and email share an account limit. Excess attempts from that IP return HTTP 429. After 10 failures across all IPs, further attempts on that account incur a delay of up to three seconds. Other IPs can still sign in. Counters reset on restart.
+
 If `API_PUBLIC_URL` is not set, the backend will auto-detect the URL from the incoming request headers, which works correctly for direct access but may return wrong results behind a proxy.
 
 ---
@@ -195,6 +205,8 @@ If `API_PUBLIC_URL` is not set, the backend will auto-detect the URL from the in
 ## Publishing Images to GitHub Container Registry
 
 Docker images are automatically built and pushed to GHCR on every push to `main` via GitHub Actions (`.github/workflows/docker-publish.yml`).
+
+Both npm test suites must pass on Node 22 before publishing. Each image also receives a `sha-<full commit SHA>` tag. To roll back the application, pin both images to the same earlier tag and recreate the services. Image rollback leaves database migrations in place.
 
 The workflow builds:
 - `ghcr.io/kaiserdrake/grimoire-backend:latest`
@@ -529,7 +541,7 @@ This runs `node --test test/*.test.mjs`. The backend has its own tests for pin t
 | Layer     | Technology                              |
 |-----------|-----------------------------------------|
 | Frontend  | Next.js 14, Chakra UI v2, React 18, Leaflet 1.9 (maps) |
-| Backend   | Express.js (Node 18, ESM)              |
+| Backend   | Express.js (Node 22, ESM)              |
 | Database  | PostgreSQL 15                           |
 | Auth      | JWT via HttpOnly cookies, per-user Bearer API tokens |
 | Theming   | CSS custom properties (`globals.css`)  |
@@ -551,6 +563,7 @@ This runs `node --test test/*.test.mjs`. The backend has its own tests for pin t
 | `ADMIN_PASSWORD` | ✅ | Password for the first admin account |
 | `GRIMOIRE_DATA_PATH` | ✅ | Host path where PostgreSQL data and uploads are persisted |
 | `NODE_ENV` | ✅ | `development` or `production` |
+| `TRUSTED_PROXY_IP` | Behind NPM | Exact IP of the single trusted reverse proxy. Leave unset for direct access. |
 | `API_PUBLIC_URL` | ❌ | Public URL of the backend. Set this when behind a reverse proxy. Auto-detected if unset. |
 | `CORS_ORIGINS` | ❌ | Extra frontend origins the backend accepts, comma-separated (e.g. `http://<tailscale-host>:8087` to use the dev stack from a phone). Adds to the built-in list. |
 

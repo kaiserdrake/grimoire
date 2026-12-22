@@ -7,8 +7,7 @@ import {
   FormControl, FormLabel, Input, InputGroup, InputRightElement,
   IconButton, useToast, Badge, Box,
 } from '@chakra-ui/react';
-import { ViewIcon, ViewOffIcon, DeleteIcon, AddIcon } from '@chakra-ui/icons';
-import { FiSun, FiMoon } from 'react-icons/fi';
+import { FiSun, FiMoon, FiEye, FiEyeOff, FiTrash2, FiPlus, FiAlertTriangle, FiCheck } from 'react-icons/fi';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import ShareLinkControls from '@/components/ShareLinkControls';
@@ -149,16 +148,9 @@ export default function SettingsModal({ isOpen, onClose }) {
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} size="md" isCentered scrollBehavior="inside">
-      <ModalOverlay backdropFilter="blur(4px)" />
-      <ModalContent
-        className="settings-tight"
-        bg="var(--color-bg-surface)"
-        borderColor="var(--color-border)"
-        borderWidth="1px"
-        color="var(--color-text-primary)"
-        maxH="90vh"
-      >
-        <ModalHeader borderBottomWidth="1px" borderColor="var(--color-border-subtle)">
+      <ModalOverlay />
+      <ModalContent className="settings-tight" maxH="90vh">
+        <ModalHeader>
           Settings
         </ModalHeader>
         <ModalCloseButton />
@@ -169,7 +161,7 @@ export default function SettingsModal({ isOpen, onClose }) {
             <div className="settings-section">
               <p className="settings-label">Account</p>
               <HStack spacing={3}>
-                <Avatar size="md" name={user?.name} bg="var(--color-accent)" color="white" />
+                <Avatar size="md" name={user?.name} bg="var(--color-accent)" color="var(--color-accent-text)" />
                 <VStack align="start" spacing={0.5} flex={1}>
                   <HStack>
                     <Text fontWeight="600" fontSize="sm" color="var(--color-text-primary)">{user?.name}</Text>
@@ -210,11 +202,14 @@ export default function SettingsModal({ isOpen, onClose }) {
               <p className="settings-label">IGDB Integration</p>
               {(!igdbClientIdSet || !igdbSecretSet) && (
                 <Box mb={3} px={3} py={2} borderRadius="md"
-                  bg="rgba(234,179,8,0.1)" borderWidth="1px" borderColor="#ca8a04"
+                  bg="var(--color-warning-subtle)" borderWidth="1px" borderColor="var(--color-warning)"
                 >
-                  <Text fontSize="xs" color="#ca8a04" fontWeight="500">
-                    ⚠ IGDB credentials not set — game search will not work until both are provided.
-                  </Text>
+                  <HStack spacing={2} align="flex-start" color="var(--color-warning)">
+                    <Box flexShrink={0} mt="2px"><FiAlertTriangle size={14} /></Box>
+                    <Text fontSize="xs" fontWeight="500" m={0}>
+                      IGDB credentials not set — game search will not work until both are provided.
+                    </Text>
+                  </HStack>
                 </Box>
               )}
               <Text fontSize="xs" color="var(--color-text-muted)" mb={3}>
@@ -237,8 +232,8 @@ export default function SettingsModal({ isOpen, onClose }) {
                   />
                   {igdbClientId && (
                   <InputRightElement>
-                    <IconButton size="xs" variant="ghost" aria-label="toggle client id visibility"
-                      icon={showClientId ? <ViewOffIcon /> : <ViewIcon />}
+                    <IconButton size="xs" variant="ghost" aria-label="Toggle client ID visibility"
+                      icon={showClientId ? <FiEyeOff size={13} /> : <FiEye size={13} />}
                       onClick={() => setShowClientId(!showClientId)} />
                   </InputRightElement>
                   )}
@@ -255,18 +250,18 @@ export default function SettingsModal({ isOpen, onClose }) {
                   />
                   {igdbClientSecret && (
                   <InputRightElement>
-                    <IconButton size="xs" variant="ghost" aria-label="toggle secret visibility"
-                      icon={showSecret ? <ViewOffIcon /> : <ViewIcon />}
+                    <IconButton size="xs" variant="ghost" aria-label="Toggle secret visibility"
+                      icon={showSecret ? <FiEyeOff size={13} /> : <FiEye size={13} />}
                       onClick={() => setShowSecret(!showSecret)} />
                   </InputRightElement>
                   )}
                 </InputGroup>
-                <Button size="sm" isLoading={igdbLoading}
+                <Button size="sm" variant="primary" isLoading={igdbLoading}
+                  leftIcon={igdbSaved ? <FiCheck size={14} /> : undefined}
                   onClick={handleSaveIgdbCredentials}
-                  bg="var(--color-accent)" color="white"
-                  _hover={{ opacity: 0.85 }} alignSelf="flex-start"
+                  alignSelf="flex-start"
                 >
-                  {igdbSaved ? '✓ Saved' : 'Save Credentials'}
+                  {igdbSaved ? 'Saved' : 'Save Credentials'}
                 </Button>
               </VStack>
             </div>
@@ -287,7 +282,7 @@ export default function SettingsModal({ isOpen, onClose }) {
                   >
                     <Text fontSize="xs" color="var(--color-text-primary)">{p}</Text>
                     <IconButton
-                      size="xs" variant="ghost" aria-label={`Remove ${p}`} icon={<DeleteIcon />}
+                      size="xs" variant="ghost" aria-label={`Remove ${p}`} icon={<FiTrash2 size={13} />}
                       color="var(--color-text-muted)" _hover={{ color: 'var(--color-danger)' }}
                       onClick={() => handleRemovePlatform(p)}
                     />
@@ -306,8 +301,7 @@ export default function SettingsModal({ isOpen, onClose }) {
                   _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
                 />
                 <IconButton
-                  size="sm" aria-label="Add platform" icon={<AddIcon />}
-                  bg="var(--color-accent)" color="white" _hover={{ opacity: 0.85 }}
+                  size="sm" variant="primary" aria-label="Add platform" icon={<FiPlus size={15} />}
                   onClick={handleAddPlatform}
                 />
               </HStack>
@@ -315,8 +309,6 @@ export default function SettingsModal({ isOpen, onClose }) {
               {/* Save / Reset */}
               <HStack justify="flex-start">
                 <Button size="xs" variant="ghost" color="var(--color-text-muted)"
-                  bg="transparent" border="none" boxShadow="none"
-                  _hover={{ bg: 'transparent', opacity: 0.75 }}
                   onClick={handleResetPlatforms}>
                   Reset to defaults
                 </Button>
@@ -347,8 +339,8 @@ export default function SettingsModal({ isOpen, onClose }) {
                       _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
                     />
                     <InputRightElement>
-                      <IconButton size="xs" variant="ghost" aria-label="show"
-                        icon={showCurrent ? <ViewOffIcon /> : <ViewIcon />}
+                      <IconButton size="xs" variant="ghost" aria-label="Toggle current password visibility"
+                        icon={showCurrent ? <FiEyeOff size={13} /> : <FiEye size={13} />}
                         onClick={() => setShowCurrent(!showCurrent)} />
                     </InputRightElement>
                   </InputGroup>
@@ -368,8 +360,8 @@ export default function SettingsModal({ isOpen, onClose }) {
                       _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
                     />
                     <InputRightElement>
-                      <IconButton size="xs" variant="ghost" aria-label="show"
-                        icon={showNew ? <ViewOffIcon /> : <ViewIcon />}
+                      <IconButton size="xs" variant="ghost" aria-label="Toggle new password visibility"
+                        icon={showNew ? <FiEyeOff size={13} /> : <FiEye size={13} />}
                         onClick={() => setShowNew(!showNew)} />
 
                     </InputRightElement>
@@ -393,8 +385,7 @@ export default function SettingsModal({ isOpen, onClose }) {
                   )}
                 </FormControl>
 
-                <Button size="sm" width="full" bg="var(--color-accent)" color="white"
-                  _hover={{ bg: 'var(--color-accent-hover)' }}
+                <Button size="sm" width="full" variant="primary"
                   onClick={handleChangePassword} isLoading={pwLoading} isDisabled={!canSubmit}>
 
                   Update Password
@@ -404,9 +395,8 @@ export default function SettingsModal({ isOpen, onClose }) {
 
           </VStack>
         </ModalBody>
-        <ModalFooter borderTopWidth="1px" borderColor="var(--color-border-subtle)">
-          <Button size="sm" variant="ghost" bg="transparent" border="none" boxShadow="none"
-            _hover={{ bg: 'transparent', opacity: 0.75 }} onClick={handleClose}>Close</Button>
+        <ModalFooter>
+          <Button size="sm" variant="ghost" onClick={handleClose}>Close</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

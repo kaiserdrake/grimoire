@@ -45,12 +45,11 @@ export const TabStateProvider = ({ children }) => {
   const { user } = useAuth();
   const owner = user?.id ?? null;
   const toast = useToast();
-  const [notesState, setNotesState] = useState(emptyNotes);
   const [noteSession, setNoteSession] = useState(makeSession);
   const previous = useRef(noteSession);
 
   function makeSession() {
-    return createNoteSession({ ...emptyNotes, owner }, setNotesState, ({ activeFileId, content }) => {
+    return createNoteSession({ ...emptyNotes, owner }, null, ({ activeFileId, content }) => {
       const key = `grimoire:draft:${owner}:${activeFileId}:${Date.now()}`;
       try {
         localStorage.setItem(key, content);
@@ -68,7 +67,6 @@ export const TabStateProvider = ({ children }) => {
   if (noteSession.current().owner !== owner) {
     const next = makeSession();
     setNoteSession(next);
-    setNotesState(next.current());
   }
 
   useLayoutEffect(() => {
@@ -98,7 +96,7 @@ export const TabStateProvider = ({ children }) => {
     <TabStateContext.Provider value={{
       listState,     setListState,
       calendarState, setCalendarState,
-      notesState,    noteSession,
+      noteSession,
       mapState,      setMapState,
 
     }}>

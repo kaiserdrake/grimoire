@@ -1,17 +1,23 @@
 import express from 'express';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
+import { limitIp, limitAccountIp, slowAccount } from './loginLimits.js';
+import { SESSION_DDL, trustProxy } from './sessionPolicy.js';
+import { attachmentPath, quotaRemaining } from './uploadPolicy.js';
+import { refitPins } from './refitPins.js';
 import dotenv from 'dotenv';
 import crypto from 'crypto';
 import fetch from 'node-fetch';
+import { igdbPostOptions, timeToBeatHours } from './igdb.js';
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
+import { FOREIGN_KEY_INDEX_DDL } from './foreignKeyIndexes.js';
 import { query, withTransaction } from './db.js';
 import { canReadNote, matchesShareKey } from './noteSharing.js';
 import { safeFetch, SafeFetchError } from './safeFetch.js';
-import { UNUSED_ATTACHMENT_WHERE, deleteUnusedImages, noteImageUrls } from './attachmentCleanup.js';
+import { UNUSED_ATTACHMENT_WHERE, deleteUnusedImages, deleteWithAttachments, noteImageUrls } from './attachmentCleanup.js';
 import { finalizeUploadedFile } from './uploadSniff.js';
 import { checkIconImage, ICON_MAX_BYTES } from './uploadCheck.js';
 import {
@@ -20,7 +26,7 @@ import {
   adoptUncategorisedPins, selectCategories, isValidPinStyle,
 } from './mapCategories.js';
 import { MAP_FLOOR_DDL, validateLayerInput, moveMapLayer } from './mapFloors.js';
-import { isAuthenticated, isAdmin, requireSession, optionalBearer, generateApiToken } from './auth.js';
+import { isAuthenticated, isAdmin, requireSession, optionalBearer, generateApiToken, issueSession, sessionUser } from './auth.js';
 
 dotenv.config();
 
@@ -40,12 +46,46 @@ const formatBytes = (bytes) => {
 };
 
 const app = express();
+app.set('trust proxy', (peer, hop) => trustProxy(peer, hop, process.env.TRUSTED_PROXY_IP));
 const PORT = 3001;
 
 // ── UPLOAD DIR SETUP ──────────────────────────────────────────────────────────
 const DATA_PATH = '/data';
 const UPLOADS_ROOT = path.join(DATA_PATH, 'uploads');
 fs.mkdirSync(UPLOADS_ROOT, { recursive: true });
+
+async function safeUpload(row) {
+  const file = attachmentPath(UPLOADS_ROOT, row);
+  if (!file) return false;
+  try {
+    return await fs.promises.realpath(file) === file && (await fs.promises.stat(file)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// Only unlink files returned by the committed DELETE. Never sweep a directory.
+async function removeDeletedUploads(files) {
+  const dirs = new Set();
+  for (const { file_path: file } of files) {
+    try {
+      if (await fs.promises.realpath(file) !== file) continue;
+      await fs.promises.unlink(file);
+      dirs.add(path.dirname(file));
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.error('Failed to remove upload', file, err);
+    }
+  }
+  // Non-recursive rmdir leaves retained files and pre-existing orphans alone.
+  const parents = new Set([...dirs].map(dir => path.dirname(dir)));
+  for (const dir of [...dirs, ...parents]) {
+    try {
+      if (await fs.promises.realpath(dir) === dir) await fs.promises.rmdir(dir);
+    } catch (err) {
+      if (!['ENOENT', 'ENOTEMPTY'].includes(err.code)) console.error('Failed to remove upload directory', dir, err);
+    }
+  }
+}
 
 const UPLOAD_MAX_BYTES = 50 * 1024 * 1024; // 50 MB, shared by multer and URL fetch
 
@@ -96,6 +136,7 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(compression());
 app.use(express.json({ limit: '20mb' }));
 app.use(cookieParser());
 
@@ -105,6 +146,7 @@ app.use(cookieParser());
 // can't run scripts. Neither header affects <img> loads, so images still render cross-origin.
 app.use('/uploads', optionalBearer, express.static(UPLOADS_ROOT, {
   setHeaders: (res) => {
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   },
@@ -128,12 +170,31 @@ app.get('/api/config', (req, res) => {
 });
 
 // ── IGDB TOKEN CACHE (per user) ───────────────────────────────────────────────
+const fetchWithTimeout = (url, options) => fetch(url, {
+  ...options,
+  signal: AbortSignal.timeout(15000),
+});
+
+const fetchIgdb = (endpoint, clientId, token, body) =>
+  fetchWithTimeout(`https://api.igdb.com/v4/${endpoint}`, igdbPostOptions(clientId, token, body));
+
+const getTimeToBeat = async (clientId, token, games) => {
+  const ids = games.map((g) => g.id).filter(Boolean);
+  if (!ids.length) return {};
+  try {
+    const res = await fetchIgdb('game_time_to_beats', clientId, token,
+      `fields game_id, normally; where game_id = (${ids.join(',')}); limit ${ids.length};`);
+    if (res.ok) return timeToBeatHours(await res.json());
+  } catch { /* ttb is optional */ }
+  return {};
+};
+
 const igdbTokenCache = new Map(); // userId -> { token, expiry }
 
 const getIgdbToken = async (clientId, clientSecret, userId) => {
   const cached = igdbTokenCache.get(userId);
   if (cached && Date.now() < cached.expiry) return cached.token;
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://id.twitch.tv/oauth2/token?client_id=${clientId}&client_secret=${clientSecret}&grant_type=client_credentials`,
     { method: 'POST' }
   );
@@ -204,14 +265,7 @@ app.get('/api/igdb/search', isAuthenticated, async (req, res) => {
     const igdbId = parseInt(idMatch[1], 10);
     try {
       const token = await getIgdbToken(clientId, clientSecret, req.user.id);
-      const igdbRes = await fetch('https://api.igdb.com/v4/games', {
-        method: 'POST',
-        headers: {
-          'Client-ID': clientId,
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'text/plain',
-        },
-        body: `
+      const igdbRes = await fetchIgdb('games', clientId, token, `
           fields id, name, summary, cover.url,
                  genres.name, franchises.name,
                  involved_companies.company.name, involved_companies.developer, involved_companies.publisher,
@@ -220,29 +274,11 @@ app.get('/api/igdb/search', isAuthenticated, async (req, res) => {
                  hypes, rating, aggregated_rating;
           where id = ${igdbId};
           limit 1;
-        `,
-      });
+        `);
       if (!igdbRes.ok) throw new Error('IGDB API error');
       const games = await igdbRes.json();
 
-      let ttbMap = {};
-      if (games.length > 0) {
-        try {
-          const ttbRes = await fetch('https://api.igdb.com/v4/game_time_to_beats', {
-            method: 'POST',
-            headers: {
-              'Client-ID': process.env.IGDB_CLIENT_ID,
-              'Authorization': `Bearer ${token}`,
-              'Content-Type': 'text/plain',
-            },
-            body: `fields game_id, normally; where game_id = (${igdbId}); limit 1;`,
-          });
-          if (ttbRes.ok) {
-            const ttbData = await ttbRes.json();
-            ttbData.forEach((t) => { ttbMap[t.game_id] = t.normally ? Math.round(t.normally / 3600) : null; });
-          }
-        } catch { /* ttb is optional */ }
-      }
+      const ttbMap = await getTimeToBeat(clientId, token, games);
 
       const formatted = games.map((g) => {
         const developers = g.involved_companies?.filter((c) => c.developer).map((c) => c.company.name) || [];
@@ -275,14 +311,7 @@ app.get('/api/igdb/search', isAuthenticated, async (req, res) => {
   }
   try {
     const token = await getIgdbToken(clientId, clientSecret, req.user.id);
-    const igdbRes = await fetch('https://api.igdb.com/v4/games', {
-      method: 'POST',
-      headers: {
-        'Client-ID': clientId,
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'text/plain',
-      },
-      body: `
+    const igdbRes = await fetchIgdb('games', clientId, token, `
         search "${q.trim().replace(/"/g, '')}";
         fields id, name, summary, cover.url,
                genres.name, franchises.name,
@@ -292,31 +321,11 @@ app.get('/api/igdb/search', isAuthenticated, async (req, res) => {
                hypes, rating, aggregated_rating;
         limit 10;
         where version_parent = null;
-      `,
-    });
+      `);
     if (!igdbRes.ok) throw new Error('IGDB API error');
     const games = await igdbRes.json();
 
-    // Fetch time_to_beat separately (different endpoint)
-    const igdbIds = games.map((g) => g.id).filter(Boolean);
-    let ttbMap = {};
-    if (igdbIds.length > 0) {
-      try {
-        const ttbRes = await fetch('https://api.igdb.com/v4/game_time_to_beats', {
-          method: 'POST',
-          headers: {
-            'Client-ID': process.env.IGDB_CLIENT_ID,
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'text/plain',
-          },
-          body: `fields game_id, normally; where game_id = (${igdbIds.join(',')}); limit 10;`,
-        });
-        if (ttbRes.ok) {
-          const ttbData = await ttbRes.json();
-          ttbData.forEach((t) => { ttbMap[t.game_id] = t.normally ? Math.round(t.normally / 3600) : null; });
-        }
-      } catch { /* ttb is optional */ }
-    }
+    const ttbMap = await getTimeToBeat(clientId, token, games);
 
     const formatted = games.map((g) => {
       const developers = g.involved_companies?.filter((c) => c.developer).map((c) => c.company.name) || [];
@@ -350,28 +359,29 @@ app.get('/api/igdb/search', isAuthenticated, async (req, res) => {
 });
 
 // ── AUTH ──────────────────────────────────────────────────────────────────────
-app.post('/api/login', async (req, res) => {
+async function findLoginUser(req, res, next) {
   const { usernameOrEmail, password } = req.body;
-  if (!usernameOrEmail || !password) {
+  if (typeof usernameOrEmail !== 'string' || !usernameOrEmail || typeof password !== 'string' || !password) {
     return res.status(400).json({ message: 'Username/email and password are required.' });
   }
   try {
     const field = usernameOrEmail.includes('@') ? 'email' : 'name';
-    const result = await query(`SELECT * FROM users WHERE ${field} = $1`, [usernameOrEmail]);
-    if (result.rows.length === 0) return res.status(401).json({ message: 'Invalid credentials.' });
+    const result = await query(`SELECT id, email, name, role, password_hash, session_version FROM users WHERE ${field} = $1`, [usernameOrEmail]);
+    if (!result.rows.length) return res.status(401).json({ message: 'Invalid credentials.' });
+    req.loginUser = result.rows[0];
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
 
-    const user = result.rows[0];
-    const match = await bcrypt.compare(password, user.password_hash);
+app.post('/api/login', limitIp, findLoginUser, limitAccountIp, slowAccount, async (req, res) => {
+  try {
+    const user = req.loginUser;
+    const match = await bcrypt.compare(req.body.password, user.password_hash);
     if (!match) return res.status(401).json({ message: 'Invalid credentials.' });
 
-    const payload = { id: user.id, email: user.email, role: user.role, name: user.name };
-    const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '84h' });
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 84 * 60 * 60 * 1000,
-    });
+    issueSession(res, user);
     res.json({ message: 'Login successful.', user: { id: user.id, email: user.email, role: user.role, name: user.name } });
   } catch (err) {
     console.error('Login error:', err);
@@ -497,8 +507,15 @@ app.delete('/api/users/:id', isAuthenticated, isAdmin, async (req, res) => {
   const { id } = req.params;
   if (parseInt(id) === req.user.id) return res.status(400).json({ message: 'Cannot delete your own account.' });
   try {
-    const result = await query('DELETE FROM users WHERE id=$1 RETURNING id', [id]);
-    if (result.rows.length === 0) return res.status(404).json({ message: 'User not found.' });
+    const files = await withTransaction(async (client) => {
+      const user = await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [id]);
+      if (!user.rows.length) return null;
+      const { rows } = await client.query('SELECT id FROM games WHERE user_id=$1 FOR UPDATE', [id]);
+      return deleteWithAttachments(client, rows.map(game => game.id), user.rows[0].id,
+        () => client.query('DELETE FROM users WHERE id=$1', [id]), safeUpload);
+    });
+    if (!files) return res.status(404).json({ message: 'User not found.' });
+    await removeDeletedUploads(files);
     res.json({ message: 'User deleted.' });
   } catch {
     res.status(500).json({ message: 'Server error.' });
@@ -513,7 +530,7 @@ app.patch('/api/users/:id/password', isAuthenticated, requireSession, async (req
   }
   if (!newPassword || newPassword.length < 8) return res.status(400).json({ message: 'New password must be at least 8 characters.' });
   try {
-    const result = await query('SELECT password_hash FROM users WHERE id=$1', [id]);
+    const result = await query('SELECT password_hash, session_version FROM users WHERE id=$1', [id]);
     if (result.rows.length === 0) return res.status(404).json({ message: 'User not found.' });
     const user = result.rows[0];
     if (req.user.role !== 'Admin') {
@@ -521,7 +538,12 @@ app.patch('/api/users/:id/password', isAuthenticated, requireSession, async (req
       if (!match) return res.status(401).json({ message: 'Current password is incorrect.' });
     }
     const hash = await bcrypt.hash(newPassword, 12);
-    await query('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, id]);
+    const updated = await query(
+      'UPDATE users SET password_hash=$1 WHERE id=$2 AND session_version=$3 RETURNING id, session_version',
+      [hash, id, user.session_version]
+    );
+    if (!updated.rows.length) return res.status(409).json({ message: 'Account changed. Please retry.' });
+    if (updated.rows[0].id === req.user.id) issueSession(res, updated.rows[0]);
     res.json({ message: 'Password updated.' });
   } catch {
     res.status(500).json({ message: 'Server error.' });
@@ -727,15 +749,7 @@ app.post('/api/games/:id/fetch-ratings', isAuthenticated, async (req, res) => {
     }
 
     const token = await getIgdbToken(clientId, clientSecret, userId);
-    const igdbRes = await fetch('https://api.igdb.com/v4/games', {
-      method: 'POST',
-      headers: {
-        'Client-ID': clientId,
-        'Authorization': `Bearer ${token}`,
-        'Content-Type': 'text/plain',
-      },
-      body: `fields rating, aggregated_rating; where id = ${igdb_id}; limit 1;`,
-    });
+    const igdbRes = await fetchIgdb('games', clientId, token, `fields rating, aggregated_rating; where id = ${igdb_id}; limit 1;`);
     if (!igdbRes.ok) throw new Error('IGDB API error');
     const games = await igdbRes.json();
     if (!games.length) return res.status(404).json({ message: 'Game not found on IGDB.' });
@@ -816,8 +830,14 @@ app.delete('/api/games/:id', isAuthenticated, async (req, res) => {
   const { id } = req.params;
   const userId = req.user.id;
   try {
-    const result = await query('DELETE FROM games WHERE id=$1 AND user_id=$2 RETURNING id', [id, userId]);
-    if (result.rows.length === 0) return res.status(404).json({ message: 'Game not found.' });
+    const files = await withTransaction(async (client) => {
+      const { rows } = await client.query('SELECT id FROM games WHERE id=$1 AND user_id=$2 FOR UPDATE', [id, userId]);
+      if (!rows.length) return null;
+      return deleteWithAttachments(client, [rows[0].id], null,
+        () => client.query('DELETE FROM games WHERE id=$1 AND user_id=$2', [id, userId]), safeUpload);
+    });
+    if (!files) return res.status(404).json({ message: 'Game not found.' });
+    await removeDeletedUploads(files);
     res.json({ message: 'Game deleted.' });
   } catch {
     res.status(500).json({ message: 'Server error.' });
@@ -937,6 +957,28 @@ app.get('/api/playthroughs/:ptId/sessions', isAuthenticated, async (req, res) =>
   }
 });
 
+// Serialize edits for one playthrough before computing its latest session.
+async function editSession(ptId, userId, edit) {
+  return withTransaction(async (client) => {
+    const { rows } = await client.query(
+      'SELECT game_id FROM playthroughs WHERE id=$1 AND user_id=$2 FOR UPDATE',
+      [ptId, userId]
+    );
+    if (!rows.length) return { error: 'Playthrough not found.' };
+    const result = await edit(client);
+    if (!result.rows.length) return { error: 'Session not found.' };
+    await client.query(
+      `UPDATE playthroughs SET status=COALESCE((
+         SELECT status FROM playthrough_sessions WHERE playthrough_id=$1
+         ORDER BY start_date DESC, created_at DESC, id DESC LIMIT 1
+       ), 'pend'), updated_at=NOW() WHERE id=$1`,
+      [ptId]
+    );
+    await client.query('UPDATE games SET updated_at=NOW() WHERE id=$1', [rows[0].game_id]);
+    return { session: result.rows[0] };
+  });
+}
+
 app.post('/api/playthroughs/:ptId/sessions', isAuthenticated, async (req, res) => {
   const { ptId } = req.params;
   const { start_date, end_date, status } = req.body;
@@ -947,20 +989,12 @@ app.post('/api/playthroughs/:ptId/sessions', isAuthenticated, async (req, res) =
     return res.status(400).json({ message: 'Invalid status.' });
   }
   try {
-    const ptCheck = await query(
-      'SELECT p.id, p.game_id FROM playthroughs p WHERE p.id=$1 AND p.user_id=$2',
-      [ptId, userId]
-    );
-    if (ptCheck.rows.length === 0) return res.status(404).json({ message: 'Playthrough not found.' });
-    const { game_id } = ptCheck.rows[0];
-
-    const result = await query(
+    const result = await editSession(ptId, userId, (client) => client.query(
       'INSERT INTO playthrough_sessions (playthrough_id, user_id, start_date, end_date, status) VALUES ($1,$2,$3,$4,$5) RETURNING *',
       [ptId, userId, start_date, end_date || null, sessionStatus]
-    );
-    await query('UPDATE playthroughs SET status=$1, updated_at=NOW() WHERE id=$2', [sessionStatus, ptId]);
-    await query('UPDATE games SET updated_at=NOW() WHERE id=$1', [game_id]);
-    res.status(201).json(result.rows[0]);
+    ));
+    if (result.error) return res.status(404).json({ message: result.error });
+    res.status(201).json(result.session);
   } catch {
     res.status(500).json({ message: 'Server error.' });
   }
@@ -974,32 +1008,14 @@ app.patch('/api/playthroughs/:ptId/sessions/:sessionId', isAuthenticated, async 
     return res.status(400).json({ message: 'Invalid status.' });
   }
   try {
-    const ptCheck = await query(
-      'SELECT p.id, p.game_id FROM playthroughs p WHERE p.id=$1 AND p.user_id=$2',
-      [ptId, userId]
-    );
-    if (ptCheck.rows.length === 0) return res.status(404).json({ message: 'Playthrough not found.' });
-    const { game_id } = ptCheck.rows[0];
-
-    const existing = await query('SELECT * FROM playthrough_sessions WHERE id=$1 AND playthrough_id=$2', [sessionId, ptId]);
-    if (existing.rows.length === 0) return res.status(404).json({ message: 'Session not found.' });
-    const cur = existing.rows[0];
-
-    const result = await query(
-      'UPDATE playthrough_sessions SET start_date=$1, end_date=$2, status=$3, updated_at=NOW() WHERE id=$4 RETURNING *',
-      [start_date ?? cur.start_date, end_date !== undefined ? end_date : cur.end_date, status ?? cur.status, sessionId]
-    );
-
-    const latestSession = await query(
-      'SELECT status FROM playthrough_sessions WHERE playthrough_id=$1 ORDER BY start_date DESC, created_at DESC LIMIT 1',
-      [ptId]
-    );
-    if (latestSession.rows.length > 0) {
-      await query('UPDATE playthroughs SET status=$1, updated_at=NOW() WHERE id=$2', [latestSession.rows[0].status, ptId]);
-    }
-    await query('UPDATE games SET updated_at=NOW() WHERE id=$1', [game_id]);
-
-    res.json(result.rows[0]);
+    const result = await editSession(ptId, userId, (client) => client.query(
+      `UPDATE playthrough_sessions SET start_date=COALESCE($1, start_date),
+         end_date=CASE WHEN $2 THEN $3 ELSE end_date END, status=COALESCE($4, status), updated_at=NOW()
+       WHERE id=$5 AND playthrough_id=$6 RETURNING *`,
+      [start_date, end_date !== undefined, end_date, status, sessionId, ptId]
+    ));
+    if (result.error) return res.status(404).json({ message: result.error });
+    res.json(result.session);
   } catch {
     res.status(500).json({ message: 'Server error.' });
   }
@@ -1009,31 +1025,11 @@ app.delete('/api/playthroughs/:ptId/sessions/:sessionId', isAuthenticated, async
   const { ptId, sessionId } = req.params;
   const userId = req.user.id;
   try {
-    const ptCheck = await query(
-      'SELECT p.id, p.game_id FROM playthroughs p WHERE p.id=$1 AND p.user_id=$2',
-      [ptId, userId]
-    );
-    if (ptCheck.rows.length === 0) return res.status(404).json({ message: 'Playthrough not found.' });
-    const { game_id } = ptCheck.rows[0];
-
-    const result = await query(
+    const result = await editSession(ptId, userId, (client) => client.query(
       'DELETE FROM playthrough_sessions WHERE id=$1 AND playthrough_id=$2 RETURNING id',
       [sessionId, ptId]
-    );
-    if (result.rows.length === 0) return res.status(404).json({ message: 'Session not found.' });
-
-    // Re-sync playthrough status after deletion
-    const latestSession = await query(
-      'SELECT status FROM playthrough_sessions WHERE playthrough_id=$1 ORDER BY start_date DESC, created_at DESC LIMIT 1',
-      [ptId]
-    );
-    if (latestSession.rows.length > 0) {
-      await query('UPDATE playthroughs SET status=$1, updated_at=NOW() WHERE id=$2', [latestSession.rows[0].status, ptId]);
-    } else {
-      await query('UPDATE playthroughs SET status=$1, updated_at=NOW() WHERE id=$2', ['pend', ptId]);
-    }
-    await query('UPDATE games SET updated_at=NOW() WHERE id=$1', [game_id]);
-
+    ));
+    if (result.error) return res.status(404).json({ message: result.error });
     res.json({ message: 'Session deleted.' });
   } catch {
     res.status(500).json({ message: 'Server error.' });
@@ -1238,10 +1234,9 @@ async function focusShare(req, res) {
 app.get('/api/focus/readme/share', isAuthenticated, requireSession, focusShare);
 app.post('/api/focus/readme/share/reset', isAuthenticated, requireSession, focusShare);
 
-function rawUserId(req) {
+async function rawUserId(req) {
   if (req.auth?.type === 'token') return req.user.id;
-  if (!req.cookies?.token) return null;
-  try { return jwt.verify(req.cookies.token, process.env.JWT_SECRET).id; } catch { return null; }
+  return (await sessionUser(req))?.id ?? null;
 }
 
 app.get('/api/note-files/:fileId/raw', optionalBearer, async (req, res) => {
@@ -1256,7 +1251,7 @@ app.get('/api/note-files/:fileId/raw', optionalBearer, async (req, res) => {
        WHERE nf.id=$1`,
       [fileId]
     );
-    if (!canReadNote(result.rows[0], rawUserId(req), req.query.token)) {
+    if (!canReadNote(result.rows[0], await rawUserId(req), req.query.token)) {
       return res.status(404).send('Not found.');
     }
 
@@ -1274,7 +1269,7 @@ app.get('/api/note-files/:fileId/raw', optionalBearer, async (req, res) => {
 app.get('/api/focus/readme/raw', optionalBearer, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {
-    let userId = rawUserId(req);
+    let userId = await rawUserId(req);
     if (userId == null || (req.auth?.type !== 'token' && req.query.key != null)) {
       const { user, key } = req.query;
       if (typeof user !== 'string' || !user || typeof key !== 'string') {
@@ -1432,17 +1427,32 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
       return res.status(404).json({ message: 'Game not found.' });
     }
 
-    // ── Quota check helper (Normal Users only) ──
-    const checkQuota = async (additionalBytes) => {
-      if (req.user.role !== 'Normal User') return null;
-      const [usageRes, quotaRes] = await Promise.all([
-        query('SELECT COALESCE(SUM(file_size), 0)::BIGINT AS usage FROM game_attachments WHERE user_id=$1', [userId]),
-        query('SELECT storage_quota FROM users WHERE id=$1', [userId]),
-      ]);
-      const currentUsage = parseInt(usageRes.rows[0].usage) || 0;
-      const quota = parseInt(quotaRes.rows[0].storage_quota) || 5368709120;
-      if (currentUsage + additionalBytes > quota) return quota - currentUsage;
-      return null;
+    // Lock before summing so concurrent uploads see earlier commits, including URL imports.
+    const saveAttachment = async (filename, originalName, mime, filePath, source, size) => {
+      const url = `/uploads/games/${gameId}/${set}/${filename}`;
+      const result = await withTransaction(async (client) => {
+        const owner = await client.query('SELECT role, storage_quota FROM users WHERE id=$1 FOR UPDATE', [userId]);
+        if (!owner.rows.length) return { status: 404, message: 'User not found.' };
+        const usage = await client.query(
+          'SELECT COALESCE(SUM(file_size), 0) AS usage FROM game_attachments WHERE user_id=$1', [userId]
+        );
+        const remaining = quotaRemaining(owner.rows[0], usage.rows[0].usage, size);
+        if (remaining !== null) {
+          return { status: 413, message: `Storage quota exceeded. You have ${formatBytes(remaining)} remaining.` };
+        }
+        const { rows } = await client.query(
+          `INSERT INTO game_attachments (game_id, user_id, set_type, filename, original_name, mime_type, file_path, url, source, file_size)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, set_type, filename, original_name, mime_type, url, source, created_at`,
+          [gameId, userId, set, filename, originalName, mime, filePath, url, source, size]
+        );
+        return { attachment: rows[0] };
+      });
+      if (!result.attachment) {
+        fs.unlink(filePath, () => {});
+        return res.status(result.status).json({ message: result.message });
+      }
+      uploadedPath = null;
+      return res.status(201).json(result.attachment);
     };
 
     // ── Case 1: local file upload ──
@@ -1454,11 +1464,6 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
         return res.status(checked.status).json({ message: checked.message });
       }
       uploadedPath = checked.filePath;
-      const remaining = await checkQuota(req.file.size);
-      if (remaining !== null) {
-        fs.unlink(checked.filePath, () => {});
-        return res.status(413).json({ message: `Storage quota exceeded. You have ${formatBytes(remaining)} remaining.` });
-      }
       // ── icons set: stricter limits (2 MiB, 2048 px) on top of the general content check ──
       if (set === 'icons') {
         const check = req.file.size > ICON_MAX_BYTES
@@ -1471,13 +1476,7 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
         }
       }
       // ── end icons block ──
-      const url = `/uploads/games/${gameId}/${set}/${checked.filename}`;
-      const result = await query(
-        `INSERT INTO game_attachments (game_id, user_id, set_type, filename, original_name, mime_type, file_path, url, source, file_size)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'upload',$9) RETURNING id, set_type, filename, original_name, mime_type, url, source, created_at`,
-        [gameId, userId, set, checked.filename, req.file.originalname, checked.mime, checked.filePath, url, req.file.size]
-      );
-      return res.status(201).json(result.rows[0]);
+      return await saveAttachment(checked.filename, req.file.originalname, checked.mime, checked.filePath, 'upload', req.file.size);
     }
 
     // ── Case 2: URL fetch ──
@@ -1506,11 +1505,6 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
     // ── end icons block ──
     const fileSize = buffer.byteLength;
 
-    const remaining = await checkQuota(fileSize);
-    if (remaining !== null) {
-      return res.status(413).json({ message: `Storage quota exceeded. You have ${formatBytes(remaining)} remaining.` });
-    }
-
     const extMap = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
     const ext = iconExt || extMap[contentType.split(';')[0].trim()] || '.jpg';
     const filename = `${crypto.randomUUID()}${ext}`;
@@ -1518,17 +1512,10 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
     fs.mkdirSync(dir, { recursive: true });
     const filePath = path.join(dir, filename);
 
+    uploadedPath = filePath;
     fs.writeFileSync(filePath, buffer);
-
-    const url = `/uploads/games/${gameId}/${set}/${filename}`;
     const originalName = path.basename(new URL(sourceUrl).pathname) || filename;
-
-    const result = await query(
-      `INSERT INTO game_attachments (game_id, user_id, set_type, filename, original_name, mime_type, file_path, url, source, file_size)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'url',$9) RETURNING id, set_type, filename, original_name, mime_type, url, source, created_at`,
-      [gameId, userId, set, filename, originalName, contentType, filePath, url, fileSize]
-    );
-    return res.status(201).json(result.rows[0]);
+    return await saveAttachment(filename, originalName, contentType, filePath, 'url', fileSize);
 
   } catch (err) {
     if (uploadedPath) fs.unlink(uploadedPath, () => {});
@@ -1543,7 +1530,7 @@ app.delete('/api/attachments/:attachmentId', isAuthenticated, async (req, res) =
   const userId = req.user.id;
   try {
     const attResult = await query(
-      'SELECT id, game_id, set_type, file_path FROM game_attachments WHERE id=$1 AND user_id=$2',
+      'SELECT id, game_id, set_type, file_path FROM game_attachments WHERE id=$1 AND user_id=$2 AND game_id IS NOT NULL',
       [attachmentId, userId]
     );
     if (attResult.rows.length === 0) return res.status(404).json({ message: 'Attachment not found.' });
@@ -1725,43 +1712,47 @@ app.patch('/api/maps/:mapId', isAuthenticated, async (req, res) => {
     return res.status(400).json({ message: 'name or attachment_id is required.' });
   }
   try {
-    const mapResult = await query(
-      'SELECT id, game_id, attachment_id FROM game_maps WHERE id=$1 AND user_id=$2',
-      [mapId, userId]
-    );
-    if (mapResult.rows.length === 0) return res.status(404).json({ message: 'Map not found.' });
-    const { game_id, attachment_id: oldAttachmentId } = mapResult.rows[0];
+    const result = await withTransaction(async (client) => {
+      const mapResult = await client.query(
+        'SELECT id, game_id, attachment_id FROM game_maps WHERE id=$1 AND user_id=$2 FOR UPDATE',
+        [mapId, userId]
+      );
+      if (mapResult.rows.length === 0) return { error: 'Map not found.' };
+      const { game_id, attachment_id: oldAttachmentId } = mapResult.rows[0];
 
-    if (!attachment_id) {
-      await query('UPDATE game_maps SET name=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3', [newName, mapId, userId]);
-      return res.json({ id: Number(mapId), name: newName });
-    }
+      if (!attachment_id) {
+        await client.query('UPDATE game_maps SET name=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3', [newName, mapId, userId]);
+        return {};
+      }
 
-    // Verify the new attachment belongs to this game and is maps-set
-    const attCheck = await query(
-      "SELECT id, url, mime_type FROM game_attachments WHERE id=$1 AND game_id=$2 AND user_id=$3 AND set_type='maps'",
-      [attachment_id, game_id, userId]
-    );
-    if (attCheck.rows.length === 0) {
-      return res.status(404).json({ message: 'Attachment not found or does not belong to this game.' });
-    }
+      // Verify the new attachment belongs to this game and is maps-set
+      const attCheck = await client.query(
+        "SELECT id, url, mime_type FROM game_attachments WHERE id=$1 AND game_id=$2 AND user_id=$3 AND set_type='maps' FOR KEY SHARE",
+        [attachment_id, game_id, userId]
+      );
+      if (attCheck.rows.length === 0) {
+        return { error: 'Attachment not found or does not belong to this game.' };
+      }
 
-    if (newName !== null) {
-      await query('UPDATE game_maps SET name=$1 WHERE id=$2 AND user_id=$3', [newName, mapId, userId]);
-    }
-    await query('UPDATE game_maps SET attachment_id=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3', [attachment_id, mapId, userId]);
+      if (newName !== null) {
+        await client.query('UPDATE game_maps SET name=$1 WHERE id=$2 AND user_id=$3', [newName, mapId, userId]);
+      }
+      await client.query('UPDATE game_maps SET attachment_id=$1, updated_at=NOW() WHERE id=$2 AND user_id=$3', [attachment_id, mapId, userId]);
 
-    // Re-fit pins to the new image dimensions (computed client-side)
-    if (Array.isArray(pins)) {
-      for (const p of pins) {
-        if (p == null || p.id == null || p.x_percent == null || p.y_percent == null) continue;
-        await query(
-          'UPDATE map_pins SET x_percent=$1, y_percent=$2 WHERE id=$3 AND map_id=$4',
-          [p.x_percent, p.y_percent, p.id, mapId]
+      const updates = Array.isArray(pins) ? refitPins(pins) : [];
+      if (updates.length) {
+        await client.query(
+          `UPDATE map_pins p SET x_percent=u.x, y_percent=u.y
+           FROM unnest($1::int[], $2::float8[], $3::float8[]) AS u(id, x, y)
+           WHERE p.id=u.id AND p.map_id=$4`,
+          [updates.map(p => p.id), updates.map(p => p.x_percent), updates.map(p => p.y_percent), mapId]
         );
       }
-    }
-
+      return { oldAttachmentId, image: attCheck.rows[0] };
+    });
+    if (result.error) return res.status(404).json({ message: result.error });
+    if (!result.image) return res.json({ id: Number(mapId), name: newName });
+    const { oldAttachmentId, image } = result;
     if (oldAttachmentId && oldAttachmentId !== attachment_id) {
       await cleanupImages(userId, { attachmentId: oldAttachmentId });
     }
@@ -1769,8 +1760,8 @@ app.patch('/api/maps/:mapId', isAuthenticated, async (req, res) => {
     res.json({
       id: Number(mapId),
       ...(newName !== null && { name: newName }),
-      image_url: attCheck.rows[0].url,
-      image_mime: attCheck.rows[0].mime_type,
+      image_url: image.url,
+      image_mime: image.mime_type,
     });
   } catch (err) {
     console.error('Error updating map image:', err);
@@ -2263,6 +2254,9 @@ async function runMigrations() {
   await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS focus_share_key UUID NOT NULL DEFAULT gen_random_uuid()`);
   await query(`ALTER TABLE note_files ADD COLUMN IF NOT EXISTS share_token UUID NOT NULL DEFAULT gen_random_uuid()`);
   await query(`ALTER TABLE game_attachments ADD COLUMN IF NOT EXISTS file_size BIGINT NOT NULL DEFAULT 0`);
+  // Shared uploads can outlive their original game or account.
+  await query(`ALTER TABLE game_attachments ALTER COLUMN game_id DROP NOT NULL, ALTER COLUMN user_id DROP NOT NULL`);
+  await query(SESSION_DDL);
   await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS storage_quota BIGINT NOT NULL DEFAULT 5368709120`);
   await query(`ALTER TABLE games ADD COLUMN IF NOT EXISTS rating NUMERIC(5,2)`);
   await query(`ALTER TABLE games ADD COLUMN IF NOT EXISTS aggregated_rating NUMERIC(5,2)`);
@@ -2284,6 +2278,7 @@ async function runMigrations() {
       expires_at    TIMESTAMPTZ
     )`);
   await query(`CREATE INDEX IF NOT EXISTS api_tokens_user_id_idx ON api_tokens(user_id)`);
+  for (const sql of FOREIGN_KEY_INDEX_DDL) await query(sql);
 
   // Map pin types (categories): DDL is fatal on error like the rest; backfill and reconcile are not.
   for (const sql of MAP_CATEGORY_DDL) await query(sql);

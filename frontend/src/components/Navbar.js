@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import {
-  Box, Flex, HStack, Text, IconButton, Menu, MenuButton,
+  Box, Flex, HStack, Text, IconButton, Button, Menu, MenuButton,
   MenuList, MenuItem, useDisclosure, Avatar, Tooltip,
 } from '@chakra-ui/react';
 import { FiBookOpen, FiSettings, FiLogOut, FiUsers, FiList, FiCalendar, FiCoffee, FiTarget } from 'react-icons/fi';
@@ -11,8 +11,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useFocus } from '@/context/FocusContext';
 import { usePathname, useRouter } from 'next/navigation';
 import LoginModal from './LoginModal';
-import SettingsModal from './SettingsModal';
-import UserManagementModal from './UserManagementModal';
+import { SettingsModal, UserManagementModal } from '@/components/LazyModals';
 import GamepadSprites from './GamepadSprites';
 
 // Lightweight inline MD5 for Gravatar email hashing
@@ -98,10 +97,11 @@ export default function Navbar() {
 
           {/* Logo */}
           <HStack spacing={2} as="a" href="/" style={{ textDecoration: 'none' }}>
-            <img src="/grimoire.png" alt="Grimoire" style={{ width: '24px', height: '24px', objectFit: 'contain' }} />
+            <img src="/grimoire-64.png" alt="Grimoire" style={{ width: '24px', height: '24px', objectFit: 'contain' }} />
             <Text
+              className="grimoire-brand"
               fontSize="xl"
-              fontWeight="800"
+              fontWeight="700"
               letterSpacing="-0.02em"
               style={{ color: 'var(--color-text-primary)' }}
             >
@@ -115,37 +115,31 @@ export default function Navbar() {
               {NAV_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.key;
+                const isFocusTab = tab.key === 'focus';
                 const disabled = !tab.enabled;
+                const activeBg = isFocusTab ? 'var(--color-gold-subtle)' : 'var(--color-accent-subtle)';
+                const activeFg = isFocusTab ? 'var(--color-gold)' : 'var(--color-accent)';
                 const btn = (
-                  <button
+                  <Button
                     key={tab.key}
+                    size="sm"
+                    variant="ghost"
+                    leftIcon={<Icon size={14} />}
                     onClick={() => handleTabClick(tab)}
-                    disabled={disabled}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: '0.35rem',
-                      padding: '0.35rem 0.85rem', borderRadius: '6px', border: 'none',
-                      background: isActive ? 'var(--color-accent-subtle)' : 'transparent',
-                      color: isActive ? 'var(--color-accent)' : disabled ? 'var(--color-text-muted)' : 'var(--color-text-secondary)',
-                      fontWeight: isActive ? 600 : 500, fontSize: '0.875rem',
-                      cursor: disabled ? 'default' : 'pointer', transition: 'all 0.15s ease',
-                      opacity: disabled ? 0.5 : 1,
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!isActive && !disabled) {
-                        e.currentTarget.style.background = 'var(--color-bg-hover)';
-                        e.currentTarget.style.color = 'var(--color-text-primary)';
-                      }
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isActive && !disabled) {
-                        e.currentTarget.style.background = 'transparent';
-                        e.currentTarget.style.color = 'var(--color-text-secondary)';
-                      }
+                    isDisabled={disabled}
+                    aria-current={isActive ? 'page' : undefined}
+                    px="0.85rem"
+                    fontWeight={isActive ? 600 : 500}
+                    fontSize="0.875rem"
+                    bg={isActive ? activeBg : 'transparent'}
+                    color={isActive ? activeFg : disabled ? 'var(--color-text-muted)' : 'var(--color-text-secondary)'}
+                    _hover={isActive || disabled ? {} : {
+                      bg: 'var(--color-bg-hover)',
+                      color: 'var(--color-text-primary)',
                     }}
                   >
-                    <Icon size={14} />
                     {tab.label}
-                  </button>
+                  </Button>
                 );
                 return tab.tooltip ? (
                   <Tooltip key={tab.key} label={tab.tooltip} hasArrow placement="bottom" openDelay={200}>
@@ -164,7 +158,7 @@ export default function Navbar() {
               <Menu placement="bottom-end" gutter={6}>
                 <MenuButton
                   as={IconButton}
-                  icon={<Avatar size="xs" name={user.name} src={gravatarUrl(user.email, 40)} bg="var(--color-accent)" color="white" />}
+                  icon={<Avatar size="xs" name={user.name} src={gravatarUrl(user.email, 40)} bg="var(--color-accent)" color="var(--color-accent-text)" />}
                   size="sm" variant="ghost" aria-label="Menu" borderRadius="full"
                   _hover={{ bg: 'var(--color-bg-hover)' }} _active={{ bg: 'var(--color-bg-hover)' }}
                 />
@@ -175,7 +169,7 @@ export default function Navbar() {
                 >
                   <Box px={2} py={1.5} mb={1}>
                     <HStack spacing={2.5} align="center">
-                      <Avatar size="sm" name={user.name} src={gravatarUrl(user.email, 80)} bg="var(--color-accent)" color="white" />
+                      <Avatar size="sm" name={user.name} src={gravatarUrl(user.email, 80)} bg="var(--color-accent)" color="var(--color-accent-text)" />
                       <Box lineHeight="tight">
                         <Text fontSize="0.8rem" fontWeight={600} color="var(--color-text-primary)">{user.name}</Text>
                         <Text fontSize="0.7rem" color="var(--color-text-muted)">{user.role}</Text>
@@ -243,14 +237,9 @@ export default function Navbar() {
                 </MenuList>
               </Menu>
             ) : (
-              <button onClick={onLoginOpen} style={{
-                padding: '0.35rem 0.85rem', borderRadius: '6px',
-                border: '1px solid var(--color-border)', background: 'transparent',
-                color: 'var(--color-text-secondary)', fontSize: '0.875rem',
-                fontWeight: 500, cursor: 'pointer',
-              }}>
+              <Button size="sm" variant="secondary" onClick={onLoginOpen}>
                 Sign in
-              </button>
+              </Button>
             )}
           </HStack>
 
@@ -258,8 +247,8 @@ export default function Navbar() {
       </Box>
 
       <LoginModal    isOpen={isLoginOpen}    onClose={onLoginClose} />
-      <SettingsModal isOpen={isSettingsOpen} onClose={onSettingsClose} />
-      {user?.role === 'Admin' && (
+      {isSettingsOpen && <SettingsModal isOpen onClose={onSettingsClose} />}
+      {isUsersOpen && user?.role === 'Admin' && (
         <UserManagementModal isOpen={isUsersOpen} onClose={onUsersClose} />
       )}
       <GamepadSprites />

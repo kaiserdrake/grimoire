@@ -37,7 +37,7 @@ export default function FloorParentModal({ isOpen, onClose, map, candidates, tit
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="sm" isCentered>
       <ModalOverlay />
-      <ModalContent bg="var(--color-bg-surface)" color="var(--color-text-primary)" mx={3}>
+      <ModalContent mx={3}>
         <ModalHeader fontSize="md">{title}</ModalHeader>
         <ModalCloseButton />
         <ModalBody>
@@ -62,7 +62,7 @@ export default function FloorParentModal({ isOpen, onClose, map, candidates, tit
         </ModalBody>
         <ModalFooter gap={2}>
           <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button size="sm" colorScheme="blue" onClick={confirm}
+          <Button size="sm" variant="primary" onClick={confirm}
             isDisabled={!value || list.length === 0} isLoading={busy}>
             Confirm
           </Button>

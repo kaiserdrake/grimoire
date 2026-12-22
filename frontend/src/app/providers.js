@@ -6,16 +6,27 @@ import { ThemeProvider } from '@/context/ThemeContext';
 import { LastVisitedProvider } from '@/context/LastVisitedContext';
 import { TabStateProvider } from '@/context/TabStateContext';
 import { FocusProvider } from '@/context/FocusContext';
+import { buildChakraTokens } from '@/theme/tokens.mjs';
+import { buildChakraComponents } from '@/theme/components.mjs';
+
+const chakraTokens = buildChakraTokens();
 
 const chakraTheme = extendTheme({
   config: {
     initialColorMode: 'system',
     useSystemColorMode: false,
   },
-  fonts: {
-    heading: `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`,
-    body:    `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`,
+  ...chakraTokens,
+  styles: {
+    global: {
+      body: {
+        bg: 'var(--color-bg-page)',
+        color: 'var(--color-text-primary)',
+        fontFamily: 'var(--font-sans)',
+      },
+    },
   },
+  components: buildChakraComponents(),
 });
 
 export function Providers({ children }) {

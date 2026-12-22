@@ -1,15 +1,15 @@
 export const PT_STATUS_LABELS = {
-  playing:   '▶ Playing',
-  completed: '✓ Completed',
-  pend:      '⏸ Pended',
-  dropped:   '✖ Dropped',
+  playing:   'Playing',
+  completed: 'Completed',
+  pend:      'Pended',
+  dropped:   'Dropped',
 };
 
 export const PT_STATUS_COLORS = {
-  playing:   'var(--color-accent)',
-  completed: 'var(--color-text-secondary)',
-  pend:      'var(--color-text-muted)',
-  dropped:   'var(--color-danger)',
+  playing:   'var(--color-status-playing)',
+  completed: 'var(--color-status-completed)',
+  pend:      'var(--color-status-pend)',
+  dropped:   'var(--color-status-dropped)',
 };
 
 // Personal satisfaction scale (low → high). The stored rating is a continuous
@@ -23,8 +23,15 @@ export const SATISFACTION_SCALE = [
 ];
 
 export const PT_STATUS_STYLE = {
-  playing:   { color: 'var(--color-status-playing)',   background: 'var(--color-status-bg-playing)' },
-  completed: { color: 'var(--color-status-completed)', background: 'var(--color-status-bg-completed)' },
-  pend:      { color: 'var(--color-text-muted)',       background: 'var(--color-bg-subtle)' },
-  dropped:   { color: 'var(--color-status-dropped)',   background: 'var(--color-status-bg-dropped)' },
+  playing:   { color: 'var(--color-status-playing)',   background: 'var(--color-status-bg-playing)',   border: 'var(--color-status-playing)'   },
+  completed: { color: 'var(--color-status-completed)', background: 'var(--color-status-bg-completed)', border: 'var(--color-status-completed)' },
+  pend:      { color: 'var(--color-status-pend)',      background: 'var(--color-status-bg-pend)',      border: 'var(--color-status-pend)'      },
+  dropped:   { color: 'var(--color-status-dropped)',   background: 'var(--color-status-bg-dropped)',   border: 'var(--color-status-dropped)'   },
+};
+
+export const GANTT_STATUS_COLORS = {
+  playing:   { bg: 'var(--color-gantt-playing-bg)',   text: 'var(--color-gantt-playing-text)',   border: 'var(--color-gantt-playing-border)'   },
+  completed: { bg: 'var(--color-gantt-completed-bg)', text: 'var(--color-gantt-completed-text)', border: 'var(--color-gantt-completed-border)' },
+  pend:      { bg: 'var(--color-gantt-pend-bg)',      text: 'var(--color-gantt-pend-text)',      border: 'var(--color-gantt-pend-border)'      },
+  dropped:   { bg: 'var(--color-gantt-dropped-bg)',   text: 'var(--color-gantt-dropped-text)',   border: 'var(--color-gantt-dropped-border)'   },
 };
