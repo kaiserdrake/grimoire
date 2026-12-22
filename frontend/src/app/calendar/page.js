@@ -7,6 +7,14 @@ import {
   FiBarChart2, FiCalendar, FiBookOpen, FiX, FiRepeat, FiArrowUp, FiArrowDown,
 } from 'react-icons/fi';
 import useChartViewport, { LABEL_WIDTH } from './useChartViewport';
+import {
+  buildHeaderTicks,
+  computeCoverLayout,
+  parseDate,
+  diffDays,
+  startOfMonth,
+  endOfMonth,
+} from './timeScale.mjs';
 import EmptyState from '@/components/EmptyState';
 import Loading from '@/components/Loading';
 import { interactiveProps } from '@/utils/a11y.mjs';
@@ -26,20 +34,10 @@ function statusColor(status) {
 }
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
-function parseDate(str) {
-  if (!str) return null;
-  const [y, m, d] = str.slice(0, 10).split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
-
 function addDays(date, n) {
   const d = new Date(date);
   d.setDate(d.getDate() + n);
   return d;
-}
-
-function diffDays(a, b) {
-  return Math.round((b - a) / 86400000);
 }
 
 function fmtMonthYear(date) {
@@ -50,18 +48,8 @@ function fmtDay(date) {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function startOfMonth(date) {
-  return new Date(date.getFullYear(), date.getMonth(), 1);
-}
-
-function endOfMonth(date) {
-  return new Date(date.getFullYear(), date.getMonth() + 1, 0);
-}
-
 // ── Build Gantt rows grouped by game ─────────────────────────────────────────
-function buildGanttRows(sessions, rangeStart, rangeEnd, sortKey = 'date', sortDir = 'asc') {
-  const totalDays = diffDays(rangeStart, rangeEnd) + 1;
-
+function buildGanttRows(sessions, rangeStart, rangeEnd, timeScale, sortKey = 'date', sortDir = 'asc') {
   const byGame = new Map();
   for (const s of sessions) {
     const start = parseDate(s.start_date);
@@ -83,12 +71,13 @@ function buildGanttRows(sessions, rangeStart, rangeEnd, sortKey = 'date', sortDi
     const clampedStart = start < rangeStart ? rangeStart : start;
     const clampedEnd   = end   > rangeEnd   ? rangeEnd   : end;
 
-    const leftDays  = diffDays(rangeStart, clampedStart);
-    const widthDays = diffDays(clampedStart, clampedEnd) + 1;
+    const leftPx  = timeScale.dateToPx(clampedStart);
+    const rightPx = timeScale.dateEndToPx(clampedEnd);
+    const widthPx = Math.max(MIN_BAR_W, rightPx - leftPx);
 
     byGame.get(s.game_id).bars.push({
-      left:      (leftDays  / totalDays) * 100,
-      width:     (widthDays / totalDays) * 100,
+      leftPx,
+      widthPx,
       startDate: start,
       endDate:   s.end_date ? parseDate(s.end_date) : new Date(),
       rawSession: s,
@@ -113,46 +102,147 @@ function buildGanttRows(sessions, rangeStart, rangeEnd, sortKey = 'date', sortDi
   return rows;
 }
 
-// ── Build header ticks ────────────────────────────────────────────────────────
-const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-
-function buildTicks(rangeStart, rangeEnd) {
-  const totalDays  = diffDays(rangeStart, rangeEnd) + 1;
-  const spanMonths = Math.round(totalDays / 30);
-  const monthStep  = spanMonths > 36 ? 6 : spanMonths > 13 ? 3 : 1;
-  const multiYear  = rangeEnd.getFullYear() > rangeStart.getFullYear();
-
-  const monthTicks = [];
-  const yearTicks  = [];
-
-  let cursor = startOfMonth(rangeStart);
-  while (cursor <= rangeEnd) {
-    if (cursor.getMonth() % monthStep === 0) {
-      const leftDays = diffDays(rangeStart, cursor < rangeStart ? rangeStart : cursor);
-      monthTicks.push({ label: MONTH_SHORT[cursor.getMonth()], left: (leftDays / totalDays) * 100 });
-    }
-    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
-  }
-
-  if (multiYear) {
-    let yr = rangeStart.getFullYear() + 1;
-    const endYr = rangeEnd.getFullYear();
-    while (yr <= endYr) {
-      const yearStart    = new Date(yr, 0, 1);
-      const leftDays     = diffDays(rangeStart, yearStart);
-      yearTicks.push({ label: String(yr), left: (leftDays / totalDays) * 100 });
-      yr++;
-    }
-  }
-
-  return { monthTicks, yearTicks, multiYear };
+// ── Shared Timeline Header + Gridlines + Break Columns ───────────────────────
+function TimelineHeader({ timeScale, ticks }) {
+  return (
+    <div style={{ display: 'flex', width: `${timeScale.innerWidth}px` }}>
+      {/* Sticky corner matching the frozen left label column */}
+      <div
+        style={{
+          width: `${LABEL_WIDTH}px`,
+          flexShrink: 0,
+          position: 'sticky',
+          left: 0,
+          zIndex: 20,
+          background: 'var(--color-bg-subtle)',
+          borderRight: '1px solid var(--color-border-subtle)',
+        }}
+      />
+      <div
+        style={{
+          width: `${timeScale.trackWidth}px`,
+          flexShrink: 0,
+          position: 'relative',
+          height: `${ticks.headerHeight + 10}px`,
+          padding: '6px 0 4px',
+        }}
+      >
+        {ticks.showYears && ticks.yearTicks.map((t, i) => (
+          <span
+            key={`y-${i}`}
+            style={{
+              position: 'absolute',
+              left: `${t.x}px`,
+              top: '6px',
+              fontSize: '0.65rem',
+              fontWeight: 700,
+              color: 'var(--color-text-muted)',
+              whiteSpace: 'nowrap',
+              userSelect: 'none',
+            }}
+          >
+            {t.label}
+          </span>
+        ))}
+        {ticks.showMonths && ticks.monthTicks.map((t, i) => (
+          <span
+            key={`m-${i}`}
+            style={{
+              position: 'absolute',
+              left: `${t.x}px`,
+              top: ticks.showYears ? '22px' : '6px',
+              fontSize: '0.65rem',
+              color: 'var(--color-text-muted)',
+              whiteSpace: 'nowrap',
+              userSelect: 'none',
+            }}
+          >
+            {t.label}
+          </span>
+        ))}
+        {timeScale.breaks.map((b, i) => (
+          <Tooltip
+            key={`brk-${i}`}
+            label={`${b.count} empty years (${b.fromYear}–${b.toYear})`}
+            hasArrow
+            placement="top"
+            openDelay={150}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                left: `${b.x}px`,
+                width: `${b.width}px`,
+                top: 0,
+                bottom: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'var(--color-bg-page)',
+                borderLeft: '1px dashed var(--color-border)',
+                borderRight: '1px dashed var(--color-border)',
+                fontSize: '0.58rem',
+                fontWeight: 700,
+                lineHeight: 1.1,
+                color: 'var(--color-text-muted)',
+                userSelect: 'none',
+                cursor: 'default',
+                zIndex: 5,
+              }}
+            >
+              <span>//</span>
+              <span>{b.count}y</span>
+            </div>
+          </Tooltip>
+        ))}
+      </div>
+    </div>
+  );
 }
 
-function todayPosition(rangeStart, rangeEnd) {
-  const today = new Date();
-  if (today < rangeStart || today > rangeEnd) return null;
-  const totalDays = diffDays(rangeStart, rangeEnd) + 1;
-  return (diffDays(rangeStart, today) / totalDays) * 100;
+function YearGridlines({ yearLines }) {
+  return yearLines.map((x, i) => (
+    <div
+      key={`yl-${i}`}
+      style={{
+        position: 'absolute',
+        left: `${x}px`,
+        top: 0,
+        bottom: 0,
+        width: '1px',
+        background: 'var(--color-border-subtle)',
+        pointerEvents: 'none',
+      }}
+    />
+  ));
+}
+
+function BreakColumns({ breaks }) {
+  return breaks.map((b, i) => (
+    <div
+      key={`bc-${i}`}
+      style={{
+        position: 'absolute',
+        left: `${b.x}px`,
+        width: `${b.width}px`,
+        top: 0,
+        bottom: 0,
+        backgroundColor: 'var(--color-bg-page)',
+        backgroundImage: `repeating-linear-gradient(
+          -45deg,
+          transparent,
+          transparent 5px,
+          var(--color-border-subtle) 5px,
+          var(--color-border-subtle) 6px
+        )`,
+        borderLeft: '1px dashed var(--color-border)',
+        borderRight: '1px dashed var(--color-border)',
+        pointerEvents: 'none',
+        zIndex: 2,
+      }}
+    />
+  ));
 }
 
 // ── Gantt Chart ───────────────────────────────────────────────────────────────
@@ -165,12 +255,13 @@ const GANTT_BODY_STYLE = (
 );
 
 function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, sortKey, sortDir, viewport }) {
-  const today = new Date();
-  const rows  = buildGanttRows(sessions, rangeStart, rangeEnd, sortKey, sortDir);
-  const { monthTicks, yearTicks, multiYear } = buildTicks(rangeStart, rangeEnd);
-  const todayPct = todayPosition(rangeStart, rangeEnd);
-
-  const { innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
+  const { timeScale, innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
+  const rows   = useMemo(
+    () => (timeScale ? buildGanttRows(sessions, rangeStart, rangeEnd, timeScale, sortKey, sortDir) : []),
+    [sessions, rangeStart, rangeEnd, timeScale, sortKey, sortDir]
+  );
+  const ticks  = useMemo(() => (timeScale ? buildHeaderTicks(timeScale) : null), [timeScale]);
+  const todayX = timeScale ? timeScale.todayPx() : null;
 
   const headerRef  = useRef(null);
   const bodyRef    = useRef(null);
@@ -218,7 +309,7 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
 
   useEffect(() => attachWheel(outerRef.current, bodyRef.current), [attachWheel, hasRows]);
 
-  if (rows.length === 0) {
+  if (!timeScale || !ticks || rows.length === 0) {
     return (
       <EmptyState
         icon={<FiCalendar size={22} />}
@@ -227,13 +318,11 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
     );
   }
 
-  const headerHeight = multiYear ? 36 : 18;
-
   return (
-    <Box ref={outerRef} border="1px solid var(--color-border-subtle)" borderRadius="6px" overflow="hidden">
+    <Box ref={outerRef} border="1px solid var(--color-border)" borderRadius="8px" overflow="hidden" bg="var(--color-bg-surface)">
       {GANTT_BODY_STYLE}
 
-      {/* ── Header: label spacer + tick area ── */}
+      {/* ── Header: sticky label spacer + tick area ── */}
       <div
         ref={headerRef}
         onScroll={onScrollerScroll}
@@ -246,26 +335,7 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
           background: 'var(--color-bg-subtle)',
         }}
       >
-        <div style={{ display: 'flex', width: `${innerWidth}px`, padding: '6px 0 4px' }}>
-          <div style={{ width: `${LABEL_WIDTH}px`, flexShrink: 0 }} />
-          <div style={{ flex: 1, position: 'relative', height: `${headerHeight}px` }}>
-            {multiYear && yearTicks.map((t, i) => (
-              <span key={i} style={{
-                position: 'absolute', left: `${t.left}%`,
-                top: '0', fontSize: '0.65rem', fontWeight: 700,
-                color: 'var(--color-text-muted)', whiteSpace: 'nowrap', userSelect: 'none',
-              }}>{t.label}</span>
-            ))}
-            {monthTicks.map((t, i) => (
-              <span key={i} style={{
-                position: 'absolute', left: `${t.left}%`,
-                top: multiYear ? '16px' : '0',
-                fontSize: '0.65rem', color: 'var(--color-text-muted)',
-                whiteSpace: 'nowrap', userSelect: 'none',
-              }}>{t.label}</span>
-            ))}
-          </div>
-        </div>
+        <TimelineHeader timeScale={timeScale} ticks={ticks} />
       </div>
 
       {/* ── Body: rows + bars ── */}
@@ -293,32 +363,38 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
               {/* Frozen game label */}
               <div
                 style={{
-                  width: `${LABEL_WIDTH}px`, flexShrink: 0, paddingRight: '12px',
+                  width: `${LABEL_WIDTH}px`, flexShrink: 0, paddingLeft: '10px', paddingRight: '12px',
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-accent)',
                   cursor: 'pointer', transition: 'opacity 0.12s',
                   position: 'sticky', left: 0,
                   background: 'var(--color-bg-surface)',
-                  zIndex: 1,
+                  borderRight: '1px solid var(--color-border-subtle)',
+                  height: '100%', display: 'flex', alignItems: 'center',
+                  zIndex: 10,
                 }}
                 {...interactiveProps(() => onGameClick(row), { label: `Open ${row.game_title}` })}
               >
-                {row.game_title}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {row.game_title}
+                </span>
               </div>
 
               {/* Bar track */}
               <div style={{
-                flex: 1, position: 'relative',
+                width: `${timeScale.trackWidth}px`, flexShrink: 0, position: 'relative',
                 height: `${ROW_HEIGHT - 12}px`,
                 background: 'var(--color-bg-subtle)',
-                borderRadius: '4px',
               }}>
-                {todayPct !== null && (
+                <YearGridlines yearLines={ticks.yearLines} />
+                <BreakColumns breaks={timeScale.breaks} />
+
+                {todayX !== null && (
                   <div style={{
-                    position: 'absolute', left: `${todayPct}%`,
+                    position: 'absolute', left: `${todayX}px`,
                     top: '-4px', bottom: '-4px', width: '2px',
                     background: 'var(--color-accent)', opacity: 0.7,
-                    zIndex: 10, pointerEvents: 'none',
+                    zIndex: 8, pointerEvents: 'none',
                   }} />
                 )}
 
@@ -335,15 +411,16 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
                         {...interactiveProps(() => onBarClick(bar.rawSession), { label: `${row.game_title}: ${label}` })}
                         style={{
                           position: 'absolute',
-                          left: `${bar.left}%`,
-                          width: `max(${bar.width}%, ${MIN_BAR_W}px)`,
+                          left: `${bar.leftPx}px`,
+                          width: `${bar.widthPx}px`,
                           top: '4px', bottom: '4px',
-                          background: col.bg,
+                          background: col.border,
                           border: `1px solid ${col.border}`,
                           borderRadius: '3px',
                           cursor: 'pointer',
                           transition: 'opacity 0.12s',
                           boxSizing: 'border-box',
+                          zIndex: 4,
                           ...(isOngoing ? {
                             backgroundImage: `repeating-linear-gradient(
                               -45deg, transparent, transparent 4px,
@@ -1083,18 +1160,19 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
   // playthrough_id → in-flight drag value; dropped once the saved value is reloaded
   // so a rating changed elsewhere (game detail / focus page) is not masked.
   const [overrides, setOverrides] = useState({});
-  const plotRef   = useRef(null);
-  const headerRef = useRef(null);
-  const bodyRef   = useRef(null);
-  const outerRef  = useRef(null);
-  const dragRef   = useRef(null); // { ptId, gameId, startX, startY, moved }
+  const plotRef         = useRef(null);
+  const headerRef       = useRef(null);
+  const bodyRef         = useRef(null);
+  const outerRef        = useRef(null);
+  const dragRef         = useRef(null); // { ptId, gameId, startX, startY, moved }
+  const frozenLayoutRef = useRef(new Map());
   const [draggingId, setDraggingId] = useState(null);
+  const [hoveredId,  setHoveredId]  = useState(null);
 
-  const { innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
+  const { timeScale, innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
 
-  const totalDays = diffDays(rangeStart, rangeEnd) + 1;
-  const { monthTicks, yearTicks, multiYear } = buildTicks(rangeStart, rangeEnd);
-  const todayPct = todayPosition(rangeStart, rangeEnd);
+  const ticks  = useMemo(() => (timeScale ? buildHeaderTicks(timeScale) : null), [timeScale]);
+  const todayX = timeScale ? timeScale.todayPx() : null;
 
   // One point per playthrough, anchored at its end date (latest session end;
   // ongoing sessions count as today), kept only if that anchor is in range.
@@ -1120,17 +1198,39 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
       }
     }
     const arr = [];
-    for (const p of byPt.values()) {
-      if (p.maxEnd < rangeStart || p.maxEnd > rangeEnd) continue;
-      arr.push({ ...p, x: (diffDays(rangeStart, p.maxEnd) / totalDays) * 100 });
+    if (timeScale) {
+      for (const p of byPt.values()) {
+        if (p.maxEnd < rangeStart || p.maxEnd > rangeEnd) continue;
+        arr.push({ ...p, x0: timeScale.dateToPx(p.maxEnd) });
+      }
     }
     return { points: arr, serverRatings: ratings };
-  }, [sessions, rangeStart, rangeEnd, totalDays]);
+  }, [sessions, rangeStart, rangeEnd, timeScale]);
 
-  const getRating = (ptId) => {
+  const getRating = useCallback((ptId) => {
     const v = overrides[ptId] ?? serverRatings[ptId];
     return v == null ? 2 : v;
-  };
+  }, [overrides, serverRatings]);
+
+  // Cluster-fan X layout; frozen while a cover is being dragged vertically so
+  // neighboring covers don't jitter sideways mid-drag.
+  const coverLayout = useMemo(() => {
+    if (!timeScale) return new Map();
+    if (draggingId !== null && frozenLayoutRef.current.size > 0) {
+      return frozenLayoutRef.current;
+    }
+    const layout = computeCoverLayout(
+      points.map((p) => ({
+        id: p.playthrough_id,
+        x0: p.x0,
+        y: ratingToY(getRating(p.playthrough_id)),
+        date: p.maxEnd,
+      })),
+      timeScale
+    );
+    frozenLayoutRef.current = layout;
+    return layout;
+  }, [points, getRating, timeScale, draggingId]);
 
   const onCircleMouseDown = (e, p) => {
     e.preventDefault();
@@ -1197,10 +1297,8 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
 
   useEffect(() => attachWheel(outerRef.current, bodyRef.current), [attachWheel, hasPoints, open]);
 
-  const headerHeight = multiYear ? 36 : 18;
-
   return (
-    <Box mb={4} border="1px solid var(--color-border)" borderRadius="8px" overflow="hidden">
+    <Box mb={4} border="1px solid var(--color-border)" borderRadius="8px" overflow="hidden" bg="var(--color-bg-surface)">
       {/* ── Collapsible header ── */}
       <HStack
         px={3} py={1.5}
@@ -1208,6 +1306,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
         cursor="pointer"
         bg="var(--color-bg-subtle)"
         _hover={{ bg: 'var(--color-bg-hover)' }}
+        borderBottom={open ? '1px solid var(--color-border-subtle)' : undefined}
         aria-expanded={open}
         {...interactiveProps(() => setOpen(v => !v))}
         userSelect="none"
@@ -1225,155 +1324,173 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
       </HStack>
 
       {open && (
-        <Box px={3} py={3} bg="var(--color-bg-surface)">
-          {points.length === 0 ? (
+        !timeScale || !ticks || points.length === 0 ? (
+          <Box px={3} py={3} bg="var(--color-bg-surface)">
             <EmptyState compact icon={<FiStar size={16} />} title="No playthroughs in this period." />
-          ) : (
-            <Box ref={outerRef} position="relative" border="1px solid var(--color-border-subtle)" borderRadius="6px" overflow="hidden">
-              {RATING_BODY_STYLE}
+          </Box>
+        ) : (
+          <Box ref={outerRef} position="relative" bg="var(--color-bg-surface)">
+            {RATING_BODY_STYLE}
 
-              {/* ── Tick header (month / year) ── */}
-              <div
-                ref={headerRef}
-                onScroll={onScrollerScroll}
-                style={{
-                  overflowX: 'auto',
-                  overflowY: 'hidden',
-                  scrollbarWidth: 'thin',
-                  scrollbarColor: 'var(--color-border) transparent',
-                  borderBottom: '1px solid var(--color-border-subtle)',
-                  background: 'var(--color-bg-subtle)',
-                }}
-              >
-                <div style={{ display: 'flex', width: `${innerWidth}px`, padding: '6px 0 4px' }}>
-                  <div style={{ width: `${LABEL_WIDTH}px`, flexShrink: 0 }} />
-                  <div style={{ flex: 1, position: 'relative', height: `${headerHeight}px` }}>
-                    {multiYear && yearTicks.map((t, i) => (
-                      <span key={`y${i}`} style={{
-                        position: 'absolute', left: `${t.left}%`, top: 0,
-                        fontSize: '0.65rem', fontWeight: 700, color: 'var(--color-text-muted)',
-                        whiteSpace: 'nowrap', userSelect: 'none',
-                      }}>{t.label}</span>
-                    ))}
-                    {monthTicks.map((t, i) => (
-                      <span key={`m${i}`} style={{
-                        position: 'absolute', left: `${t.left}%`, top: multiYear ? '16px' : '0',
-                        fontSize: '0.65rem', color: 'var(--color-text-muted)',
-                        whiteSpace: 'nowrap', userSelect: 'none',
-                      }}>{t.label}</span>
-                    ))}
-                  </div>
+            {/* ── Tick header (sticky label corner + shared ticks) ── */}
+            <div
+              ref={headerRef}
+              onScroll={onScrollerScroll}
+              style={{
+                overflowX: 'auto',
+                overflowY: 'hidden',
+                scrollbarWidth: 'thin',
+                scrollbarColor: 'var(--color-border) transparent',
+                borderBottom: '1px solid var(--color-border-subtle)',
+                background: 'var(--color-bg-subtle)',
+              }}
+            >
+              <TimelineHeader timeScale={timeScale} ticks={ticks} />
+            </div>
+
+            {/* ── Body: Y labels (sticky) + scatter area ── */}
+            <div
+              ref={bodyRef}
+              onScroll={onScrollerScroll}
+              className="rating-body"
+              style={{ overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none' }}
+            >
+              <div style={{ display: 'flex', width: `${innerWidth}px` }}>
+                {/* Frozen Y-axis labels */}
+                <div style={{
+                  width: `${LABEL_WIDTH}px`, flexShrink: 0,
+                  position: 'sticky', left: 0, zIndex: 10,
+                  background: 'var(--color-bg-surface)',
+                  borderRight: '1px solid var(--color-border-subtle)',
+                  height: `${RATING_PLOT_H}px`,
+                }}>
+                  {SATISFACTION_SCALE.map((lvl) => (
+                    <span key={lvl.value} style={{
+                      position: 'absolute', right: '10px', top: `${ratingToY(lvl.value)}px`,
+                      transform: 'translateY(-50%)', textAlign: 'right',
+                      fontSize: '0.64rem', fontWeight: 600, color: 'var(--color-text-muted)',
+                      whiteSpace: 'nowrap', userSelect: 'none',
+                    }}>{lvl.label}</span>
+                  ))}
                 </div>
-              </div>
 
-              {/* ── Body: Y labels (sticky) + scatter area ── */}
-              <div
-                ref={bodyRef}
-                onScroll={onScrollerScroll}
-                className="rating-body"
-                style={{ overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none' }}
-              >
-                <div style={{ display: 'flex', width: `${innerWidth}px` }}>
-                  {/* Frozen Y-axis labels */}
-                  <div style={{
-                    width: `${LABEL_WIDTH}px`, flexShrink: 0,
-                    position: 'sticky', left: 0, zIndex: 10,
-                    background: 'var(--color-bg-surface)', height: `${RATING_PLOT_H}px`,
-                  }}>
-                    {SATISFACTION_SCALE.map((lvl) => (
-                      <span key={lvl.value} style={{
-                        position: 'absolute', right: '10px', top: `${ratingToY(lvl.value)}px`,
-                        transform: 'translateY(-50%)', textAlign: 'right',
-                        fontSize: '0.64rem', fontWeight: 600, color: 'var(--color-text-muted)',
-                        whiteSpace: 'nowrap', userSelect: 'none',
-                      }}>{lvl.label}</span>
-                    ))}
-                  </div>
+                {/* Scatter track */}
+                <div
+                  ref={plotRef}
+                  style={{
+                    width: `${timeScale.trackWidth}px`, flexShrink: 0,
+                    position: 'relative', height: `${RATING_PLOT_H}px`,
+                    background: 'var(--color-bg-subtle)',
+                  }}
+                >
+                  <YearGridlines yearLines={ticks.yearLines} />
+                  <BreakColumns breaks={timeScale.breaks} />
 
-                  {/* Scatter track */}
-                  <div
-                    ref={plotRef}
-                    style={{ flex: 1, position: 'relative', height: `${RATING_PLOT_H}px`, background: 'var(--color-bg-subtle)' }}
-                  >
-                    {/* Gridlines per satisfaction level */}
-                    {SATISFACTION_SCALE.map((lvl) => (
-                      <div key={lvl.value} style={{
-                        position: 'absolute', left: 0, right: 0, top: `${ratingToY(lvl.value)}px`,
-                        height: '1px', background: 'var(--color-border-subtle)', pointerEvents: 'none',
-                      }} />
-                    ))}
+                  {/* Gridlines per satisfaction level */}
+                  {SATISFACTION_SCALE.map((lvl) => (
+                    <div key={lvl.value} style={{
+                      position: 'absolute', left: 0, right: 0, top: `${ratingToY(lvl.value)}px`,
+                      height: '1px', background: 'var(--color-border-subtle)', pointerEvents: 'none',
+                    }} />
+                  ))}
 
-                    {/* Today marker */}
-                    {todayPct !== null && (
+                  {/* Today marker */}
+                  {todayX !== null && (
+                    <div style={{
+                      position: 'absolute', left: `${todayX}px`, top: 0, bottom: 0,
+                      width: '2px', background: 'var(--color-accent)', opacity: 0.6,
+                      zIndex: 8, pointerEvents: 'none',
+                    }} />
+                  )}
+
+                  {/* True-date cue when hovering a nudged cover */}
+                  {hoveredId !== null && draggingId === null && (() => {
+                    const pos = coverLayout.get(hoveredId);
+                    if (!pos || !pos.nudged) return null;
+                    return (
                       <div style={{
-                        position: 'absolute', left: `${todayPct}%`, top: 0, bottom: 0,
-                        width: '2px', background: 'var(--color-accent)', opacity: 0.6,
-                        pointerEvents: 'none',
+                        position: 'absolute', left: `${pos.x0}px`, top: 0, bottom: 0,
+                        width: '1px', background: 'var(--color-accent)', opacity: 0.45,
+                        zIndex: 9, pointerEvents: 'none',
                       }} />
-                    )}
+                    );
+                  })()}
 
-                    {/* Points */}
-                    {points.map((p) => {
-                      const r       = getRating(p.playthrough_id);
-                      const cy      = ratingToY(r);
-                      const isDrag  = draggingId === p.playthrough_id;
-                      const nearest = nearestSatisfaction(r);
-                      const thumb   = p.cover_url ? p.cover_url.replace('t_cover_big', 't_thumb') : null;
-                      const arrowStyle = {
-                        position: 'absolute', left: '50%', transform: 'translateX(-50%)',
-                        fontSize: '9px', lineHeight: 1, color: 'var(--color-accent)',
-                        pointerEvents: 'none', textShadow: '0 1px 2px rgba(0,0,0,0.45)',
-                      };
-                      return (
-                        <Tooltip key={p.playthrough_id} label={`${p.game_title} — ${nearest.label}`} hasArrow placement="top" openDelay={200} isDisabled={isDrag}>
-                          <div
-                            onMouseDown={(e) => onCircleMouseDown(e, p)}
-                            style={{
-                              position: 'absolute',
-                              left: `${p.x}%`, top: `${cy}px`,
-                              transform: 'translate(-50%, -50%)',
-                              width: `${RATING_CIRCLE}px`, height: `${RATING_CIRCLE}px`,
-                              cursor: isDrag ? 'grabbing' : 'grab',
-                              zIndex: isDrag ? 30 : 5,
-                              userSelect: 'none',
-                            }}
-                          >
-                            {/* Up/down hint shown only while dragging (vertical-only) */}
-                            {isDrag && <span style={{ ...arrowStyle, top: '-13px' }}>▲</span>}
-                            {isDrag && <span style={{ ...arrowStyle, bottom: '-13px' }}>▼</span>}
+                  {/* Points */}
+                  {points.map((p) => {
+                    const r         = getRating(p.playthrough_id);
+                    const cy        = ratingToY(r);
+                    const pos       = coverLayout.get(p.playthrough_id);
+                    const cx        = pos ? pos.x : p.x0;
+                    const isDrag    = draggingId === p.playthrough_id;
+                    const isHovered = hoveredId === p.playthrough_id;
+                    const nearest   = nearestSatisfaction(r);
+                    const thumb     = p.cover_url ? p.cover_url.replace('t_cover_big', 't_thumb') : null;
+                    const arrowStyle = {
+                      position: 'absolute', left: '50%', transform: 'translateX(-50%)',
+                      fontSize: '9px', lineHeight: 1, color: 'var(--color-accent)',
+                      pointerEvents: 'none', textShadow: '0 1px 2px rgba(0,0,0,0.45)',
+                    };
+                    return (
+                      <Tooltip
+                        key={p.playthrough_id}
+                        label={`${p.game_title} — ${nearest.label} (${fmtDay(p.maxEnd)})`}
+                        hasArrow
+                        placement="top"
+                        openDelay={200}
+                        isDisabled={isDrag}
+                      >
+                        <div
+                          onMouseDown={(e) => onCircleMouseDown(e, p)}
+                          onMouseEnter={() => setHoveredId(p.playthrough_id)}
+                          onMouseLeave={() => setHoveredId((prev) => (prev === p.playthrough_id ? null : prev))}
+                          style={{
+                            position: 'absolute',
+                            left: `${cx}px`, top: `${cy}px`,
+                            transform: 'translate(-50%, -50%)',
+                            width: `${RATING_CIRCLE}px`, height: `${RATING_CIRCLE}px`,
+                            cursor: isDrag ? 'grabbing' : 'grab',
+                            zIndex: isDrag ? 30 : isHovered ? 25 : 5,
+                            userSelect: 'none',
+                          }}
+                        >
+                          {/* Up/down hint shown only while dragging (vertical-only) */}
+                          {isDrag && <span style={{ ...arrowStyle, top: '-13px' }}>▲</span>}
+                          {isDrag && <span style={{ ...arrowStyle, bottom: '-13px' }}>▼</span>}
 
-                            {/* Round cover (no border) */}
-                            <div style={{
-                              width: '100%', height: '100%', borderRadius: '50%', overflow: 'hidden',
-                              background: 'var(--color-bg-surface)',
-                              boxShadow: isDrag ? '0 2px 10px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.25)',
-                            }}>
-                              {thumb ? (
-                                <img
-                                  loading="lazy" decoding="async"
-                                  src={thumb}
-                                  alt=""
-                                  draggable={false}
-                                  onError={fallbackToGenericCover}
-                                  style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
-                                />
-                              ) : (
-                                <div style={{
-                                  width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                  fontSize: '0.7rem', fontWeight: 700, color: 'var(--color-text-muted)',
-                                }}>{p.game_title?.charAt(0) || '?'}</div>
-                              )}
-                            </div>
+                          {/* Round cover with subtle separation ring for avatar-stack overlap */}
+                          <div style={{
+                            width: '100%', height: '100%', borderRadius: '50%', overflow: 'hidden',
+                            background: 'var(--color-bg-surface)',
+                            border: '1.5px solid var(--color-bg-subtle)',
+                            boxSizing: 'border-box',
+                            boxShadow: isDrag ? '0 2px 10px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.25)',
+                          }}>
+                            {thumb ? (
+                              <img
+                                loading="lazy" decoding="async"
+                                src={thumb}
+                                alt=""
+                                draggable={false}
+                                onError={fallbackToGenericCover}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
+                              />
+                            ) : (
+                              <div style={{
+                                width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                fontSize: '0.7rem', fontWeight: 700, color: 'var(--color-text-muted)',
+                              }}>{p.game_title?.charAt(0) || '?'}</div>
+                            )}
                           </div>
-                        </Tooltip>
-                      );
-                    })}
-                  </div>
+                        </div>
+                      </Tooltip>
+                    );
+                  })}
                 </div>
               </div>
-            </Box>
-          )}
-        </Box>
+            </div>
+          </Box>
+        )
       )}
     </Box>
   );
@@ -1383,7 +1500,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
 export default function CalendarPage() {
   const { user } = useAuth();
   const toast    = useToast();
-  const today    = new Date();
+  const [today]  = useState(() => new Date());
 
   const [sessions,     setSessions]     = useState([]);
   const [games,        setGames]        = useState([]);
@@ -1403,10 +1520,33 @@ export default function CalendarPage() {
   const [ganttSortKey, setGanttSortKey] = useState('date');
   const [ganttSortDir, setGanttSortDir] = useState('desc');
 
-  // Shared zoom/scroll for the Gantt + Personal Rating charts.
-  const chartViewport = useChartViewport();
-  // Reset zoom/scroll when the visible time range changes.
-  useEffect(() => { chartViewport.reset(); }, [preset, statsYear]); // eslint-disable-line react-hooks/exhaustive-deps
+  const range = useMemo(() => {
+    if (preset === 'all') {
+      if (sessions.length === 0) return getRangeForPreset('6m', today);
+      const allStarts = sessions.map(s => parseDate(s.start_date));
+      const allEnds   = sessions.map(s => s.end_date ? parseDate(s.end_date) : today);
+      const minDate   = new Date(Math.min(...allStarts.map(d => d.getTime())));
+      const maxDate   = new Date(Math.max(...allEnds.map(d => d.getTime())));
+      return { start: startOfMonth(minDate), end: endOfMonth(maxDate) };
+    }
+    if (preset === 'year') {
+      return { start: new Date(statsYear, 0, 1), end: new Date(statsYear, 11, 31) };
+    }
+    return getRangeForPreset(preset, today);
+  }, [preset, statsYear, sessions, today]);
+
+  // Shared TimeScale + zoom/scroll for the Gantt + Personal Rating charts.
+  const chartViewport = useChartViewport({
+    rangeStart: range.start,
+    rangeEnd: range.end,
+    sessions,
+    collapseEmptyYears: preset === 'all',
+    today,
+  });
+  // Reset zoom and scroll to Today when the visible time range changes or finishes loading.
+  useEffect(() => {
+    if (!loading) chartViewport.reset();
+  }, [preset, statsYear, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleGanttSort = (key) => {
     if (ganttSortKey === key) {
@@ -1439,21 +1579,6 @@ export default function CalendarPage() {
   const refreshQuietly = useCallback(() => fetchSessions({ quiet: true }), [fetchSessions]);
 
   useEffect(() => { fetchSessions(); }, [fetchSessions]);
-
-  const range = (() => {
-    if (preset === 'all') {
-      if (sessions.length === 0) return getRangeForPreset('6m', today);
-      const allStarts = sessions.map(s => parseDate(s.start_date));
-      const allEnds   = sessions.map(s => s.end_date ? parseDate(s.end_date) : today);
-      const minDate   = new Date(Math.min(...allStarts.map(d => d.getTime())));
-      const maxDate   = new Date(Math.max(...allEnds.map(d => d.getTime())));
-      return { start: startOfMonth(minDate), end: endOfMonth(maxDate) };
-    }
-    if (preset === 'year') {
-      return { start: new Date(statsYear, 0, 1), end: new Date(statsYear, 11, 31) };
-    }
-    return getRangeForPreset(preset, today);
-  })();
 
   const openGame = useCallback(async (gameId) => {
     if (loadingGame) return;
@@ -1592,7 +1717,7 @@ export default function CalendarPage() {
               <HStack mb={4} spacing={3} flexWrap="wrap">
                 {Object.entries(GANTT_STATUS_COLORS).map(([status, col]) => (
                   <HStack key={status} spacing={1.5}>
-                    <Box w="10px" h="10px" borderRadius="2px" bg={col.bg} border={`1px solid ${col.border}`} flexShrink={0} />
+                    <Box w="10px" h="10px" borderRadius="2px" bg={col.border} border={`1px solid ${col.border}`} flexShrink={0} />
                     <Text fontSize="xs" color="var(--color-text-muted)" textTransform="capitalize">
                       {status === 'pend' ? 'Pended' : status.charAt(0).toUpperCase() + status.slice(1)}
                     </Text>
@@ -1600,28 +1725,30 @@ export default function CalendarPage() {
                 ))}
               </HStack>
 
-              <GanttChart
-                key={preset === 'year' ? `year-${statsYear}` : preset}
-                sessions={sessions}
-                rangeStart={range.start}
-                rangeEnd={range.end}
-                onBarClick={handleBarClick}
-                onGameClick={handleGameClick}
-                sortKey={ganttSortKey}
-                sortDir={ganttSortDir}
-                viewport={chartViewport}
-              />
-
-              {/* ── Personal Rating graph (shares the gantt's range) ── */}
-              <Box mt={4}>
-                <PersonalRatingPanel
+              <Box ref={chartViewport.containerRef}>
+                <GanttChart
+                  key={preset === 'year' ? `year-${statsYear}` : preset}
                   sessions={sessions}
                   rangeStart={range.start}
                   rangeEnd={range.end}
-                  onOpenGame={openGame}
-                  onRated={refreshQuietly}
+                  onBarClick={handleBarClick}
+                  onGameClick={handleGameClick}
+                  sortKey={ganttSortKey}
+                  sortDir={ganttSortDir}
                   viewport={chartViewport}
                 />
+
+                {/* ── Personal Rating graph (shares the gantt's range & TimeScale) ── */}
+                <Box mt={4}>
+                  <PersonalRatingPanel
+                    sessions={sessions}
+                    rangeStart={range.start}
+                    rangeEnd={range.end}
+                    onOpenGame={openGame}
+                    onRated={refreshQuietly}
+                    viewport={chartViewport}
+                  />
+                </Box>
               </Box>
             </>
           )}
