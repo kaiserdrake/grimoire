@@ -27,11 +27,21 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata = {
   title: 'Grimoire',
   description: 'Your personal video game backlog manager',
+  manifest: '/web/site.webmanifest',
   icons: {
-    icon: '/grimoire-64.png',
-    shortcut: '/grimoire-64.png',
-    apple: '/grimoire-180.png',
+    icon: [
+      { url: '/favicon/favicon.ico', sizes: '48x48' },
+      { url: '/favicon/favicon.svg', type: 'image/svg+xml' },
+      { url: '/favicon/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/favicon/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
+    ],
+    shortcut: '/favicon/favicon.ico',
+    apple: { url: '/web/apple-touch-icon.png', sizes: '180x180' },
   },
+};
+
+export const viewport = {
+  themeColor: '#0f172a',
 };
 
 export default function RootLayout({ children }) {

@@ -97,7 +97,7 @@ export default function Navbar() {
 
           {/* Logo */}
           <HStack spacing={2} as="a" href="/" style={{ textDecoration: 'none' }}>
-            <img src="/grimoire-64.png" alt="Grimoire" style={{ width: '24px', height: '24px', objectFit: 'contain' }} />
+            <img src="/favicon/favicon.svg" alt="Grimoire" style={{ width: '24px', height: '24px', objectFit: 'contain' }} />
             <Text
               className="grimoire-brand"
               fontSize="xl"
