@@ -17,6 +17,9 @@ export default function useChartViewport({
 } = {}) {
   const [zoom, setZoomState] = useState(1);
   const [containerWidth, setContainerWidth] = useState(DEFAULT_CONTAINER_WIDTH);
+  // Width of the Gantt body's vertical scrollbar (0 with overlay scrollbars).
+  // The other scrollers reserve the same space so their scroll ranges match.
+  const [gutter, setGutter] = useState(0);
 
   const scrollersRef  = useRef(new Set());
   const lastScrollRef = useRef(0);
@@ -53,13 +56,13 @@ export default function useChartViewport({
       rangeStart,
       rangeEnd,
       sessions,
-      containerWidth,
+      containerWidth: containerWidth - gutter,
       labelWidth: LABEL_WIDTH,
       zoom,
       collapseEmptyYears,
       today,
     });
-  }, [rangeStart, rangeEnd, sessions, containerWidth, zoom, collapseEmptyYears, today]);
+  }, [rangeStart, rangeEnd, sessions, containerWidth, gutter, zoom, collapseEmptyYears, today]);
 
   const timeScaleRef = useRef(timeScale);
   timeScaleRef.current = timeScale;
@@ -105,11 +108,14 @@ export default function useChartViewport({
     });
   }, []);
 
-  // Keep bare-wheel vertical zoom, but let horizontal trackpad swipes pan natively.
+  // Bare-wheel zooms, except over a vertically overflowing body, where it scrolls
+  // the rows (Ctrl/Cmd + wheel still zooms). Horizontal swipes pan natively.
   const attachWheel = useCallback((outer, body) => {
     if (!outer || !body) return;
     const handleWheel = (event) => {
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const zoomKey = event.ctrlKey || event.metaKey;
+      if (!zoomKey && body.scrollHeight > body.clientHeight && body.contains(event.target)) return;
       event.preventDefault();
       const ts = timeScaleRef.current;
       if (!ts) return;
@@ -140,5 +146,7 @@ export default function useChartViewport({
     unregisterScroller,
     setScrollLeft,
     reset,
+    gutter,
+    setGutter,
   };
 }
