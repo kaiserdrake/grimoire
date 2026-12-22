@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { Box, HStack, VStack, Text, Button, useToast, Tooltip, Input } from '@chakra-ui/react';
 import {
   FiArrowLeft, FiArrowRight, FiChevronDown, FiChevronUp, FiAward, FiStar,
@@ -249,13 +249,8 @@ function BreakColumns({ breaks }) {
 const ROW_HEIGHT   = 40;
 const MIN_BAR_W    = 6;
 
-// Hides the horizontal scrollbar on the gantt body (Firefox uses scrollbarWidth:'none' inline)
-const GANTT_BODY_STYLE = (
-  <style>{`.gantt-body::-webkit-scrollbar { display: none; }`}</style>
-);
-
 function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, sortKey, sortDir, viewport }) {
-  const { timeScale, innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
+  const { timeScale, innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft, gutter, setGutter } = viewport;
   const rows   = useMemo(
     () => (timeScale ? buildGanttRows(sessions, rangeStart, rangeEnd, timeScale, sortKey, sortDir) : []),
     [sessions, rangeStart, rangeEnd, timeScale, sortKey, sortDir]
@@ -297,6 +292,11 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
 
   const hasRows = rows.length > 0;
 
+  useLayoutEffect(() => {
+    const b = bodyRef.current;
+    setGutter(b ? b.offsetWidth - b.clientWidth : 0);
+  }, [rows.length, setGutter]);
+
   // Register header + body with the shared viewport so scroll stays in sync.
   useEffect(() => {
     const h = headerRef.current, b = bodyRef.current;
@@ -320,8 +320,6 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
 
   return (
     <Box ref={outerRef} border="1px solid var(--color-border)" borderRadius="8px" overflow="hidden" bg="var(--color-bg-surface)">
-      {GANTT_BODY_STYLE}
-
       {/* ── Header: sticky label spacer + tick area ── */}
       <div
         ref={headerRef}
@@ -332,6 +330,7 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
           scrollbarWidth: 'thin',
           scrollbarColor: 'var(--color-border) transparent',
           borderBottom: '1px solid var(--color-border-subtle)',
+          borderRight: `${gutter}px solid var(--color-bg-subtle)`,
           background: 'var(--color-bg-subtle)',
         }}
       >
@@ -343,12 +342,13 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
         ref={bodyRef}
         onScroll={onScrollerScroll}
         onMouseDown={handleMouseDown}
-        className="gantt-body"
         style={{
           overflowX: 'auto',
           overflowY: 'auto',
           maxHeight: '480px',
-          scrollbarWidth: 'none',
+          overscrollBehaviorY: 'contain',
+          scrollbarWidth: 'thin',
+          scrollbarColor: 'var(--color-border) transparent',
           cursor: isDragging ? 'grabbing' : 'grab',
           userSelect: isDragging ? 'none' : 'auto',
         }}
@@ -1342,6 +1342,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
                 scrollbarWidth: 'thin',
                 scrollbarColor: 'var(--color-border) transparent',
                 borderBottom: '1px solid var(--color-border-subtle)',
+                borderRight: `${viewport.gutter}px solid var(--color-bg-subtle)`,
                 background: 'var(--color-bg-subtle)',
               }}
             >
@@ -1353,7 +1354,10 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
               ref={bodyRef}
               onScroll={onScrollerScroll}
               className="rating-body"
-              style={{ overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none' }}
+              style={{
+                overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none',
+                borderRight: `${viewport.gutter}px solid var(--color-bg-surface)`,
+              }}
             >
               <div style={{ display: 'flex', width: `${innerWidth}px` }}>
                 {/* Frozen Y-axis labels */}
