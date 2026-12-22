@@ -2603,3 +2603,8 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 }
 .map-floor-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-floor-pill-count { color: var(--color-text-muted); flex-shrink: 0; }
+
+/* Leaflet sets its own font stack; add the bundled Japanese font to it. */
+.leaflet-container.leaflet-container {
+  font-family: 'Helvetica Neue', Arial, Helvetica, 'Noto Sans JP Variable', sans-serif;
+}

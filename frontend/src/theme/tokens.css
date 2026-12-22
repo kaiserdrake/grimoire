@@ -92,9 +92,9 @@
   --z-modal: 1400;
   --z-lightbox: 1600;
   --z-toast: 2000;
-  --font-display: var(--font-fraunces), Georgia, 'Times New Roman', serif;
-  --font-sans: var(--font-jakarta), -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-display: var(--font-fraunces), 'Noto Sans JP Variable', Georgia, 'Times New Roman', serif;
+  --font-sans: var(--font-jakarta), 'Noto Sans JP Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), 'Noto Sans JP Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 [data-theme="dark"] {
