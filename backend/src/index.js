@@ -9,7 +9,9 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import { query, withTransaction } from './db.js';
+import { canReadNote, matchesShareKey } from './noteSharing.js';
 import { safeFetch, SafeFetchError } from './safeFetch.js';
+import { UNUSED_ATTACHMENT_WHERE, deleteUnusedImages, noteImageUrls } from './attachmentCleanup.js';
 import { finalizeUploadedFile } from './uploadSniff.js';
 import { checkIconImage, ICON_MAX_BYTES } from './uploadCheck.js';
 import {
@@ -1205,19 +1207,58 @@ const expandNoteIcons = async (content, { gameId, userId, req }) => {
   }
 };
 
-// Public raw endpoint — returns note file markdown content as plain text (no auth required).
-// :icon[token] references are expanded to ![token](url) so they render in external viewers.
-app.get('/api/note-files/:fileId/raw', async (req, res) => {
-  const { fileId } = req.params;
+// Only a signed-in owner can retrieve or reset share links.
+async function noteShare(req, res) {
+  try {
+    const { rows } = await query(req.method === 'POST'
+      ? 'UPDATE note_files SET share_token=gen_random_uuid() WHERE id=$1 AND user_id=$2 RETURNING share_token'
+      : 'SELECT share_token FROM note_files WHERE id=$1 AND user_id=$2',
+      [req.params.fileId, req.user.id]);
+    if (!rows.length) return res.status(404).json({ message: 'Note file not found.' });
+    res.set('Cache-Control', 'private, no-store').json(rows[0]);
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+}
+app.get('/api/note-files/:fileId/share', isAuthenticated, requireSession, noteShare);
+app.post('/api/note-files/:fileId/share/reset', isAuthenticated, requireSession, noteShare);
+
+async function focusShare(req, res) {
+  try {
+    const { rows } = await query(req.method === 'POST'
+      ? 'UPDATE users SET focus_share_key=gen_random_uuid() WHERE id=$1 RETURNING name, focus_share_key'
+      : 'SELECT name, focus_share_key FROM users WHERE id=$1',
+      [req.user.id]);
+    if (!rows.length) return res.status(404).json({ message: 'User not found.' });
+    res.set('Cache-Control', 'private, no-store').json(rows[0]);
+  } catch {
+    res.status(500).json({ message: 'Server error.' });
+  }
+}
+app.get('/api/focus/readme/share', isAuthenticated, requireSession, focusShare);
+app.post('/api/focus/readme/share/reset', isAuthenticated, requireSession, focusShare);
+
+function rawUserId(req) {
+  if (req.auth?.type === 'token') return req.user.id;
+  if (!req.cookies?.token) return null;
+  try { return jwt.verify(req.cookies.token, process.env.JWT_SECRET).id; } catch { return null; }
+}
+
+app.get('/api/note-files/:fileId/raw', optionalBearer, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const fileId = parseId(req.params.fileId);
+  if (!fileId) return res.status(404).send('Not found.');
   try {
     const result = await query(
-      `SELECT nf.content, p.game_id, p.user_id
+      `SELECT nf.content, nf.user_id, nf.share_token, p.game_id
        FROM note_files nf
        JOIN playthroughs p ON p.id = nf.playthrough_id
        WHERE nf.id=$1`,
       [fileId]
     );
-    if (result.rows.length === 0) return res.status(404).send('Not found.');
+    if (!canReadNote(result.rows[0], rawUserId(req), req.query.token)) {
+      return res.status(404).send('Not found.');
+    }
 
     const { game_id, user_id } = result.rows[0];
     const content = await expandNoteIcons(result.rows[0].content ?? '', { gameId: game_id, userId: user_id, req });
@@ -1229,32 +1270,24 @@ app.get('/api/note-files/:fileId/raw', async (req, res) => {
   }
 });
 
-// Public raw endpoint for the README note of the game currently in focus — same
-// output as /api/note-files/:fileId/raw, but resolved through the user's `in_focus`
-// setting so the URL stays stable as focus moves between games.
-// User resolution: the session cookie when present, otherwise ?user=<userName>
-// (users.name is unique; matched exactly first, then case-insensitively).
-// The note file is matched by title: 'README.md' preferred, plain 'README' accepted.
+// The shared URL follows the owner's focus as it moves between games.
 app.get('/api/focus/readme/raw', optionalBearer, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   try {
-    let userId = null;
-    if (req.auth?.type === 'token') userId = req.user.id;
-    const token = userId == null ? req.cookies?.token : null;
-    if (token) {
-      try { userId = jwt.verify(token, process.env.JWT_SECRET).id; } catch { /* fall through to ?user= */ }
-    }
-    if (userId == null && req.query.user != null) {
-      const name = String(req.query.user).trim();
-      if (!name) return res.status(400).send('Invalid user.');
-      const userResult = await query(
-        `SELECT id FROM users WHERE lower(name)=lower($1)
+    let userId = rawUserId(req);
+    if (userId == null || (req.auth?.type !== 'token' && req.query.key != null)) {
+      const { user, key } = req.query;
+      if (typeof user !== 'string' || !user || typeof key !== 'string') {
+        return res.status(404).send('Not found.');
+      }
+      const { rows } = await query(
+        `SELECT id, focus_share_key FROM users WHERE lower(name)=lower($1)
          ORDER BY (name = $1) DESC LIMIT 1`,
-        [name]
+        [user]
       );
-      if (userResult.rows.length === 0) return res.status(404).send('User not found.');
-      userId = userResult.rows[0].id;
+      if (!matchesShareKey(rows[0]?.focus_share_key, key)) return res.status(404).send('Not found.');
+      userId = rows[0].id;
     }
-    if (userId == null) return res.status(401).send('Authentication required, or pass ?user=<userName>.');
 
     const focusResult = await query(
       "SELECT value FROM user_settings WHERE user_id=$1 AND key='in_focus'",
@@ -1317,7 +1350,18 @@ app.put('/api/note-files/:fileId', isAuthenticated, async (req, res) => {
   }
 });
 
-// Delete a note file — also eagerly cleans up referenced notes-set attachments
+async function cleanupImages(userId, candidates) {
+  const deleted = await deleteUnusedImages(query, userId, candidates);
+  for (const { file_path: filePath } of deleted) {
+    if (!filePath || !path.resolve(filePath).startsWith(UPLOADS_ROOT + path.sep)) continue;
+    fs.unlink(filePath, (err) => {
+      if (err) console.error(`Failed to delete file ${filePath}:`, err);
+    });
+  }
+  return deleted.length;
+}
+
+// Delete a note file — clean up unused note images
 app.delete('/api/note-files/:fileId', isAuthenticated, async (req, res) => {
   const { fileId } = req.params;
   const userId = req.user.id;
@@ -1328,25 +1372,7 @@ app.delete('/api/note-files/:fileId', isAuthenticated, async (req, res) => {
     );
     if (result.rows.length === 0) return res.status(404).json({ message: 'Note file not found.' });
 
-    // Eager cleanup: find /uploads/... URLs referenced in the deleted note's content
-    // and delete the matching attachment records + disk files.
-    const content = result.rows[0].content || '';
-    const urlPattern = /\/uploads\/games\/\d+\/notes\/[^\s)"']+/g;
-    const referencedUrls = content.match(urlPattern) || [];
-    if (referencedUrls.length > 0) {
-      for (const url of referencedUrls) {
-        const attResult = await query(
-          'DELETE FROM game_attachments WHERE url=$1 AND user_id=$2 RETURNING file_path',
-          [url, userId]
-        );
-        if (attResult.rows.length > 0) {
-          const filePath = attResult.rows[0].file_path;
-          fs.unlink(filePath, (err) => {
-            if (err) console.error(`Failed to delete file ${filePath}:`, err);
-          });
-        }
-      }
-    }
+    await cleanupImages(userId, { urls: noteImageUrls(result.rows[0].content) });
 
     res.json({ message: 'Note file deleted.' });
   } catch {
@@ -1512,33 +1538,25 @@ app.post('/api/games/:gameId/attachments/:set', isAuthenticated, (req, res, next
 });
 
 // Delete an attachment
-// Notes-set: blocked if any note_file in the same game still references the URL.
-// Maps-set:  always allowed (map record deletion handles this via the maps DELETE route).
 app.delete('/api/attachments/:attachmentId', isAuthenticated, async (req, res) => {
   const { attachmentId } = req.params;
   const userId = req.user.id;
   try {
     const attResult = await query(
-      'SELECT id, game_id, set_type, file_path, url FROM game_attachments WHERE id=$1 AND user_id=$2',
+      'SELECT id, game_id, set_type, file_path FROM game_attachments WHERE id=$1 AND user_id=$2',
       [attachmentId, userId]
     );
     if (attResult.rows.length === 0) return res.status(404).json({ message: 'Attachment not found.' });
     const att = attResult.rows[0];
 
-    // Reference check for notes set
-    if (att.set_type === 'notes') {
-      const refs = await query(
-        `SELECT id FROM note_files
-         WHERE user_id=$1
-           AND playthrough_id IN (SELECT id FROM playthroughs WHERE game_id=$2)
-           AND content LIKE $3`,
-        [userId, att.game_id, `%${att.url}%`]
-      );
-      if (refs.rows.length > 0) {
+    if (att.set_type === 'notes' || att.set_type === 'maps') {
+      const deleted = await cleanupImages(userId, { attachmentId: att.id });
+      if (!deleted) {
         return res.status(409).json({
-          message: 'This image is still referenced in one or more notes. Remove it from those notes first.',
+          message: 'This image is still in use. Remove its references first.',
         });
       }
+      return res.json({ message: 'Attachment deleted.' });
     }
 
     // Icons set: blocked while a map pin type uses the image as its icon
@@ -1566,23 +1584,6 @@ app.delete('/api/attachments/:attachmentId', isAuthenticated, async (req, res) =
 });
 
 // ── Unused attachments (settings cleanup) ─────────────────────────────────────
-// A notes/maps image of this game is unused when no map uses it as its image and
-// its URL appears nowhere a page could still show it: any of the user's notes,
-// map pins, games, bulletin posts or settings. Rows are matched as whole-row text
-// so a column added later is covered too. Preset icons ('icons') are left alone.
-// NOTE: if 'icons' is ever included here, map_categories.icon = 'att:' || a.id must become a
-// NOT EXISTS: that reference holds an id, not a URL, so the strpos(... a.url) checks can't see it.
-const UNUSED_ATTACHMENT_WHERE = `
-  a.game_id = $1 AND a.user_id = $2 AND a.set_type IN ('notes', 'maps')
-  AND NOT EXISTS (SELECT 1 FROM game_maps m WHERE m.attachment_id = a.id)
-  AND NOT EXISTS (SELECT 1 FROM note_files n WHERE n.user_id = a.user_id AND strpos(n.content, a.url) > 0)
-  AND NOT EXISTS (SELECT 1 FROM map_pins p JOIN game_maps m ON m.id = p.map_id
-                  WHERE m.user_id = a.user_id AND strpos(p::text, a.url) > 0)
-  AND NOT EXISTS (SELECT 1 FROM games g WHERE strpos(g::text, a.url) > 0)
-  AND NOT EXISTS (SELECT 1 FROM bulletin_posts b WHERE strpos(b::text, a.url) > 0)
-  AND NOT EXISTS (SELECT 1 FROM user_settings us WHERE us.user_id = a.user_id AND strpos(us.value::text, a.url) > 0)
-`;
-
 app.get('/api/games/:gameId/attachments/unused', isAuthenticated, async (req, res) => {
   try {
     const result = await query(
@@ -1761,22 +1762,8 @@ app.patch('/api/maps/:mapId', isAuthenticated, async (req, res) => {
       }
     }
 
-    // Clean up the previous attachment if it's now orphaned (no other map uses it)
     if (oldAttachmentId && oldAttachmentId !== attachment_id) {
-      const stillUsed = await query(
-        'SELECT 1 FROM game_maps WHERE attachment_id=$1 LIMIT 1',
-        [oldAttachmentId]
-      );
-      if (stillUsed.rows.length === 0) {
-        const oldAtt = await query('SELECT file_path FROM game_attachments WHERE id=$1', [oldAttachmentId]);
-        await query('DELETE FROM game_attachments WHERE id=$1', [oldAttachmentId]);
-        const oldPath = oldAtt.rows[0]?.file_path;
-        if (oldPath) {
-          fs.unlink(oldPath, (err) => {
-            if (err) console.error(`Failed to delete map file ${oldPath}:`, err);
-          });
-        }
-      }
+      await cleanupImages(userId, { attachmentId: oldAttachmentId });
     }
 
     res.json({
@@ -1811,31 +1798,18 @@ app.get('/api/maps/:mapId', isAuthenticated, async (req, res) => {
   }
 });
 
-// Delete map — eagerly deletes the attachment record + disk file
+// Delete map — clean up its image if unused
 app.delete('/api/maps/:mapId', isAuthenticated, async (req, res) => {
   const { mapId } = req.params;
   const userId = req.user.id;
   try {
-    // Fetch map + attachment info before deleting
     const mapResult = await query(
-      'SELECT m.id, a.id AS att_id, a.file_path FROM game_maps m LEFT JOIN game_attachments a ON a.id = m.attachment_id WHERE m.id=$1 AND m.user_id=$2',
+      'DELETE FROM game_maps WHERE id=$1 AND user_id=$2 RETURNING attachment_id',
       [mapId, userId]
     );
     if (mapResult.rows.length === 0) return res.status(404).json({ message: 'Map not found.' });
-    const { att_id, file_path } = mapResult.rows[0];
 
-    // Delete map (cascades to map_pins)
-    await query('DELETE FROM game_maps WHERE id=$1 AND user_id=$2', [mapId, userId]);
-
-    // Eagerly clean up the attachment
-    if (att_id) {
-      await query('DELETE FROM game_attachments WHERE id=$1', [att_id]);
-      if (file_path) {
-        fs.unlink(file_path, (err) => {
-          if (err) console.error(`Failed to delete map file ${file_path}:`, err);
-        });
-      }
-    }
+    await cleanupImages(userId, { attachmentId: mapResult.rows[0].attachment_id });
 
     res.json({ message: 'Map deleted.' });
   } catch {
@@ -2286,6 +2260,8 @@ app.get('/api/bulletin/:id/content', async (req, res) => {
 });
 
 async function runMigrations() {
+  await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS focus_share_key UUID NOT NULL DEFAULT gen_random_uuid()`);
+  await query(`ALTER TABLE note_files ADD COLUMN IF NOT EXISTS share_token UUID NOT NULL DEFAULT gen_random_uuid()`);
   await query(`ALTER TABLE game_attachments ADD COLUMN IF NOT EXISTS file_size BIGINT NOT NULL DEFAULT 0`);
   await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS storage_quota BIGINT NOT NULL DEFAULT 5368709120`);
   await query(`ALTER TABLE games ADD COLUMN IF NOT EXISTS rating NUMERIC(5,2)`);

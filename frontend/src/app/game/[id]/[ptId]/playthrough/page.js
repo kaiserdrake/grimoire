@@ -19,6 +19,7 @@ import { useRouter } from 'next/navigation';
 import { PT_STATUS_LABELS, PT_STATUS_COLORS } from '@/constants/playthroughs';
 import { ptDisplayLabel } from '@/utils/playthroughs';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
+import { syncDraft } from '@/utils/drafts.mjs';
 import { FavoriteIcon } from '@/constants/tags';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -588,13 +589,23 @@ export default function PlaythroughPage({ params }) {
   const [wishlistRemarksDraft,  setWishlistRemarksDraft]  = useState('');
   const [savingRemarks,         setSavingRemarks]         = useState(false);
 
+  // Last remarks seen on the server, so a reload doesn't overwrite unsaved typing.
+  const savedRemarksRef = useRef({});
+
+  const applyGame = useCallback((g) => {
+    const prev = savedRemarksRef.current;
+    const next = { gameId: g.id, remarks: g.remarks || '', wishlist: g.wishlist_remarks || '' };
+    savedRemarksRef.current = next;
+    const sameGame = prev.gameId === next.gameId;
+    setGame(g);
+    setPlaythroughs(g.playthroughs || []);
+    setRemarksDraft(draft => syncDraft(draft, sameGame ? prev.remarks : undefined, next.remarks));
+    setWishlistRemarksDraft(draft => syncDraft(draft, sameGame ? prev.wishlist : undefined, next.wishlist));
+  }, []);
+
   const refreshGame = useCallback(async () => {
     try {
-      const g = await api.games.get(id);
-      setGame(g);
-      setPlaythroughs(g.playthroughs || []);
-      setRemarksDraft(g.remarks || '');
-      setWishlistRemarksDraft(g.wishlist_remarks || '');
+      applyGame(await api.games.get(id));
     } catch (err) {
       toast({ title: 'Failed to load', description: err.message, status: 'error', duration: 4000 });
     }
@@ -651,9 +662,7 @@ export default function PlaythroughPage({ params }) {
               playthroughs={playthroughs}
               onTagUpdate={async (tag) => {
                 await api.games.updateTag(game.id, tag);
-                const g = await api.games.get(id);
-                setGame(g);
-                setPlaythroughs(g.playthroughs || []);
+                applyGame(await api.games.get(id));
               }}
             />
 
@@ -739,9 +748,7 @@ export default function PlaythroughPage({ params }) {
                         remarks:          remarksDraft         || null,
                         wishlist_remarks: wishlistRemarksDraft || null,
                       });
-                      const g = await api.games.get(id);
-                      setGame(g);
-                      setPlaythroughs(g.playthroughs || []);
+                      applyGame(await api.games.get(id));
                       toast({ title: 'Remarks saved', status: 'success', duration: 2000 });
                     } catch (err) {
                       toast({ title: 'Failed to save remarks', description: err.message, status: 'error', duration: 3000 });

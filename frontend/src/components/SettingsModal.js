@@ -11,6 +11,7 @@ import { ViewIcon, ViewOffIcon, DeleteIcon, AddIcon } from '@chakra-ui/icons';
 import { FiSun, FiMoon } from 'react-icons/fi';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
+import ShareLinkControls from '@/components/ShareLinkControls';
 import { api } from '@/utils/api';
 import ApiTokensSection from '@/components/ApiTokensSection';
 
@@ -320,6 +321,12 @@ export default function SettingsModal({ isOpen, onClose }) {
                   Reset to defaults
                 </Button>
               </HStack>
+            </div>
+
+            <div className="settings-section">
+              <p className="settings-label">Focus README</p>
+              <Text fontSize="xs" mb={2}>Anyone with this link can read the README of whichever game you put in focus.</Text>
+              {isOpen && <ShareLinkControls key={user?.id} />}
             </div>
 
             {/* ── API Tokens ── */}

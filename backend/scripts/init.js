@@ -56,6 +56,7 @@ const createTables = async () => {
       email           VARCHAR(255) UNIQUE NOT NULL,
       name            VARCHAR(255) UNIQUE NOT NULL,
       password_hash   TEXT NOT NULL,
+      focus_share_key UUID NOT NULL DEFAULT gen_random_uuid(),
       role            user_role NOT NULL DEFAULT 'Normal User',
       storage_quota   BIGINT NOT NULL DEFAULT 5368709120,
       igdb_client_id  TEXT,
@@ -121,6 +122,7 @@ const createTables = async () => {
       playthrough_id INTEGER NOT NULL REFERENCES playthroughs(id) ON DELETE CASCADE,
       user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       title          TEXT NOT NULL DEFAULT 'Untitled',
+      share_token    UUID NOT NULL DEFAULT gen_random_uuid(),
       content        TEXT NOT NULL DEFAULT '',
       created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()

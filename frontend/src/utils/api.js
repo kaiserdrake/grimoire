@@ -31,6 +31,10 @@ const apiFetch = async (path, options = {}) => {
   return res.json();
 };
 
+const shareLink = (path, reset) => reset
+  ? apiFetch(`${path}/reset`, { method: 'POST' })
+  : apiFetch(path);
+
 export const api = {
   // Auth
   auth: {
@@ -80,12 +84,25 @@ export const api = {
     save: (ptId, content) => apiFetch(`/api/playthroughs/${ptId}/notes`, { method: 'PUT', body: JSON.stringify({ content }) }),
   },
 
+  focusReadmeUrl: async (reset = false) => {
+    const { name, focus_share_key } = await shareLink('/api/focus/readme/share', reset);
+    const params = new URLSearchParams({ user: name, key: focus_share_key });
+    return `${await getApiBase()}/api/focus/readme/raw?${params}`;
+  },
+
   // Note Files (multi-file notes per playthrough)
   noteFiles: {
+    rawUrl: async (fileId, reset = false) => {
+      const { share_token } = await shareLink(`/api/note-files/${fileId}/share`, reset);
+      return `${await getApiBase()}/api/note-files/${fileId}/raw?token=${share_token}`;
+    },
     list:   (ptId)         => apiFetch(`/api/playthroughs/${ptId}/note-files`),
     create: (ptId, data)   => apiFetch(`/api/playthroughs/${ptId}/note-files`, { method: 'POST', body: JSON.stringify(data) }),
     get:    (fileId)       => apiFetch(`/api/note-files/${fileId}`),
-    save:   (fileId, data) => apiFetch(`/api/note-files/${fileId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    save:   (fileId, data, keepalive = false) => {
+      const body = JSON.stringify(data);
+      return apiFetch(`/api/note-files/${fileId}`, { method: 'PUT', body, keepalive: keepalive && new Blob([body]).size <= 65536 });
+    },
     delete: (fileId)       => apiFetch(`/api/note-files/${fileId}`, { method: 'DELETE' }),
   },
 

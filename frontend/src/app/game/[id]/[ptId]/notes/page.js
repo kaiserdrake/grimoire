@@ -9,7 +9,7 @@ import {
   Popover, PopoverTrigger, PopoverContent, PopoverBody, Portal,
 } from '@chakra-ui/react';
 import { ChevronRightIcon, ChevronDownIcon } from '@chakra-ui/icons';
-import { FiSave, FiPlus, FiTrash2, FiFileText, FiFolder, FiHelpCircle, FiBold, FiItalic, FiCode, FiList, FiMinus, FiImage, FiUpload, FiLink, FiGrid, FiEye, FiEdit3, FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCamera, FiCopy, FiCheckSquare, FiColumns, FiPlusSquare, FiSidebar, FiCheckCircle } from 'react-icons/fi';
+import { FiSave, FiPlus, FiTrash2, FiFileText, FiFolder, FiHelpCircle, FiBold, FiItalic, FiCode, FiList, FiMinus, FiImage, FiUpload, FiLink, FiGrid, FiEye, FiEdit3, FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCamera, FiCheckSquare, FiColumns, FiPlusSquare, FiSidebar, FiCheckCircle } from 'react-icons/fi';
 import { BsController } from 'react-icons/bs';
 import { TbPin } from 'react-icons/tb';
 import ReactMarkdown from 'react-markdown';
@@ -17,6 +17,7 @@ import remarkGfm from 'remark-gfm';
 import remarkDirective from 'remark-directive';
 import remarkFrontmatter from 'remark-frontmatter';
 import rehypeRaw from 'rehype-raw';
+import ShareLinkControls from '@/components/ShareLinkControls';
 import Navbar from '@/components/Navbar';
 import GameDetailModal from '@/components/GameDetailModal';
 import NotesDrawer from '@/components/NotesDrawer';
@@ -897,7 +898,7 @@ export default function NotesPage({ params }) {
   const toast    = useToast();
   const { user } = useAuth();
   const { visitNotes } = useLastVisited();
-  const { notesState, setNotesState } = useTabState();
+  const { notesState, noteSession } = useTabState();
   const router = useRouter();
   const searchParams = useSearchParams();
   // Incremented each render pass to assign 1-based index to each NoteTable
@@ -913,7 +914,6 @@ export default function NotesPage({ params }) {
 
   const [renamingTopbar, setRenamingTopbar] = useState(false);
   const [loading, setLoading]               = useState(true);
-  const [saving, setSaving]                 = useState(false);
   const [gameModalOpen, setGameModalOpen]   = useState(false);
   const [helpOpen, setHelpOpen]             = useState(false);
   // Locked = render-only (no editor). Persisted per note file across reloads/tab switches.
@@ -959,15 +959,12 @@ export default function NotesPage({ params }) {
   const activeFileId = notesState.activeFileId;
   const content      = notesState.content;
   const saved        = notesState.saved;
-
-  const setActivePtId   = (val) => setNotesState((s) => ({ ...s, activePtId: val }));
-  const setActiveFileId = (val) => setNotesState((s) => ({ ...s, activeFileId: val }));
-  const setContent      = (val) => setNotesState((s) => ({ ...s, content: val }));
-  const setSaved        = (val) => setNotesState((s) => ({ ...s, saved: val }));
+  const saving       = notesState.saving;
 
   const [activeLine, setActiveLine]       = useState(null);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
 
+  const openRequest = useRef(0);
   const saveTimer        = useRef(null);
   const textareaRef      = useRef(null);
   const previewRef       = useRef(null);
@@ -1094,20 +1091,23 @@ export default function NotesPage({ params }) {
 
   useEffect(() => {
     if (!user) return;
+    let cancelled = false;
     const load = async () => {
       try {
         const [g, pts] = await Promise.all([api.games.get(id), api.playthroughs.list(id)]);
 
+        if (cancelled) return;
         setGame(g);
         setPlaythroughs(pts);
         const fileLists = await Promise.all(pts.map(pt => api.noteFiles.list(pt.id)));
+        if (cancelled) return;
         const byPt = {};
         pts.forEach((pt, i) => { byPt[pt.id] = fileLists[i]; });
         setFilesByPt(byPt);
 
-        // If we already have this file open in context, don't re-fetch — just restore UI
+        // Refresh clean notes, including a cached file opened via a deep link.
         const urlFileId = searchParams.get('fileId') ? Number(searchParams.get('fileId')) : null;
-        const savedFileId = notesState.activeFileId;
+        const savedFileId = noteSession.current().activeFileId;
         const allFiles = Object.values(byPt).flat();
         const restoredFile = urlFileId
           ? allFiles.find(f => f.id === urlFileId)
@@ -1117,99 +1117,102 @@ export default function NotesPage({ params }) {
           const restoredPtId = Object.keys(byPt).find(ptId =>
             byPt[ptId].some(f => f.id === restoredFile.id)
           );
-          setActivePtId(restoredPtId);
-          setActiveFileId(restoredFile.id);
-          if (urlFileId) {
-            const file = await api.noteFiles.get(restoredFile.id);
-            setContent(file.content || '');
-            setSaved(file.content || '');
-          }
+          await openFile(restoredPtId, restoredFile.id, false);
         } else {
           const targetPt = pts.find(p => String(p.id) === String(initialPtId)) ?? pts[0];
           if (targetPt) {
             // Open whichever file the sidebar will show first under the current sort.
             const files = sortFiles(byPt[targetPt.id] || [], f => f.title, f => f.updated_at ?? f.created_at);
             if (files.length > 0) await openFile(targetPt.id, files[0].id);
-            else setActivePtId(targetPt.id);
-          }
+            else await openFile(targetPt.id, null, false);
+          } else await openFile(null, null, false);
         }
       } catch (err) {
-        toast({ title: 'Failed to load', description: err.message, status: 'error', duration: 4000 });
+        if (!cancelled) toast({ title: 'Failed to load', description: err.message, status: 'error', duration: 4000 });
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     load();
+    return () => {
+      cancelled = true;
+      noteSession.cancelOpen();
+    };
   }, [id, user]);
 
-  const openFile = async (ptId, fileId) => {
-    clearTimeout(saveTimer.current);
-    if (isDirty && activeFileId) { await api.noteFiles.save(activeFileId, { content }); setSaved(content); }
-    setIsLoadingFile(true);
-    setActivePtId(ptId);
-    setActiveFileId(fileId);
-    // Write fileId to the URL so users can copy the address bar to deep-link.
-    // Drop any heading anchor — it belonged to the previously open file.
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('fileId', fileId);
-    params.delete('heading');
-    lastNavSlug.current = null;
-    router.replace(`?${params.toString()}`, { scroll: false });
+  const write = useCallback(async (fileId, text, keepalive = false) => {
     try {
-      const file = await api.noteFiles.get(fileId);
-      setContent(file.content || '');
-      setSaved(file.content || '');
-    } catch (err) {
-      toast({ title: 'Failed to open file', description: err.message, status: 'error', duration: 3000 });
-    } finally {
-      setIsLoadingFile(false);
-    }
-  };
-
-  // Resolves true once the text is stored (callers that must wait for that check it).
-  const save = useCallback(async (text) => {
-    if (!activeFileId) return false;
-    setSaving(true);
-    try {
-      const updated = await api.noteFiles.save(activeFileId, { content: text });
-      setSaved(text);
+      const updated = await api.noteFiles.save(fileId, { content: text }, keepalive);
+      if (noteSession.current().activeFileId !== fileId) return false;
       // Keep the sidebar's modified date current so "recent" sorting stays live.
       setFilesByPt(prev => {
         const next = { ...prev };
         for (const ptId of Object.keys(next)) {
-          next[ptId] = next[ptId].map(f => f.id === activeFileId ? { ...f, updated_at: updated.updated_at } : f);
+          next[ptId] = next[ptId].map(f => f.id === fileId ? { ...f, updated_at: updated.updated_at } : f);
         }
         return next;
       });
       return true;
     }
-    catch (err) { toast({ title: 'Auto-save failed', description: err.message, status: 'error', duration: 3000 }); return false; }
-    finally { setSaving(false); }
-  }, [activeFileId]);
+    catch (err) {
+      if (noteSession.current().activeFileId === fileId) {
+        if (err.status === 404) return 'missing';
+        toast({ title: 'Save failed', description: err.message, status: 'error', duration: 4000 });
+      }
+      return false;
+    }
+  }, [noteSession, toast]);
 
-  const handleChange = (e) => {
-    const val = e.target.value;
-    setContent(val);
-    updateCursorLine();
+  const flush = useCallback((keepalive = false) => {
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => save(val), 2000);
+    return noteSession.flush((fileId, text) => write(fileId, text, keepalive));
+  }, [noteSession, write]);
+
+  useEffect(() => {
+    const hide = () => flush(true);
+    const visibility = () => { if (document.hidden) hide(); };
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      hide();
+    };
+  }, [flush]);
+
+  const openFile = async (ptId, fileId, updateUrl = true) => {
+    const request = ++openRequest.current;
+    clearTimeout(saveTimer.current);
+    setIsLoadingFile(true);
+    try {
+      const discard = () => window.confirm('Save failed. Discard unsaved changes and switch notes? Cancel to keep editing.');
+      if (!await noteSession.open(ptId, fileId, api.noteFiles.get, write, discard) || !updateUrl) return;
+      // Drop the heading anchor from the previously open file.
+      const params = new URLSearchParams(searchParams.toString());
+      params.set('fileId', fileId);
+      params.delete('heading');
+      lastNavSlug.current = null;
+      router.replace(`?${params.toString()}`, { scroll: false });
+    } catch (err) {
+      toast({ title: 'Failed to open file', description: err.message, status: 'error', duration: 3000 });
+    } finally {
+      if (request === openRequest.current) setIsLoadingFile(false);
+    }
   };
 
-  const handleManualSave = () => { clearTimeout(saveTimer.current); save(content); };
-  useEffect(() => () => clearTimeout(saveTimer.current), []);
-
-  // Apply an edit made from the rendered preview back to the markdown source, then
-  // persist via the normal debounced save. Reads the live content from a ref so the
-  // callback identity survives typing — see markdownComponents below.
+  // Update immediately so consecutive preview edits build on the latest text.
   const applySourceChange = useCallback((next) => {
-    // Update the ref now, not on the next render, so a second preview edit in the
-    // same tick (e.g. a cell editor committing just before a table insert) builds
-    // on this one instead of the stale text.
+    if (!noteSession.edit(activeFileId, next)) return false;
     contentRef.current = next;
-    setContent(next);
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => save(next), 2000);
-  }, [save]);
+    saveTimer.current = setTimeout(flush, 2000);
+    return true;
+  }, [activeFileId, noteSession, flush]);
+
+  const handleChange = (e) => {
+    applySourceChange(e.target.value);
+    updateCursorLine();
+  };
+
+  const handleManualSave = () => flush();
 
   // Replace a ```tier block (by its line range) with regenerated body text.
   // Used by the interactive TierList.
@@ -1393,9 +1396,7 @@ export default function NotesPage({ params }) {
       return;
     }
     const next = cur.slice(0, start) + cur.slice(end);
-    applySourceChange(next);
-    clearTimeout(saveTimer.current); // save now rather than after the debounce
-    if (!(await save(next))) return;
+    if (!applySourceChange(next) || !await flush()) return;
 
     const src = /\]\(([^)\s]+)/.exec(expected)?.[1] ?? '';
     const at = src.indexOf('/uploads/games/');
@@ -1410,7 +1411,7 @@ export default function NotesPage({ params }) {
         toast({ title: 'Image removed from the note, but its file could not be deleted', description: err.message, status: 'warning', duration: 4000 });
       }
     }
-  }, [id, save, applySourceChange, toast]);
+  }, [id, flush, applySourceChange, toast]);
 
   // One-click snapshot for `:img` table cells: grab a frame from the remembered
   // camera, upload it to the game's notes attachments, hand back its markdown.
@@ -1462,6 +1463,7 @@ export default function NotesPage({ params }) {
   }, [content, searchParams, navigateSection]);
 
   const handleImageInsert = (markdown) => {
+    if (activeFileId !== noteSession.current().activeFileId) return;
     if (isRenderEdit && toolTargetRef.current) {
       insertAtCursor(toolTargetRef.current, markdown);
       return;
@@ -1469,15 +1471,9 @@ export default function NotesPage({ params }) {
     const ta = textareaRef.current;
     if (ta) {
       insertAtCursor(ta, markdown);
-      const newVal = ta.value;
-      setContent(newVal);
-      clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => save(newVal), 2000);
+      applySourceChange(ta.value);
     } else {
-      const newVal = content + '\n' + markdown;
-      setContent(newVal);
-      clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => save(newVal), 2000);
+      applySourceChange(contentRef.current + '\n' + markdown);
     }
   };
 
@@ -1537,10 +1533,11 @@ export default function NotesPage({ params }) {
       await api.noteFiles.delete(fileId);
       const remaining = (filesByPt[ptId] || []).filter(f => f.id !== fileId);
       setFilesByPt(prev => ({ ...prev, [ptId]: remaining }));
-      if (activeFileId === fileId) {
+      if (noteSession.current().activeFileId === fileId) {
+        clearTimeout(saveTimer.current);
+        noteSession.select(ptId, null);
         const displayed = sortFiles(remaining, f => f.title, f => f.updated_at ?? f.created_at);
         if (displayed.length > 0) await openFile(ptId, displayed[0].id);
-        else { setActiveFileId(null); setContent(''); setSaved(''); }
       }
     } catch (err) { toast({ title: 'Failed to delete file', description: err.message, status: 'error', duration: 3000 }); }
   };
@@ -1815,26 +1812,7 @@ export default function NotesPage({ params }) {
                     Pin
                   </Button>
                   {isPresentMode && activeFileId != null && (
-                    <Tooltip label="Copy raw markdown URL">
-                      <IconButton
-                        icon={<FiCopy size={13} />}
-                        size="xs"
-                        aria-label="Copy raw markdown URL"
-                        style={{
-                          background: 'var(--color-bg-subtle)',
-                          color: 'var(--color-text-muted)', border: 'none',
-                        }}
-                        onClick={async () => {
-                          const base = await getApiBase();
-                          const url = `${base}/api/note-files/${activeFileId}/raw`;
-                          const ok = await copyText(url);
-                          toast(ok
-                            ? { title: 'URL copied', status: 'success', duration: 2000, isClosable: true }
-                            // Show the URL so it can still be copied by hand.
-                            : { title: 'Could not copy the URL', description: url, status: 'error', duration: 8000, isClosable: true });
-                        }}
-                      />
-                    </Tooltip>
+                    <ShareLinkControls key={`${user?.id}-${activeFileId}`} fileId={activeFileId} />
                   )}
                   {!isPresentMode && (
                     <HStack spacing={0} className="notes-mode-switch">
@@ -1881,11 +1859,7 @@ export default function NotesPage({ params }) {
                 {!isPresentMode && !isRenderEdit && <div className="notes-editor-body">
                   <MarkdownToolbar
                     textareaRef={textareaRef}
-                    onChange={(val) => {
-                      setContent(val);
-                      clearTimeout(saveTimer.current);
-                      saveTimer.current = setTimeout(() => save(val), 2000);
-                    }}
+                    onChange={applySourceChange}
                     onOpenImageModal={() => setImageModalOpen(true)}
                     platform={gamepad}
                     iconGroups={iconGroups}
