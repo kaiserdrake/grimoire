@@ -1,27 +1,28 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Box, HStack, VStack, Text, Spinner, Button, useToast, Tooltip, Input } from '@chakra-ui/react';
-import { ArrowBackIcon, ArrowForwardIcon, ChevronDownIcon, ChevronUpIcon, AddIcon } from '@chakra-ui/icons';
+import { Box, HStack, VStack, Text, Button, useToast, Tooltip, Input } from '@chakra-ui/react';
+import {
+  FiArrowLeft, FiArrowRight, FiChevronDown, FiChevronUp, FiAward, FiStar,
+  FiBarChart2, FiCalendar, FiBookOpen, FiX, FiRepeat, FiArrowUp, FiArrowDown,
+} from 'react-icons/fi';
+import useChartViewport, { LABEL_WIDTH } from './useChartViewport';
+import EmptyState from '@/components/EmptyState';
+import Loading from '@/components/Loading';
+import { interactiveProps } from '@/utils/a11y.mjs';
+import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
-import GameDetailModal from '@/components/GameDetailModal';
+import { GameDetailModal } from '@/components/LazyModals';
 import RecentDrawer from '@/components/RecentDrawer';
 import { useAuth } from '@/context/AuthContext';
 import { useTabState } from '@/context/TabStateContext';
 import { api } from '@/utils/api';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
-import { SATISFACTION_SCALE } from '@/constants/playthroughs';
+import { SATISFACTION_SCALE, GANTT_STATUS_COLORS } from '@/constants/playthroughs';
 
-// ── Color by playthrough status ──────────────────────────────────────────────
-const STATUS_COLORS = {
-  playing:   { bg: '#B5D4F4', text: '#0C447C', border: '#6aaae8' },
-  completed: { bg: '#9FE1CB', text: '#085041', border: '#5bbfa3' },
-  pend:      { bg: '#FAC775', text: '#633806', border: '#e8a030' },
-  dropped:   { bg: '#D4D4D4', text: '#444444', border: '#9e9e9e' },
-};
-
+// ── Color by playthrough status (unified tokens) ─────────────────────────────
 function statusColor(status) {
-  return STATUS_COLORS[status] || STATUS_COLORS['pend'];
+  return GANTT_STATUS_COLORS[status] || GANTT_STATUS_COLORS.pend;
 }
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
@@ -156,57 +157,12 @@ function todayPosition(rangeStart, rangeEnd) {
 
 // ── Gantt Chart ───────────────────────────────────────────────────────────────
 const ROW_HEIGHT   = 40;
-const LABEL_WIDTH  = 160;
 const MIN_BAR_W    = 6;
-const CHART_BASE_PX = 900; // inner content width at zoom = 1
 
 // Hides the horizontal scrollbar on the gantt body (Firefox uses scrollbarWidth:'none' inline)
 const GANTT_BODY_STYLE = (
   <style>{`.gantt-body::-webkit-scrollbar { display: none; }`}</style>
 );
-
-// Shared zoom + horizontal-scroll controller so the Gantt and the Personal
-// Rating graph stay in lock-step. Any registered scroll container is kept at the
-// same scrollLeft, and `zoom` drives both charts' inner content width.
-function useChartViewport() {
-  const [zoom, setZoomState] = useState(1);
-  const zoomRef       = useRef(1);
-  const scrollersRef  = useRef(new Set());
-  const lastScrollRef = useRef(0);
-
-  const setZoom = useCallback((next) => {
-    const z = Math.max(0.3, Math.min(10, next));
-    zoomRef.current = z;
-    setZoomState(z);
-  }, []);
-
-  const registerScroller = useCallback((el) => {
-    if (!el) return;
-    scrollersRef.current.add(el);
-    if (Math.abs(el.scrollLeft - lastScrollRef.current) > 0.5) el.scrollLeft = lastScrollRef.current;
-  }, []);
-
-  const unregisterScroller = useCallback((el) => {
-    if (el) scrollersRef.current.delete(el);
-  }, []);
-
-  const setScrollLeft = useCallback((sl, except) => {
-    const v = Math.max(0, sl);
-    lastScrollRef.current = v;
-    scrollersRef.current.forEach((el) => {
-      if (el !== except && Math.abs(el.scrollLeft - v) > 0.5) el.scrollLeft = v;
-    });
-  }, []);
-
-  const reset = useCallback(() => {
-    zoomRef.current = 1;
-    setZoomState(1);
-    lastScrollRef.current = 0;
-    scrollersRef.current.forEach((el) => { el.scrollLeft = 0; });
-  }, []);
-
-  return { zoom, zoomRef, setZoom, registerScroller, unregisterScroller, setScrollLeft, reset };
-}
 
 function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, sortKey, sortDir, viewport }) {
   const today = new Date();
@@ -214,7 +170,7 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
   const { monthTicks, yearTicks, multiYear } = buildTicks(rangeStart, rangeEnd);
   const todayPct = todayPosition(rangeStart, rangeEnd);
 
-  const { zoom, zoomRef, setZoom, registerScroller, unregisterScroller, setScrollLeft } = viewport;
+  const { innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
 
   const headerRef  = useRef(null);
   const bodyRef    = useRef(null);
@@ -248,7 +204,6 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
     };
   }, [setScrollLeft]);
 
-  const innerWidth = Math.max(600, zoom * CHART_BASE_PX);
   const hasRows = rows.length > 0;
 
   // Register header + body with the shared viewport so scroll stays in sync.
@@ -261,43 +216,14 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
 
   const onScrollerScroll = (e) => setScrollLeft(e.currentTarget.scrollLeft, e.currentTarget);
 
-  // Cursor-aware zoom: the point under the cursor stays fixed
-  const handleWheel = useCallback((e) => {
-    e.preventDefault();
-    const factor   = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    const prevZoom = zoomRef.current;
-    const nextZoom = Math.max(0.3, Math.min(10, prevZoom * factor));
-
-    if (bodyRef.current) {
-      const rect         = bodyRef.current.getBoundingClientRect();
-      const scrollLeft   = bodyRef.current.scrollLeft;
-      // Cursor offset from the left edge of the bar area (excluding sticky label)
-      const barCursorX   = (e.clientX - rect.left) - LABEL_WIDTH;
-      const barContentX  = barCursorX + scrollLeft;
-      const scale        = nextZoom / prevZoom;
-      const newScrollLeft = barContentX * scale - barCursorX;
-
-      setZoom(nextZoom);
-      requestAnimationFrame(() => setScrollLeft(newScrollLeft));
-    } else {
-      setZoom(nextZoom);
-    }
-  }, [setZoom, setScrollLeft, zoomRef]);
-
-  // Attach wheel listener (non-passive so we can preventDefault)
-  useEffect(() => {
-    const el = outerRef.current;
-    if (!el) return;
-    el.addEventListener('wheel', handleWheel, { passive: false });
-    return () => el.removeEventListener('wheel', handleWheel);
-  }, [handleWheel]);
+  useEffect(() => attachWheel(outerRef.current, bodyRef.current), [attachWheel, hasRows]);
 
   if (rows.length === 0) {
     return (
-      <Box textAlign="center" py={16}>
-        <Text fontSize="2xl" mb={3}>🎮</Text>
-        <Text color="var(--color-text-muted)">No sessions in this period.</Text>
-      </Box>
+      <EmptyState
+        icon={<FiCalendar size={22} />}
+        title="No sessions in this period."
+      />
     );
   }
 
@@ -375,9 +301,7 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
                   background: 'var(--color-bg-surface)',
                   zIndex: 1,
                 }}
-                onClick={() => onGameClick(row)}
-                onMouseEnter={e => e.currentTarget.style.opacity = '0.7'}
-                onMouseLeave={e => e.currentTarget.style.opacity = '1'}
+                {...interactiveProps(() => onGameClick(row), { label: `Open ${row.game_title}` })}
               >
                 {row.game_title}
               </div>
@@ -408,7 +332,7 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
                   return (
                     <Tooltip key={bi} label={label} hasArrow placement="top" openDelay={200}>
                       <div
-                        onClick={() => onBarClick(bar.rawSession)}
+                        {...interactiveProps(() => onBarClick(bar.rawSession), { label: `${row.game_title}: ${label}` })}
                         style={{
                           position: 'absolute',
                           left: `${bar.left}%`,
@@ -427,8 +351,6 @@ function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, s
                             )`,
                           } : {}),
                         }}
-                        onMouseEnter={e => e.currentTarget.style.opacity = '0.75'}
-                        onMouseLeave={e => e.currentTarget.style.opacity = '1'}
                       />
                     </Tooltip>
                   );
@@ -625,15 +547,18 @@ function Top20List({ games, onOpenGame }) {
     : [];
 
   if (entries === null) {
-    return <Spinner size="xs" color="var(--color-accent)" />;
+    return <Loading compact size="xs" py={2} />;
   }
 
   return (
     <Box>
       <HStack mb={1.5} justify="space-between">
-        <Text fontSize="xs" fontWeight="700" color="var(--color-text-secondary)">
-          🏆 Top 20 Games of All Time
-        </Text>
+        <HStack spacing={1.5} color="var(--color-gold)">
+          <FiAward size={13} />
+          <Text fontSize="xs" fontWeight="700" color="var(--color-text-secondary)">
+            Top 20 Games of All Time
+          </Text>
+        </HStack>
         {entries.length < 20 && (
           <Button
             size="xs" variant="ghost" p={0} h="16px" minW="auto"
@@ -691,6 +616,7 @@ function Top20List({ games, onOpenGame }) {
                 >
                   <HStack spacing={2}>
                     <img
+                      loading="lazy" decoding="async"
                       src={coverSrc(g.cover_url?.replace('t_cover_big', 't_thumb'))}
                       alt=""
                       onError={fallbackToGenericCover}
@@ -725,8 +651,9 @@ function Top20List({ games, onOpenGame }) {
           >
             <Text
               fontSize="xs" fontWeight="700"
-              color={i < 3 ? 'var(--color-accent)' : 'var(--color-text-muted)'}
+              color={i < 3 ? 'var(--color-gold)' : 'var(--color-text-muted)'}
               w="20px" textAlign="right" flexShrink={0}
+              style={{ fontVariantNumeric: 'tabular-nums' }}
             >
               {i + 1}.
             </Text>
@@ -754,11 +681,10 @@ function Top20List({ games, onOpenGame }) {
                 color={entry ? 'var(--color-text-primary)' : 'var(--color-text-muted)'}
                 fontStyle={entry ? 'normal' : 'italic'}
                 cursor={entry ? 'pointer' : 'default'} noOfLines={1}
-                onClick={() => {
-                  if (!entry) return;
+                {...(entry ? interactiveProps(() => {
                   const match = games?.find(g => g.title === entry);
                   if (match && onOpenGame) onOpenGame(match.id);
-                }}
+                }, { label: `Open ${entry}` }) : {})}
                 onDoubleClick={() => { setEditingId(i); setDraft(entry); }}
                 _hover={{ color: entry ? 'var(--color-accent)' : undefined }}
                 title={entry ? 'Click to open · Double-click to rename' : undefined}
@@ -767,25 +693,31 @@ function Top20List({ games, onOpenGame }) {
               </Text>
             )}
 
-            <HStack spacing={0} flexShrink={0}>
+            <HStack spacing={0.5} flexShrink={0}>
               <Button
-                size="xs" variant="ghost" p={0} h="16px" minW="16px" fontSize="9px"
-                color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
+                className="top20-action-btn"
+                size="xs" variant="ghost" p={0} h="22px" minW="22px"
+                aria-label={`Move ${entry || 'item'} up`}
+                color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)', bg: 'var(--color-bg-hover)' }}
                 isDisabled={i === 0 || saving}
                 onClick={() => moveUp(i)}
-              >▲</Button>
+              ><FiChevronUp size={12} /></Button>
               <Button
-                size="xs" variant="ghost" p={0} h="16px" minW="16px" fontSize="9px"
-                color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
+                className="top20-action-btn"
+                size="xs" variant="ghost" p={0} h="22px" minW="22px"
+                aria-label={`Move ${entry || 'item'} down`}
+                color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)', bg: 'var(--color-bg-hover)' }}
                 isDisabled={i === entries.length - 1 || saving}
                 onClick={() => moveDown(i)}
-              >▼</Button>
+              ><FiChevronDown size={12} /></Button>
               <Button
-                size="xs" variant="ghost" p={0} h="16px" minW="16px" fontSize="9px"
-                color="var(--color-text-muted)" _hover={{ color: '#e53e3e' }}
+                className="top20-action-btn"
+                size="xs" variant="ghost" p={0} h="22px" minW="22px"
+                aria-label={`Remove ${entry || 'item'}`}
+                color="var(--color-text-muted)" _hover={{ color: 'var(--color-danger)', bg: 'var(--color-bg-hover)' }}
                 isDisabled={saving}
                 onClick={() => remove(i)}
-              >✕</Button>
+              ><FiX size={12} /></Button>
             </HStack>
           </HStack>
         ))}
@@ -860,11 +792,15 @@ function StatsPanel({ sessions, games, onOpenGame }) {
         cursor="pointer"
         bg="var(--color-bg-subtle)"
         _hover={{ bg: 'var(--color-bg-hover)' }}
-        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        {...interactiveProps(() => setOpen(v => !v))}
         userSelect="none"
       >
         <HStack spacing={3}>
-          <Text fontSize="xs" fontWeight="700" color="var(--color-text-primary)">📊 All-time Statistics</Text>
+          <HStack spacing={1.5} color="var(--color-accent)">
+            <FiBarChart2 size={13} />
+            <Text fontSize="xs" fontWeight="700" color="var(--color-text-primary)">All-time Statistics</Text>
+          </HStack>
           <HStack spacing={1.5}>
             <Text fontSize="xs" color="var(--color-text-muted)">{totalGames} games</Text>
             <Text fontSize="xs" color="var(--color-text-muted)">·</Text>
@@ -873,10 +809,9 @@ function StatsPanel({ sessions, games, onOpenGame }) {
             <Text fontSize="xs" color="var(--color-text-muted)">{totalPlaythroughs} playthroughs</Text>
           </HStack>
         </HStack>
-        {open
-          ? <ChevronUpIcon boxSize={3} color="var(--color-text-muted)" />
-          : <ChevronDownIcon boxSize={3} color="var(--color-text-muted)" />
-        }
+        <Box color="var(--color-text-muted)" display="inline-flex">
+          {open ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />}
+        </Box>
       </HStack>
 
       {/* ── Collapsible body ── */}
@@ -917,10 +852,10 @@ function StatsPanel({ sessions, games, onOpenGame }) {
                 gridTemplateColumns="1fr 1fr"
                 gap={3}
               >
-                <PieChart data={genreData}       title="🎭 Genres in Library" />
-                <PieChart data={playedGenreData} title="🎮 Genres Played" />
-                <PieChart data={platformData}    title="🖥️ Sessions per Platform" />
-                <PieChart data={gamesPerYearData} title="📅 Games Played per Year" />
+                <PieChart data={genreData}       title="Genres in Library" />
+                <PieChart data={playedGenreData} title="Genres Played" />
+                <PieChart data={platformData}    title="Sessions per Platform" />
+                <PieChart data={gamesPerYearData} title="Games Played per Year" />
               </Box>
             </Box>
 
@@ -1024,11 +959,15 @@ function RangeStatsPanel({ sessions, games, rangeStart, rangeEnd, title }) {
         cursor="pointer"
         bg="var(--color-bg-subtle)"
         _hover={{ bg: 'var(--color-bg-hover)' }}
-        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        {...interactiveProps(() => setOpen(v => !v))}
         userSelect="none"
       >
         <HStack spacing={3}>
-          <Text fontSize="xs" fontWeight="700" color="var(--color-text-primary)">📆 {title}</Text>
+          <HStack spacing={1.5} color="var(--color-accent)">
+            <FiCalendar size={13} />
+            <Text fontSize="xs" fontWeight="700" color="var(--color-text-primary)">{title}</Text>
+          </HStack>
           <HStack spacing={1.5}>
             <Text fontSize="xs" color="var(--color-text-muted)">{gamesPlayedCount} games</Text>
             <Text fontSize="xs" color="var(--color-text-muted)">·</Text>
@@ -1037,10 +976,9 @@ function RangeStatsPanel({ sessions, games, rangeStart, rangeEnd, title }) {
             <Text fontSize="xs" color="var(--color-text-muted)">{completedCount} completed</Text>
           </HStack>
         </HStack>
-        {open
-          ? <ChevronUpIcon boxSize={3} color="var(--color-text-muted)" />
-          : <ChevronDownIcon boxSize={3} color="var(--color-text-muted)" />
-        }
+        <Box color="var(--color-text-muted)" display="inline-flex">
+          {open ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />}
+        </Box>
       </HStack>
 
       {open && (
@@ -1060,10 +998,10 @@ function RangeStatsPanel({ sessions, games, rangeStart, rangeEnd, title }) {
         </HStack>
 
         <Box display="grid" gridTemplateColumns={{ base: '1fr 1fr', xl: '1fr 1fr 1fr 1fr' }} gap={4} mb={5}>
-          <PieChart data={gamesData}    title="🎮 Games Played" />
-          <PieChart data={genreData}    title="🎭 Genres Played" />
-          <PieChart data={platformData} title="🖥️ Platforms" />
-          <PieChart data={statusData}   title="📋 Status Breakdown" />
+          <PieChart data={gamesData}    title="Games Played" />
+          <PieChart data={genreData}    title="Genres Played" />
+          <PieChart data={platformData} title="Platforms" />
+          <PieChart data={statusData}   title="Status Breakdown" />
         </Box>
       </Box>
       )}
@@ -1152,12 +1090,11 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
   const dragRef   = useRef(null); // { ptId, gameId, startX, startY, moved }
   const [draggingId, setDraggingId] = useState(null);
 
-  const { zoom, zoomRef, setZoom, registerScroller, unregisterScroller, setScrollLeft } = viewport;
+  const { innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
 
   const totalDays = diffDays(rangeStart, rangeEnd) + 1;
   const { monthTicks, yearTicks, multiYear } = buildTicks(rangeStart, rangeEnd);
   const todayPct = todayPosition(rangeStart, rangeEnd);
-  const innerWidth = Math.max(600, zoom * CHART_BASE_PX);
 
   // One point per playthrough, anchored at its end date (latest session end;
   // ongoing sessions count as today), kept only if that anchor is in range.
@@ -1258,32 +1195,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
 
   const onScrollerScroll = (e) => setScrollLeft(e.currentTarget.scrollLeft, e.currentTarget);
 
-  // Cursor-aware wheel zoom, shared with the gantt via the viewport.
-  const handleWheel = useCallback((e) => {
-    e.preventDefault();
-    const factor   = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    const prevZoom = zoomRef.current;
-    const nextZoom = Math.max(0.3, Math.min(10, prevZoom * factor));
-    if (bodyRef.current) {
-      const rect         = bodyRef.current.getBoundingClientRect();
-      const scrollLeft   = bodyRef.current.scrollLeft;
-      const barCursorX   = (e.clientX - rect.left) - LABEL_WIDTH;
-      const barContentX  = barCursorX + scrollLeft;
-      const scale        = nextZoom / prevZoom;
-      const newScrollLeft = barContentX * scale - barCursorX;
-      setZoom(nextZoom);
-      requestAnimationFrame(() => setScrollLeft(newScrollLeft));
-    } else {
-      setZoom(nextZoom);
-    }
-  }, [setZoom, setScrollLeft, zoomRef]);
-
-  useEffect(() => {
-    const el = outerRef.current;
-    if (!el) return;
-    el.addEventListener('wheel', handleWheel, { passive: false });
-    return () => el.removeEventListener('wheel', handleWheel);
-  }, [handleWheel, hasPoints, open]);
+  useEffect(() => attachWheel(outerRef.current, bodyRef.current), [attachWheel, hasPoints, open]);
 
   const headerHeight = multiYear ? 36 : 18;
 
@@ -1296,26 +1208,26 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
         cursor="pointer"
         bg="var(--color-bg-subtle)"
         _hover={{ bg: 'var(--color-bg-hover)' }}
-        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        {...interactiveProps(() => setOpen(v => !v))}
         userSelect="none"
       >
         <HStack spacing={3}>
-          <Text fontSize="xs" fontWeight="700" color="var(--color-text-primary)">⭐ Personal Rating</Text>
+          <HStack spacing={1.5} color="var(--color-gold)">
+            <FiStar size={13} />
+            <Text fontSize="xs" fontWeight="700" color="var(--color-text-primary)">Personal Rating</Text>
+          </HStack>
           <Text fontSize="xs" color="var(--color-text-muted)">{points.length} playthroughs · drag a cover up/down to rate</Text>
         </HStack>
-        {open
-          ? <ChevronUpIcon boxSize={3} color="var(--color-text-muted)" />
-          : <ChevronDownIcon boxSize={3} color="var(--color-text-muted)" />
-        }
+        <Box color="var(--color-text-muted)" display="inline-flex">
+          {open ? <FiChevronUp size={13} /> : <FiChevronDown size={13} />}
+        </Box>
       </HStack>
 
       {open && (
         <Box px={3} py={3} bg="var(--color-bg-surface)">
           {points.length === 0 ? (
-            <Box textAlign="center" py={10}>
-              <Text fontSize="2xl" mb={2}>⭐</Text>
-              <Text color="var(--color-text-muted)" fontSize="sm">No playthroughs in this period.</Text>
-            </Box>
+            <EmptyState compact icon={<FiStar size={16} />} title="No playthroughs in this period." />
           ) : (
             <Box ref={outerRef} position="relative" border="1px solid var(--color-border-subtle)" borderRadius="6px" overflow="hidden">
               {RATING_BODY_STYLE}
@@ -1438,6 +1350,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
                             }}>
                               {thumb ? (
                                 <img
+                                  loading="lazy" decoding="async"
                                   src={thumb}
                                   alt=""
                                   draggable={false}
@@ -1572,10 +1485,12 @@ export default function CalendarPage() {
       <div className="page-container">
         <Box maxW="1100px" mx="auto">
 
-          {loading ? (
-            <Box display="flex" justifyContent="center" py={16}>
-              <Spinner color="var(--color-accent)" />
+          {!user ? (
+            <Box textAlign="center" py={16}>
+              <SignInPrompt>Please sign in to view the calendar.</SignInPrompt>
             </Box>
+          ) : loading ? (
+            <Loading py={16} />
           ) : (
             <>
               <StatsPanel sessions={sessions} games={games} onOpenGame={openGame} />
@@ -1609,14 +1524,11 @@ export default function CalendarPage() {
                     <HStack spacing={0.5} ml={1}>
                       <Tooltip label="Previous year" hasArrow placement="bottom" openDelay={400}>
                         <Button
-                          size="xs" variant="outline"
-                          borderColor="var(--color-border)"
-                          color="var(--color-text-secondary)"
-                          _hover={{ borderColor: 'var(--color-accent)', color: 'var(--color-accent)' }}
+                          size="xs" variant="secondary"
                           onClick={() => setStatsYear((y) => y - 1)}
                           aria-label="Previous year"
                         >
-                          <ArrowBackIcon boxSize={3} />
+                          <FiArrowLeft size={12} />
                         </Button>
                       </Tooltip>
                       <Text fontSize="xs" fontWeight="700" color="var(--color-text-primary)" minW="34px" textAlign="center">
@@ -1624,15 +1536,12 @@ export default function CalendarPage() {
                       </Text>
                       <Tooltip label="Next year" hasArrow placement="bottom" openDelay={400}>
                         <Button
-                          size="xs" variant="outline"
-                          borderColor="var(--color-border)"
-                          color="var(--color-text-secondary)"
-                          _hover={{ borderColor: 'var(--color-accent)', color: 'var(--color-accent)' }}
+                          size="xs" variant="secondary"
                           isDisabled={statsYear >= currentYear}
                           onClick={() => setStatsYear((y) => Math.min(currentYear, y + 1))}
                           aria-label="Next year"
                         >
-                          <ArrowForwardIcon boxSize={3} />
+                          <FiArrowRight size={12} />
                         </Button>
                       </Tooltip>
                     </HStack>
@@ -1641,26 +1550,30 @@ export default function CalendarPage() {
                   <Box w="1px" h="20px" bg="var(--color-border)" mx={1} flexShrink={0} />
                   <Tooltip label={`Sort by game release date (${ganttSortKey === 'date' ? ganttSortDir : 'asc'})`} hasArrow placement="bottom" openDelay={400}>
                     <Button
-                      size="xs" variant="outline"
-                      bg={ganttSortKey === 'date' ? 'var(--color-bg-subtle)' : 'transparent'}
+                      size="xs" variant="secondary"
+                      aria-label="Sort by game release date"
+                      bg={ganttSortKey === 'date' ? 'var(--color-accent-subtle)' : undefined}
                       color={ganttSortKey === 'date' ? 'var(--color-accent)' : 'var(--color-text-muted)'}
-                      borderColor={ganttSortKey === 'date' ? 'var(--color-accent)' : 'var(--color-border)'}
-                      _hover={{ borderColor: 'var(--color-accent)', color: 'var(--color-accent)' }}
+                      borderColor={ganttSortKey === 'date' ? 'var(--color-accent)' : undefined}
                       onClick={() => toggleGanttSort('date')}
+                      gap={1}
                     >
-                      📅 {ganttSortKey === 'date' ? (ganttSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                      <FiCalendar size={12} />
+                      {ganttSortKey === 'date' && (ganttSortDir === 'asc' ? <FiArrowUp size={11} /> : <FiArrowDown size={11} />)}
                     </Button>
                   </Tooltip>
                   <Tooltip label={`Sort by playthrough count (${ganttSortKey === 'playthrough' ? ganttSortDir : 'asc'})`} hasArrow placement="bottom" openDelay={400}>
                     <Button
-                      size="xs" variant="outline"
-                      bg={ganttSortKey === 'playthrough' ? 'var(--color-bg-subtle)' : 'transparent'}
+                      size="xs" variant="secondary"
+                      aria-label="Sort by playthrough count"
+                      bg={ganttSortKey === 'playthrough' ? 'var(--color-accent-subtle)' : undefined}
                       color={ganttSortKey === 'playthrough' ? 'var(--color-accent)' : 'var(--color-text-muted)'}
-                      borderColor={ganttSortKey === 'playthrough' ? 'var(--color-accent)' : 'var(--color-border)'}
-                      _hover={{ borderColor: 'var(--color-accent)', color: 'var(--color-accent)' }}
+                      borderColor={ganttSortKey === 'playthrough' ? 'var(--color-accent)' : undefined}
                       onClick={() => toggleGanttSort('playthrough')}
+                      gap={1}
                     >
-                      🔁 {ganttSortKey === 'playthrough' ? (ganttSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                      <FiRepeat size={12} />
+                      {ganttSortKey === 'playthrough' && (ganttSortDir === 'asc' ? <FiArrowUp size={11} /> : <FiArrowDown size={11} />)}
                     </Button>
                   </Tooltip>
                 </HStack>
@@ -1677,7 +1590,7 @@ export default function CalendarPage() {
 
               {/* ── Status legend ── */}
               <HStack mb={4} spacing={3} flexWrap="wrap">
-                {Object.entries(STATUS_COLORS).map(([status, col]) => (
+                {Object.entries(GANTT_STATUS_COLORS).map(([status, col]) => (
                   <HStack key={status} spacing={1.5}>
                     <Box w="10px" h="10px" borderRadius="2px" bg={col.bg} border={`1px solid ${col.border}`} flexShrink={0} />
                     <Text fontSize="xs" color="var(--color-text-muted)" textTransform="capitalize">

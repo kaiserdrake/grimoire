@@ -1,25 +1,32 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Flex, HStack, VStack, Text, Button, Spinner, useToast, IconButton,
+  Flex, HStack, VStack, Text, Button, useToast, IconButton,
   Box, Input, Popover, PopoverTrigger, PopoverContent,
   PopoverBody, FormControl, FormLabel, Textarea,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, ModalFooter, Tabs, TabList, Tab, TabPanels, TabPanel,
   Tooltip, Menu, MenuButton, MenuList, MenuItem,
 } from '@chakra-ui/react';
-import { ChevronDownIcon, ChevronRightIcon } from '@chakra-ui/icons';
-import { FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiImage, FiList, FiMaximize, FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar, FiLock, FiUnlock, FiFilter, FiHelpCircle, FiLayers, FiMoreHorizontal } from 'react-icons/fi';
-import { TbMapPin, TbRoute } from 'react-icons/tb';
+import {
+  FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiImage, FiList, FiMaximize,
+  FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar,
+  FiLock, FiUnlock, FiFilter, FiHelpCircle, FiLayers, FiMoreHorizontal,
+  FiChevronDown, FiChevronRight, FiMapPin, FiNavigation,
+} from 'react-icons/fi';
+import Loading from '@/components/Loading';
+import { interactiveProps } from '@/utils/a11y.mjs';
+import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
 import { useAuth } from '@/context/AuthContext';
 import { useLastVisited } from '@/context/LastVisitedContext';
 import { useTabState } from '@/context/TabStateContext';
-import GameDetailModal from '@/components/GameDetailModal';
+import { loadMapData } from '@/utils/gameFiles.mjs';
+import HoldToDelete from '@/components/HoldToDelete';
+import { GameDetailModal, CameraCapture } from '@/components/LazyModals';
 import RecentDrawer from '@/components/RecentDrawer';
 import GameTabBar from '@/components/GameTabBar';
-import CameraCapture from '@/components/CameraCapture';
 import SidebarSortControl, { useSidebarSort } from '@/components/SidebarSortControl';
 import dynamic from 'next/dynamic';
 import MapLegend, { MapLegendDrawer } from '@/components/map/MapLegend';
@@ -70,7 +77,7 @@ const MapCanvas = dynamic(() => import('@/components/map/MapCanvas'), {
   ssr: false,
   loading: () => (
     <Flex justify="center" align="center" height="100%">
-      <Spinner style={{ color: 'var(--color-accent)' }} />
+      <Loading />
     </Flex>
   ),
 });
@@ -120,89 +127,6 @@ function MarkerToggle({ label, hint, on, onToggle }) {
         {hint}
       </Text>
     </Box>
-  );
-}
-
-// ── Hold-to-delete ────────────────────────────────────────────────────────────
-const HOLD_DURATION = 1800;
-
-function HoldToDelete({ onDelete, inMap = false }) {
-  const [progress, setProgress] = useState(0);
-  const [holding,  setHolding]  = useState(false);
-  const startRef = useRef(null);
-  const rafRef   = useRef(null);
-  const firedRef = useRef(false);
-
-  const tick = useCallback(() => {
-    if (!startRef.current) return;
-    const p = Math.min((Date.now() - startRef.current) / HOLD_DURATION, 1);
-    setProgress(p);
-    if (p < 1) { rafRef.current = requestAnimationFrame(tick); }
-    else if (!firedRef.current) { firedRef.current = true; onDelete(); reset(); }
-  }, [onDelete]);
-
-  const reset = () => {
-    cancelAnimationFrame(rafRef.current);
-    startRef.current = null;
-    firedRef.current = false;
-    setProgress(0);
-    setHolding(false);
-  };
-
-  const start = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    startRef.current = Date.now();
-    firedRef.current = false;
-    setHolding(true);
-    rafRef.current = requestAnimationFrame(tick);
-  };
-
-  const stop = (e) => {
-    e.stopPropagation();
-    if (!firedRef.current) reset();
-  };
-
-  const radius = 10;
-  const svgSize = radius * 2 + 4;
-  const circumference = 2 * Math.PI * radius;
-
-  return (
-    <Tooltip label="Hold to delete" hasArrow placement="top" openDelay={400}>
-    <Box as="button"
-        display="inline-flex" alignItems="center" justifyContent="center"
-        borderRadius={inMap ? '4px' : 'md'}
-        border="none"
-        cursor="pointer"
-        background="transparent"
-        style={inMap
-          ? { width: '22px', height: '22px', padding: 2, transition: 'color 0.15s, background 0.15s' }
-          : { padding: 2, transition: 'color 0.15s' }}
-        color={holding
-          ? (inMap ? 'rgba(255,120,120,0.9)' : 'var(--color-danger)')
-          : (inMap ? 'rgba(255,255,255,0.45)' : 'var(--color-text-muted)')}
-        onMouseDown={start} onMouseUp={stop} onMouseLeave={stop}
-        onTouchStart={start} onTouchEnd={stop}
-      >
-        <svg width={svgSize} height={svgSize} style={{ overflow: 'visible' }}>
-          <circle cx={svgSize/2} cy={svgSize/2} r={radius}
-            fill="none" stroke="var(--color-border)" strokeWidth="2" />
-          {holding && (
-            <circle cx={svgSize/2} cy={svgSize/2} r={radius}
-              fill="none" stroke="var(--color-danger)" strokeWidth="2"
-              strokeDasharray={circumference}
-              strokeDashoffset={circumference * (1 - progress)}
-              strokeLinecap="round"
-              transform={`rotate(-90 ${svgSize/2} ${svgSize/2})`}
-            />
-          )}
-          <FiTrash2
-            x={svgSize/2 - 6} y={svgSize/2 - 6}
-            width={12} height={12}
-          />
-        </svg>
-      </Box>
-    </Tooltip>
   );
 }
 
@@ -315,12 +239,8 @@ function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, catego
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="sm" isCentered closeOnEsc closeOnOverlayClick={false}>
-      <ModalOverlay style={{ background: 'rgba(0,0,0,0.5)' }} />
-      <ModalContent style={{
-        background: 'var(--color-bg-surface)',
-        border: '1px solid var(--color-border)',
-        color: 'var(--color-text-primary)',
-      }}>
+      <ModalOverlay />
+      <ModalContent>
         <ModalHeader fontSize="sm" pb={2}>{isEdit ? 'Edit Pin' : 'Add Pin'}</ModalHeader>
         <ModalCloseButton />
         <ModalBody>
@@ -445,7 +365,7 @@ function PinModal({ isOpen, onClose, onSave, onDelete, pin, defaultLabel, catego
           </Button>
           <Button size="sm" isLoading={saving} isDisabled={!label.trim()}
             onClick={handleSave}
-            style={{ background: 'var(--color-accent)', color: 'white' }}>
+            style={{ background: 'var(--color-accent)', color: 'var(--color-accent-text)' }}>
             {isEdit ? 'Save' : 'Add Pin'}
           </Button>
         </ModalFooter>
@@ -497,11 +417,12 @@ function Sidebar({
               {/* Playthrough folder row */}
               <div
                 className="notes-sidebar-folder"
-                onClick={() => togglePt(pt.id)}
+                aria-expanded={ptOpen}
+                {...interactiveProps(() => togglePt(pt.id))}
               >
                 {ptOpen
-                  ? <ChevronDownIcon  boxSize={3} style={{ flexShrink: 0 }} />
-                  : <ChevronRightIcon boxSize={3} style={{ flexShrink: 0 }} />}
+                  ? <FiChevronDown  size={12} style={{ flexShrink: 0 }} />
+                  : <FiChevronRight size={12} style={{ flexShrink: 0 }} />}
                 <FiFolder size={12} style={{
                   flexShrink: 0,
                   color: ptOpen ? 'var(--color-accent)' : 'var(--color-text-muted)',
@@ -551,19 +472,26 @@ function Sidebar({
                           <div
                             className={`notes-sidebar-file${isActive ? ' active' : ''}`}
                             style={{ paddingLeft: isFloor ? '2.8rem' : '1.8rem' }}
-                            onClick={() => { onSelectMap(pt.id, map); }}
+                            {...interactiveProps(() => { onSelectMap(pt.id, map); })}
                           >
                             {/* Expand/collapse pins toggle */}
                             <Box
-                              as="span"
+                              as="button"
+                              type="button"
+                              aria-label={mapOpen ? `Collapse pins for ${map.name}` : `Expand pins for ${map.name}`}
+                              aria-expanded={mapOpen}
                               display="inline-flex"
                               alignItems="center"
+                              bg="transparent"
+                              border="none"
+                              p={0}
+                              color="inherit"
                               onClick={e => { e.stopPropagation(); toggleMap(map.id); }}
                               style={{ flexShrink: 0, cursor: 'pointer' }}
                             >
                               {mapOpen
-                                ? <ChevronDownIcon  boxSize={3} />
-                                : <ChevronRightIcon boxSize={3} />}
+                                ? <FiChevronDown  size={12} />
+                                : <FiChevronRight size={12} />}
                             </Box>
                             {isFloor ? <FiLayers size={11} style={{ flexShrink: 0 }} /> : <FiMap size={11} style={{ flexShrink: 0 }} />}
                             <Text fontSize="11px" noOfLines={1} flex={1}>
@@ -627,7 +555,7 @@ function Sidebar({
                               key={pin.id}
                               className={`notes-sidebar-file${pin.id === activePinId ? ' active' : ''}`}
                               style={{ paddingLeft: isFloor ? '3.8rem' : '3rem' }}
-                              onClick={() => onSelectPin(pin.id, pt.id, map)}
+                              {...interactiveProps(() => onSelectPin(pin.id, pt.id, map))}
                             >
                               <Box
                                 w="8px" h="8px" borderRadius="full" flexShrink={0}
@@ -677,11 +605,7 @@ function RenameMapModal({ map, onClose, onConfirm }) {
   return (
     <Modal isOpen={!!map} onClose={onClose} size="sm" isCentered>
       <ModalOverlay />
-      <ModalContent style={{
-        background: 'var(--color-bg-surface)',
-        border: '1px solid var(--color-border)',
-        color: 'var(--color-text-primary)',
-      }}>
+      <ModalContent>
         <ModalHeader fontSize="sm">Rename map</ModalHeader>
         <ModalCloseButton />
         <ModalBody>
@@ -694,8 +618,7 @@ function RenameMapModal({ map, onClose, onConfirm }) {
         </ModalBody>
         <ModalFooter gap={2}>
           <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button size="sm" isLoading={busy} isDisabled={!canSave} onClick={save}
-            style={{ background: 'var(--color-accent)', color: 'white' }}>
+          <Button size="sm" variant="primary" isLoading={busy} isDisabled={!canSave} onClick={save}>
             Save
           </Button>
         </ModalFooter>
@@ -723,17 +646,13 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
     api.attachments.list(gameId, 'maps').then(setAttachments).catch(() => {});
   }, [isOpen, gameId]);
 
-  const hasImage  = file || urlInput.trim() || selectedAtt;
+  const hasImage  = tab === 0 ? selectedAtt : tab === 2 ? urlInput.trim() : file;
   const canSubmit = isUpdate ? hasImage : (name.trim() && hasImage);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" isCentered>
       <ModalOverlay />
-      <ModalContent style={{
-        background: 'var(--color-bg-surface)',
-        border: '1px solid var(--color-border)',
-        color: 'var(--color-text-primary)',
-      }}>
+      <ModalContent>
         <ModalHeader fontSize="sm">{isUpdate ? 'Update Map Image' : (title ?? 'Add Map')}</ModalHeader>
         <ModalCloseButton />
         <ModalBody>
@@ -753,7 +672,7 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
               </FormControl>
             )}
 
-            <Tabs index={tab} onChange={setTab} size="sm" variant="enclosed">
+            <Tabs index={tab} onChange={next => { setFile(null); setTab(next); }} size="sm" variant="enclosed">
               <TabList mb={3}>
                 <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
                   _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
@@ -843,7 +762,7 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
 
                 {/* Camera tab */}
                 <TabPanel p={0} pt={3}>
-                  <CameraCapture active={isOpen && tab === 3} onCapture={setFile} />
+                  {isOpen && tab === 3 && <CameraCapture active onCapture={setFile} />}
                 </TabPanel>
               </TabPanels>
             </Tabs>
@@ -863,7 +782,7 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
                 file: (tab === 1 || tab === 3) ? file : null,
                 url: tab === 2 ? urlInput.trim() : null,
               })}
-              style={{ background: 'var(--color-accent)', color: 'white', border: 'none' }}
+              style={{ background: 'var(--color-accent)', color: 'var(--color-accent-text)', border: 'none' }}
             >
               {isUpdate ? 'Update Image' : (tab === 0 ? 'Use Image' : 'Upload')}
             </Button>
@@ -1106,45 +1025,16 @@ export default function MapPage({ params }) {
   // ── Load all playthroughs + their maps ─────────────────────────────────────
   useEffect(() => {
     if (!user) return;
+    let cancelled = false;
     const load = async () => {
       try {
-        const [g, pts] = await Promise.all([
-          api.games.get(id),
-          api.playthroughs.list(id),
-        ]);
-        setGame(g);
+        const { game, pts, byPt, categories, allMaps, pinsObj } = await loadMapData(api, id, initialPtId);
+        if (cancelled) return;
+        setGame(game);
         setPlaythroughs(pts);
-
-        // Pin types: a failure leaves [] (all pins Uncategorised) and keeps the hidden set unmigrated.
-        try {
-          setCategories(await api.mapCategories.list(id));
-          setCategoriesState('ok');
-        } catch {
-          setCategories([]);
-          setCategoriesState('failed');
-        }
-
-        const mapLists = await Promise.all(pts.map(pt => api.maps.list(pt.id)));
-        const byPt = {};
-        pts.forEach((pt, i) => { byPt[pt.id] = mapLists[i]; });
+        setCategories(categories ?? []);
+        setCategoriesState(categories ? 'ok' : 'failed');
         setMapsByPt(byPt);
-
-        const allMaps    = Object.values(byPt).flat();
-
-        // Eager-load pins for every map so the sidebar tree and the per-game
-        // pin statistics are accurate without waiting for each map to be opened.
-        // One request for the whole game. A 404 means a backend that predates it:
-        // fall back to one call per map.
-        const allMapIds = allMaps.map(m => m.id);
-        let pinsObj;
-        try {
-          pinsObj = groupPinsByMap(await api.pins.listForGame(id), allMapIds);
-        } catch (err) {
-          if (err?.status !== 404) throw err;
-          const pinLists = await Promise.all(allMaps.map(m => api.pins.list(m.id).catch(() => [])));
-          pinsObj = {};
-          allMaps.forEach((m, i) => { pinsObj[m.id] = pinLists[i]; });
-        }
         setPinsByMap(pinsObj);
 
         const ptOf = (mapId) => Object.keys(byPt).find((ptId) =>
@@ -1164,7 +1054,7 @@ export default function MapPage({ params }) {
         if (linkedMap) {
           if (url.cam) initialCamRef.current = { mapId: linkedMap.id, cam: url.cam };
           const linkedPinId = (pinsObj[linkedMap.id] || []).some(p => p.id === url.pinId) ? url.pinId : null;
-          await selectMap(ptOf(linkedMap.id), linkedMap, byPt);
+          await selectMap(ptOf(linkedMap.id), linkedMap, { loadedPins: pinsObj });
           if (linkedPinId != null) { setActivePinId(linkedPinId); setOpenPinId(linkedPinId); }
         } else if (restoredMap) {
           setActivePtId(ptOf(restoredMap.id));
@@ -1173,16 +1063,17 @@ export default function MapPage({ params }) {
           if (initialPt) {
             // Open whichever map the sidebar will show first under the current sort.
             const firstMap = sortMaps(buildMapTree(byPt[initialPt.id] || []), n => n.map.name, n => regionDate(n))[0]?.map;
-            if (firstMap) await selectMap(initialPt.id, firstMap, byPt);
+            if (firstMap) await selectMap(initialPt.id, firstMap, { loadedPins: pinsObj });
           }
         }
       } catch (err) {
-        toast({ title: 'Failed to load', description: err.message, status: 'error', duration: 4000 });
+        if (!cancelled) toast({ title: 'Failed to load', description: err.message, status: 'error', duration: 4000 });
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     load();
+    return () => { cancelled = true; };
   }, [id, user]);
 
   // The canvas needs the real image URL up front: a relative one would 404 against
@@ -1254,7 +1145,7 @@ export default function MapPage({ params }) {
   // ── Select a map — loads its pins ──────────────────────────────────────────
   // `keepTool` (floor switches) keeps the pin tool on; the path tool always resets,
   // since waypoints belong to one map.
-  const selectMap = async (ptId, map, currentMapsByPt = mapsByPt, { keepTool = false } = {}) => {
+  const selectMap = async (ptId, map, { keepTool = false, loadedPins = pinsByMap } = {}) => {
     setActiveMap(map);
     setActivePtId(ptId);
     setActivePinId(null);
@@ -1264,7 +1155,7 @@ export default function MapPage({ params }) {
     setShowPinModal(false);
     setPathWaypoints([]);
 
-    if (!pinsByMap[map.id]) {
+    if (!loadedPins[map.id]) {
       try {
         const pinsData = await api.pins.list(map.id);
         setPinsByMap(prev => ({ ...prev, [map.id]: pinsData }));
@@ -1282,7 +1173,7 @@ export default function MapPage({ params }) {
     const c = camApi?.centerPercent();
     const size = camApi?.imageSize;
     if (c && size) initialCamRef.current = { mapId: target.id, cam: { ...c, fromSize: size } };
-    selectMap(activePtId, target, mapsByPt, { keepTool: true });
+    selectMap(activePtId, target, { keepTool: true });
     return true;
   };
   const switchFloor = (dir) => {
@@ -1467,7 +1358,7 @@ export default function MapPage({ params }) {
         const former = deleted?.parent_map_id != null ? left.find(m => m.id === deleted.parent_map_id) : null;
         const first = former ?? sortMaps(buildMapTree(left), n => n.map.name, n => regionDate(n))[0]?.map;
         if (first) {
-          await selectMap(ptId, first, nextByPt);
+          await selectMap(ptId, first);
         } else {
           setActiveMap(null);
           setActivePtId(null);
@@ -1877,7 +1768,7 @@ export default function MapPage({ params }) {
     <>
       <Navbar />
       <div className="page-container" style={{ textAlign: 'center', paddingTop: '4rem' }}>
-        <Text style={{ color: 'var(--color-text-muted)' }}>Please sign in to view maps.</Text>
+        <SignInPrompt>Please sign in to view maps.</SignInPrompt>
       </div>
     </>
   );
@@ -2104,8 +1995,8 @@ export default function MapPage({ params }) {
 
             {/* MAPS section — playthrough → map tree */}
             <div className={`map-sidebar-section${mapsOpen ? ' open' : ''}`}>
-              <button className="map-sidebar-section-header" onClick={() => setMapsOpen(o => !o)}>
-                {mapsOpen ? <ChevronDownIcon boxSize={3} /> : <ChevronRightIcon boxSize={3} />}
+              <button type="button" className="map-sidebar-section-header" onClick={() => setMapsOpen(o => !o)}>
+                {mapsOpen ? <FiChevronDown size={12} /> : <FiChevronRight size={12} />}
                 <FiFolder size={12} />
                 <span>Maps</span>
               </button>
@@ -2140,8 +2031,8 @@ export default function MapPage({ params }) {
                 same legend opens from the "Filters" button instead. */}
             {!isMobile && (
               <div className={`map-sidebar-section${legendOpen ? ' open' : ''}`}>
-                <button className="map-sidebar-section-header" onClick={() => setLegendOpen(o => !o)}>
-                  {legendOpen ? <ChevronDownIcon boxSize={3} /> : <ChevronRightIcon boxSize={3} />}
+                <button type="button" className="map-sidebar-section-header" onClick={() => setLegendOpen(o => !o)}>
+                  {legendOpen ? <FiChevronDown size={12} /> : <FiChevronRight size={12} />}
                   <FiList size={12} />
                   <span>Legend</span>
                 </button>
@@ -2159,7 +2050,7 @@ export default function MapPage({ params }) {
         <div className="notes-editor-area">
           {loading ? (
             <Flex justify="center" align="center" height="100%">
-              <Spinner style={{ color: 'var(--color-accent)' }} />
+              <Loading />
             </Flex>
           ) : (
             <>
@@ -2185,7 +2076,7 @@ export default function MapPage({ params }) {
                       {!isLocked && (<>
                       <Tooltip label={toolMode === 'pin' ? 'Cancel Pin' : 'Add Pin'} hasArrow placement="bottom" openDelay={300}>
                         <IconButton
-                          icon={<TbMapPin size={15} />}
+                          icon={<FiMapPin size={14} />}
                           size="xs"
                           aria-label="Add Pin"
                           onClick={() => toggleTool('pin')}
@@ -2198,7 +2089,7 @@ export default function MapPage({ params }) {
                       </Tooltip>
                       <Tooltip label={toolMode === 'path' ? 'Finish Path' : 'Create Path'} hasArrow placement="bottom" openDelay={300}>
                         <IconButton
-                          icon={<TbRoute size={15} />}
+                          icon={<FiNavigation size={14} />}
                           size="xs"
                           aria-label="Create Path"
                           onClick={() => toggleTool('path')}
@@ -2622,7 +2513,7 @@ export default function MapPage({ params }) {
         </div>
       </div>
 
-      {game && (
+      {game && gameModalOpen && (
         <GameDetailModal
           game={game}
           isOpen={gameModalOpen}

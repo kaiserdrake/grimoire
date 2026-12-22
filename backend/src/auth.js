@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { currentSession } from './sessionPolicy.js';
 import jwt from 'jsonwebtoken';
 import { query } from './db.js';
 
@@ -53,6 +54,30 @@ export const resolveBearer = async (req) => {
   };
 };
 
+export function issueSession(res, user) {
+  const token = jwt.sign({ id: user.id, version: user.session_version }, process.env.JWT_SECRET, { expiresIn: '84h' });
+  res.cookie('token', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: 84 * 60 * 60 * 1000,
+  });
+}
+
+export async function sessionUser(req) {
+  if (!req.cookies?.token) return null;
+  let claims;
+  try {
+    claims = jwt.verify(req.cookies.token, process.env.JWT_SECRET);
+  } catch {
+    return null;
+  }
+  const { rows } = await query('SELECT id, name, email, role, session_version FROM users WHERE id=$1', [claims.id]);
+  if (!currentSession(claims, rows[0])) return null;
+  const { id, name, email, role } = rows[0];
+  return { id, name, email, role };
+}
+
 export const isAuthenticated = async (req, res, next) => {
   try {
     const result = await resolveBearer(req);
@@ -66,12 +91,9 @@ export const isAuthenticated = async (req, res, next) => {
     if (!token) {
       return res.status(401).json({ message: 'Authentication required.' });
     }
-    try {
-      req.user = jwt.verify(token, process.env.JWT_SECRET);
-      req.auth = { type: 'session' };
-    } catch {
-      return res.status(401).json({ message: 'Invalid or expired token.' });
-    }
+    req.user = await sessionUser(req);
+    if (!req.user) return res.status(401).json({ message: 'Invalid or expired token.' });
+    req.auth = { type: 'session' };
     next();
   } catch (err) {
     console.error('auth error:', err.message);

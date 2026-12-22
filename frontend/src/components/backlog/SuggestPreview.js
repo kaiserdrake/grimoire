@@ -5,9 +5,9 @@ import { Box, Flex, HStack, Text, SimpleGrid, Tooltip, useBreakpointValue } from
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 
 const badgeFor = (delta) => {
-  if (delta === null) return { text: 'new', color: '#4a90d9' };
-  if (delta > 0) return { text: `▲${delta}`, color: '#4caf82' };
-  if (delta < 0) return { text: `▼${-delta}`, color: '#e05555' };
+  if (delta === null) return { text: 'new', color: 'var(--color-accent)' };
+  if (delta > 0) return { text: `▲${delta}`, color: 'var(--color-success)' };
+  if (delta < 0) return { text: `▼${-delta}`, color: 'var(--color-danger)' };
   return { text: '=', color: 'var(--color-text-muted)' };
 };
 
@@ -17,7 +17,7 @@ const Row = ({ game, rank, badge, was, reasons, hover, onHover }) => {
     <Flex
       align="center" h="40px" px={2} gap={2}
       border={`1px solid ${highlighted ? 'var(--color-accent)' : 'var(--color-border)'}`}
-      bg={highlighted ? 'var(--color-accent-subtle)' : 'var(--color-bg)'}
+      bg={highlighted ? 'var(--color-accent-subtle)' : 'var(--color-bg-surface)'}
       borderRadius="6px"
       tabIndex={0}
       onMouseEnter={() => onHover(game.id)}
@@ -27,7 +27,7 @@ const Row = ({ game, rank, badge, was, reasons, hover, onHover }) => {
     >
       <Text fontSize="11px" fontWeight="700" color="var(--color-text-muted)" w="22px" textAlign="right" flexShrink={0}>{rank}</Text>
       <Box
-        as="img" src={coverSrc(game.cover_url)} alt="" onError={fallbackToGenericCover}
+        as="img" loading="lazy" decoding="async" src={coverSrc(game.cover_url)} alt="" onError={fallbackToGenericCover}
         w="22px" h="30px" borderRadius="3px" flexShrink={0} objectFit="cover"
       />
       <Text fontSize="12px" fontWeight="600" color="var(--color-text-primary)" noOfLines={1} flex={1} minW={0}>

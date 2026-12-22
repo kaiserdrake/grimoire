@@ -34,48 +34,20 @@
 // data:, vbscript:, ...) is dropped. Links open in a new tab with
 // rel="noopener noreferrer".
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   Box, Flex, Text, Button, Textarea, Tooltip, IconButton,
   Menu, MenuButton, MenuList, MenuItem, Portal,
   Drawer, DrawerOverlay, DrawerContent, DrawerBody, DrawerCloseButton,
 } from '@chakra-ui/react';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { FiCheck, FiLink, FiEdit2, FiTrash2, FiMoreVertical } from 'react-icons/fi';
+import dynamic from 'next/dynamic';
+import { FiCheck, FiLink, FiEdit2, FiMoreVertical } from 'react-icons/fi';
 import { keyframes } from '@emotion/react';
 import { parsePinStyle, pinTypeLabel } from '@/constants/pins';
+import HoldToDelete from '../HoldToDelete';
 import CategoryIcon from './CategoryIcon';
 
-// ── Safe markdown ────────────────────────────────────────────────────────────
-const SAFE_SCHEME = /^(https?|mailto):/i;
-const ANY_SCHEME  = /^[a-z][a-z0-9+.-]*:/i;
-
-// Exported for tests. Returns '' for anything that isn't http(s), mailto or a
-// relative URL.
-export function safeUrl(url) {
-  // Browsers ignore control characters and spaces inside a scheme ("java\tscript:"),
-  // so drop them before checking.
-  const out = defaultUrlTransform(String(url ?? ''));
-  const cleaned = Array.from(out)
-    .filter((ch) => { const c = ch.charCodeAt(0); return c > 0x20 && c !== 0x7f; })
-    .join('');
-  if (!cleaned) return '';
-  if (ANY_SCHEME.test(cleaned) && !SAFE_SCHEME.test(cleaned)) return '';
-  return out;
-}
-
-const markdownComponents = {
-  a: ({ node, href, children, ...props }) => (href
-    ? <a {...props} href={href} target="_blank" rel="noopener noreferrer"
-        onClick={(e) => e.stopPropagation()}>{children}</a>
-    : <span>{children}</span>),
-  img: ({ node, src, alt, ...props }) => (src
-    // User content from arbitrary URLs: next/image can't optimise it.
-    // eslint-disable-next-line @next/next/no-img-element
-    ? <img {...props} src={src} alt={alt || ''} loading="lazy" referrerPolicy="no-referrer" />
-    : null),
-};
+const PinMarkdown = dynamic(() => import('./PinMarkdown'));
 
 const markdownSx = {
   fontSize: '0.8rem',
@@ -95,66 +67,6 @@ const markdownSx = {
   img: { maxW: '100%', borderRadius: '4px' },
   'h1, h2, h3, h4, h5, h6': { fontWeight: 600, fontSize: '0.9rem', mb: '0.3em', color: 'var(--color-text-primary)' },
 };
-
-// ── Hold-to-delete (same timing as the page's HoldToDelete) ───────────────────
-const HOLD_DURATION = 1800;
-
-function HoldDeleteButton({ onDelete }) {
-  const [progress, setProgress] = useState(0);
-  const startRef = useRef(null);
-  const rafRef   = useRef(null);
-  const firedRef = useRef(false);
-
-  const reset = useCallback(() => {
-    cancelAnimationFrame(rafRef.current);
-    startRef.current = null;
-    setProgress(0);
-  }, []);
-
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
-
-  const tick = useCallback(() => {
-    if (!startRef.current) return;
-    const p = Math.min((Date.now() - startRef.current) / HOLD_DURATION, 1);
-    setProgress(p);
-    if (p < 1) { rafRef.current = requestAnimationFrame(tick); }
-    else if (!firedRef.current) { firedRef.current = true; reset(); onDelete(); }
-  }, [onDelete, reset]);
-
-  const start = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    startRef.current = Date.now();
-    firedRef.current = false;
-    rafRef.current = requestAnimationFrame(tick);
-  };
-  const stop = (e) => {
-    e.stopPropagation();
-    if (!firedRef.current) reset();
-  };
-
-  const holding = progress > 0;
-  return (
-    <Tooltip label="Hold to delete" hasArrow placement="top" openDelay={400}>
-      <Button
-        size="sm" variant="ghost" flex="1" position="relative" overflow="hidden"
-        aria-label="Hold to delete pin"
-        color={holding ? 'var(--color-danger)' : 'var(--color-text-muted)'}
-        _hover={{ bg: 'var(--color-bg-hover)', color: 'var(--color-danger)' }}
-        onMouseDown={start} onMouseUp={stop} onMouseLeave={stop}
-        onTouchStart={start} onTouchEnd={stop} onTouchCancel={stop}
-        onClick={(e) => e.stopPropagation()}
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        <Box
-          position="absolute" left={0} bottom={0} h="2px"
-          bg="var(--color-danger)" w={`${progress * 100}%`} pointerEvents="none"
-        />
-        <FiTrash2 />
-      </Button>
-    </Tooltip>
-  );
-}
 
 // ── Found toggle ──────────────────────────────────────────────────────────────
 // Marking found: the check pops in, a ring pulses out, the button fills with the
@@ -291,9 +203,7 @@ export function PinPopupContent({
         />
       ) : note ? (
         <Box className="pin-note" sx={markdownSx} maxH="40vh" overflowY="auto">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} urlTransform={safeUrl}>
-            {note}
-          </ReactMarkdown>
+          <PinMarkdown note={note} />
         </Box>
       ) : (
         !isLocked && (
@@ -324,7 +234,7 @@ export function PinPopupContent({
                 color="var(--color-text-muted)" _hover={{ bg: 'var(--color-bg-hover)', color: 'var(--color-text-primary)' }}
                 onClick={() => onEdit?.(pin)} />
             </Tooltip>
-            <HoldDeleteButton onDelete={() => onDelete?.(pin)} />
+            <HoldToDelete pin onDelete={() => onDelete?.(pin)} />
             {/* More: rarely used, per-type settings (unlocked only) */}
             <Menu isLazy placement="top-end">
               <MenuButton as={IconButton} size="sm" variant="ghost" flex="1" icon={<FiMoreVertical />}

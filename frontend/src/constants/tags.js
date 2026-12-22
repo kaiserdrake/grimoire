@@ -59,21 +59,21 @@ export const GroupIcon = ({ size = 15 }) => (
 );
 
 export const TAG_CONFIG = {
-  playing:  { label: 'Playing',  color: '#4a90d9',             bg: '#B5D4F418',                  border: '#6aaae8',            Icon: PlayingIcon  },
-  backlog:  { label: 'Backlog',  color: 'var(--color-accent)', bg: 'var(--color-accent-subtle)', border: 'var(--color-accent)', Icon: BacklogIcon  },
-  wishlist: { label: 'Wishlist', color: '#c8a800',             bg: '#f6c90e18',                  border: '#c8a800',            Icon: WishlistIcon },
-  favorite: { label: 'Favorite', color: '#e05c5c',             bg: '#e05c5c18',                  border: '#e05c5c',            Icon: FavoriteIcon },
-  dropped:  { label: 'Dropped',  color: '#888888',             bg: '#88888818',                  border: '#888888',            Icon: DroppedIcon  },
+  playing:  { label: 'Playing',  color: 'var(--color-status-playing)', bg: 'var(--color-status-bg-playing)', border: 'var(--color-status-playing)', Icon: PlayingIcon  },
+  backlog:  { label: 'Backlog',  color: 'var(--color-status-backlog)', bg: 'var(--color-status-bg-backlog)', border: 'var(--color-status-backlog)', Icon: BacklogIcon  },
+  wishlist: { label: 'Wishlist', color: 'var(--color-tag-wishlist)',   bg: 'var(--color-tag-bg-wishlist)',   border: 'var(--color-tag-wishlist)',   Icon: WishlistIcon },
+  favorite: { label: 'Favorite', color: 'var(--color-tag-favorite)',   bg: 'var(--color-tag-bg-favorite)',   border: 'var(--color-tag-favorite)',   Icon: FavoriteIcon },
+  dropped:  { label: 'Dropped',  color: 'var(--color-status-dropped)', bg: 'var(--color-status-bg-dropped)', border: 'var(--color-status-dropped)', Icon: DroppedIcon  },
 };
 
 export const TAG_STYLE = {
-  playing:   { color: '#4a90d9',             bg: '#B5D4F418',                  background: '#B5D4F418',                  border: '#6aaae8'              },
-  backlog:   { color: 'var(--color-accent)', bg: 'var(--color-accent-subtle)', background: 'var(--color-accent-subtle)', border: 'var(--color-accent)'  },
-  wishlist:  { color: '#c8a800',             bg: '#f6c90e18',                  background: '#f6c90e18',                  border: '#c8a800'               },
-  favorite:  { color: '#e05c5c',             bg: '#e05c5c18',                  background: '#e05c5c18',                  border: '#e05c5c'               },
-  completed: { color: '#4caf82',             bg: '#4caf8218',                  background: '#4caf8218',                  border: '#4caf82'               },
-  pend:      { color: '#999999',             bg: '#99999918',                  background: '#99999918',                  border: '#999999'               },
-  dropped:   { color: '#888888',             bg: '#88888818',                  background: '#88888818',                  border: '#888888'               },
-  other:     { color: '#777777',             bg: '#77777718',                  background: '#77777718',                  border: '#777777'               },
+  playing:   { color: 'var(--color-status-playing)',   bg: 'var(--color-status-bg-playing)',   background: 'var(--color-status-bg-playing)',   border: 'var(--color-status-playing)'   },
+  backlog:   { color: 'var(--color-status-backlog)',   bg: 'var(--color-status-bg-backlog)',   background: 'var(--color-status-bg-backlog)',   border: 'var(--color-status-backlog)'   },
+  wishlist:  { color: 'var(--color-tag-wishlist)',     bg: 'var(--color-tag-bg-wishlist)',     background: 'var(--color-tag-bg-wishlist)',     border: 'var(--color-tag-wishlist)'     },
+  favorite:  { color: 'var(--color-tag-favorite)',     bg: 'var(--color-tag-bg-favorite)',     background: 'var(--color-tag-bg-favorite)',     border: 'var(--color-tag-favorite)'     },
+  completed: { color: 'var(--color-status-completed)', bg: 'var(--color-status-bg-completed)', background: 'var(--color-status-bg-completed)', border: 'var(--color-status-completed)' },
+  pend:      { color: 'var(--color-status-pend)',      bg: 'var(--color-status-bg-pend)',      background: 'var(--color-status-bg-pend)',      border: 'var(--color-status-pend)'      },
+  dropped:   { color: 'var(--color-status-dropped)',   bg: 'var(--color-status-bg-dropped)',   background: 'var(--color-status-bg-dropped)',   border: 'var(--color-status-dropped)'   },
+  other:     { color: 'var(--color-tag-other)',        bg: 'var(--color-tag-bg-other)',        background: 'var(--color-tag-bg-other)',        border: 'var(--color-tag-other)'        },
 };
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, Children, cloneElement, isValidElement } from 'react';
+import { useHoldToConfirm } from './HoldToDelete';
 import { createPortal } from 'react-dom';
 import { FiSearch, FiChevronUp, FiChevronDown, FiPlus, FiCamera, FiTrash2, FiX, FiCopy, FiClipboard, FiCheck, FiEye, FiEyeOff } from 'react-icons/fi';
 import { priorityByRank, MAX_PRIORITY_RANK } from '@/utils/noteTables';
@@ -106,37 +107,8 @@ function Lightbox({ src, alt, onClose }) {
 // Corner button on an image cell that removes the image only after being held,
 // so a stray click can't wipe a snapshot. Same timing as the other hold-to-delete
 // buttons in the app.
-const HOLD_DURATION = 1800;
-
 function HoldToClear({ onClear, disabled }) {
-  const [progress, setProgress] = useState(0);
-  const startRef = useRef(null);
-  const rafRef   = useRef(null);
-
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
-
-  const reset = () => {
-    cancelAnimationFrame(rafRef.current);
-    startRef.current = null;
-    setProgress(0);
-  };
-
-  const tick = () => {
-    if (!startRef.current) return;
-    const p = Math.min((Date.now() - startRef.current) / HOLD_DURATION, 1);
-    setProgress(p);
-    if (p < 1) rafRef.current = requestAnimationFrame(tick);
-    else { reset(); onClear(); }
-  };
-
-  const start = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    if (disabled) return;
-    startRef.current = Date.now();
-    rafRef.current = requestAnimationFrame(tick);
-  };
-  const stop = (e) => { e.stopPropagation(); reset(); };
-
+  const { progress, handlers } = useHoldToConfirm(onClear);
   const holding = progress > 0;
   const radius = 7;
   const size = radius * 2 + 3;
@@ -145,9 +117,7 @@ function HoldToClear({ onClear, disabled }) {
   return (
     <button type="button" className={cx('md-img-snap retake clear', holding && 'holding')}
       disabled={disabled} title="Hold to remove image"
-      onClick={(e) => e.stopPropagation()}
-      onMouseDown={start} onMouseUp={stop} onMouseLeave={stop}
-      onTouchStart={start} onTouchEnd={stop} onTouchCancel={stop}>
+      {...handlers}>
       {holding ? (
         <svg width={size} height={size} style={{ display: 'block' }}>
           <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="currentColor" strokeOpacity={0.2} strokeWidth={2} />
@@ -270,7 +240,7 @@ export default function NoteTable({
   if (doneView.seed !== hideDoneAttr) setDoneView({ seed: hideDoneAttr, hide: hideDoneAttr === '1' });
   const [lightbox, setLightbox] = useState(null);           // { src, alt }
   const [capturing, setCapturing] = useState(() => new Set()); // src-start of cells mid-capture
-  const [editing, setEditing] = useState(null);             // src-start of the text cell being edited
+  const [editing, setEditing] = useState(null);             // keep the original preview writer through blur
   // Clicking headers overrides the `:sortN` tokens, but editing those tokens in the
   // markdown re-seeds the chain — otherwise the author's change would do nothing
   // until the table remounted.
@@ -413,12 +383,12 @@ export default function NoteTable({
     if (!onSourceEdit || start == null || end == null) return td;
     const original = td.props['data-src-text'] ?? '';
     const blank = td.props['data-cell-empty'] === '1';
-    if (editing === start) {
+    if (editing?.start === start) {
       const commit = (text) => {
         setEditing(null);
         const next = escapeCellPipes(text.trim());
         // A blank cell's range spans its whole interior, pipes excluded — pad it.
-        onSourceEdit(start, end, blank ? ` ${next} ` : next, original);
+        editing.write(start, end, blank ? ` ${next} ` : next, original);
       };
       return cloneElement(
         td,
@@ -434,7 +404,7 @@ export default function NoteTable({
         if (e.target.closest?.('a, button, input')) return;
         e.preventDefault();
         window.getSelection?.()?.removeAllRanges();
-        setEditing(start);
+        setEditing({ start, write: onSourceEdit });
       },
     });
   };

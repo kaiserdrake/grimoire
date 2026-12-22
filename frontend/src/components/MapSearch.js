@@ -164,14 +164,8 @@ export default function MapSearch({
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="lg" isCentered scrollBehavior="inside">
-      <ModalOverlay style={{ background: 'rgba(0,0,0,0.55)' }} />
-      <ModalContent className="map-search" style={{
-        background: 'var(--color-bg-surface)',
-        border: '1px solid var(--color-border)',
-        borderRadius: 'var(--radius-md)',
-        marginTop: '12vh',
-        alignSelf: 'flex-start',
-      }}>
+      <ModalOverlay />
+      <ModalContent className="map-search" mt="12vh" alignSelf="flex-start">
         <div className="map-search-field">
           <FiSearch size={14} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} />
           <Input

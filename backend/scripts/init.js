@@ -1,3 +1,5 @@
+import { SESSION_DDL } from '../src/sessionPolicy.js';
+import { FOREIGN_KEY_INDEX_DDL } from '../src/foreignKeyIndexes.js';
 import { query } from '../src/db.js';
 import bcrypt from 'bcrypt';
 import dotenv from 'dotenv';
@@ -64,6 +66,8 @@ const createTables = async () => {
       created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+
+  await query(SESSION_DDL);
 
   await query(`
     CREATE TABLE games (
@@ -147,8 +151,8 @@ const createTables = async () => {
   await query(`
     CREATE TABLE game_attachments (
       id            SERIAL PRIMARY KEY,
-      game_id       INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-      user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      game_id       INTEGER REFERENCES games(id) ON DELETE CASCADE,
+      user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
       set_type      TEXT NOT NULL,
       filename      TEXT NOT NULL,
       original_name TEXT,
@@ -250,6 +254,7 @@ const createTables = async () => {
     );
   `);
   await query('CREATE INDEX IF NOT EXISTS api_tokens_user_id_idx ON api_tokens(user_id);');
+  for (const sql of FOREIGN_KEY_INDEX_DDL) await query(sql);
 
   console.log('INIT: Schema created successfully.');
 };

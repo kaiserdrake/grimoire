@@ -56,6 +56,7 @@ export default function GameListRow({ game, onClick }) {
       {/* Cover */}
       <div className="game-list-row-cover">
         <img
+          loading="lazy" decoding="async"
           src={coverSrc(game.cover_url)}
           alt={game.title}
           onError={fallbackToGenericCover}

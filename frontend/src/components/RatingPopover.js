@@ -105,8 +105,8 @@ export default function RatingPopover({ pt, onUpdated }) {
               w="190px"
               bg="var(--color-bg-surface)"
               borderColor="var(--color-border)"
-              boxShadow="0 6px 20px rgba(0,0,0,0.28)"
-              _focus={{ outline: 'none' }}
+              boxShadow="var(--shadow-md)"
+              _focusVisible={{ outline: '2px solid var(--color-accent)', outlineOffset: '2px' }}
             >
               <PopoverArrow bg="var(--color-bg-surface)" />
               <PopoverBody px={2.5} py={2}>

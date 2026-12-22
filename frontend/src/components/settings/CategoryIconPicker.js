@@ -9,10 +9,11 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Flex, HStack, Box, Text, Button, Input, Spinner, Tooltip, IconButton, useToast,
+  Flex, HStack, Box, Text, Button, Input, Tooltip, IconButton, useToast,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalCloseButton,
 } from '@chakra-ui/react';
 import { FiUpload, FiLink, FiTrash2 } from 'react-icons/fi';
+import Loading from '@/components/Loading';
 import CategoryIcon from '@/components/map/CategoryIcon';
 import { api } from '@/utils/api';
 import { PIN_TYPES } from '@/constants/pins';
@@ -106,7 +107,7 @@ export default function CategoryIconPicker({ isOpen, onClose, gameId, apiBase, c
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="lg" isCentered scrollBehavior="inside">
       <ModalOverlay />
-      <ModalContent className="settings-tight" style={{ background: 'var(--color-bg-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}>
+      <ModalContent className="settings-tight">
         <ModalHeader fontSize="sm">Choose an icon</ModalHeader>
         <ModalCloseButton />
         <ModalBody pb={4}>
@@ -122,7 +123,7 @@ export default function CategoryIconPicker({ isOpen, onClose, gameId, apiBase, c
 
           <Text mb={1.5} style={label}>Images</Text>
           {images === null ? (
-            <Spinner size="sm" style={{ color: 'var(--color-accent)' }} />
+            <Loading compact py={2} />
           ) : images.length === 0 ? (
             <Text fontSize="xs" mb={2} style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
               No images yet. Upload one below.
@@ -158,16 +159,14 @@ export default function CategoryIconPicker({ isOpen, onClose, gameId, apiBase, c
 
           <input ref={fileRef} type="file" accept={ACCEPT} onChange={onFile} style={{ display: 'none' }} />
           <HStack spacing={2} mb={1} flexWrap="wrap">
-            <Button size="xs" leftIcon={<FiUpload size={11} />} isLoading={busy} onClick={() => fileRef.current?.click()}
-              style={{ background: 'var(--color-bg-subtle)', color: 'var(--color-text-secondary)', border: 'none' }}>
+            <Button size="xs" variant="secondary" leftIcon={<FiUpload size={11} />} isLoading={busy} onClick={() => fileRef.current?.click()}>
               Upload
             </Button>
             <Input size="xs" flex={1} minW="160px" value={url} placeholder="https://example.com/icon.png"
               onChange={e => setUrl(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') addUrl(); }}
               style={field} />
-            <Button size="xs" leftIcon={<FiLink size={11} />} isDisabled={!url.trim() || busy} onClick={addUrl}
-              style={{ background: 'var(--color-bg-subtle)', color: 'var(--color-text-secondary)', border: 'none' }}>
+            <Button size="xs" variant="secondary" leftIcon={<FiLink size={11} />} isDisabled={!url.trim() || busy} onClick={addUrl}>
               From URL
             </Button>
           </HStack>

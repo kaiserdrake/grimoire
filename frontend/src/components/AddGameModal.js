@@ -4,10 +4,11 @@ import { useState, useEffect } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, Button, Input, HStack, VStack, Text, Image, Box,
-  Spinner, useToast, Tabs, TabList, Tab, TabPanels, TabPanel,
+  useToast, Tabs, TabList, Tab, TabPanels, TabPanel,
   Badge,
 } from '@chakra-ui/react';
-import { SearchIcon } from '@chakra-ui/icons';
+import { FiSearch, FiAlertTriangle } from 'react-icons/fi';
+import Loading from '@/components/Loading';
 import { api } from '@/utils/api';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 
@@ -117,15 +118,9 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} size="xl" isCentered scrollBehavior="inside">
-      <ModalOverlay backdropFilter="blur(4px)" />
-      <ModalContent
-        bg="var(--color-bg-surface)"
-        borderColor="var(--color-border)"
-        borderWidth="1px"
-        color="var(--color-text-primary)"
-        maxH="85vh"
-      >
-        <ModalHeader borderBottomWidth="1px" borderColor="var(--color-border-subtle)">
+      <ModalOverlay />
+      <ModalContent maxH="85vh">
+        <ModalHeader>
           Add Game
         </ModalHeader>
 
@@ -158,14 +153,17 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
                     px={3}
                     py={2}
                     borderRadius="md"
-                    bg="rgba(234,179,8,0.1)"
+                    bg="var(--color-warning-subtle)"
                     borderWidth="1px"
-                    borderColor="#ca8a04"
+                    borderColor="var(--color-warning)"
                   >
-                    <Text fontSize="xs" color="#ca8a04" fontWeight="500">
-                      ⚠ IGDB credentials not set — game search is unavailable.
-                      Go to <strong>Settings → IGDB Integration</strong> to configure them.
-                    </Text>
+                    <HStack spacing={2} align="flex-start" color="var(--color-warning)">
+                      <Box flexShrink={0} mt="2px"><FiAlertTriangle size={14} /></Box>
+                      <Text fontSize="xs" fontWeight="500" m={0}>
+                        IGDB credentials not set — game search is unavailable.
+                        Go to <strong>Settings → IGDB Integration</strong> to configure them.
+                      </Text>
+                    </HStack>
                   </Box>
                 ) : (
                   <>
@@ -183,26 +181,17 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
                          }}
                        />
                       <Button
+                        variant="primary"
                         onClick={handleSearch}
                         isLoading={searching}
-                        leftIcon={<SearchIcon />}
-                        bg="var(--color-accent)"
-                        color="white"
-                        _hover={{ bg: 'var(--color-accent-hover)' }}
+                        leftIcon={<FiSearch size={14} />}
                         flexShrink={0}
                       >
                          Search
                        </Button>
                      </HStack>
 
-                     {searching && (
-                       <HStack justify="center" py={6}>
-                         <Spinner color="var(--color-accent)" />
-                         <Text color="var(--color-text-muted)" fontSize="sm">
-                           Searching IGDB…
-                         </Text>
-                       </HStack>
-                     )}
+                     {searching && <Loading compact label="Searching IGDB…" py={6} />}
 
                      {results.map((game) => (
                        <IGDBResultCard
@@ -239,11 +228,9 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
                   />
                   <TagToggle value={manual.tag} onChange={(t) => setManual({ ...manual, tag: t })} />
                   <Button
-
+                    variant="primary"
                     onClick={handleAddManual}
                     isLoading={adding}
-                    bg="var(--color-accent)" color="white"
-                    _hover={{ bg: 'var(--color-accent-hover)' }}
                   >
                     Add Game
                   </Button>
@@ -279,7 +266,7 @@ function IGDBResultCard({ game, onAdd, adding }) {
       transition="all 0.15s"
     >
       <HStack spacing={3} align="start">
-        <Image src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover}
+        <Image loading="lazy" decoding="async" src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover}
           w="52px" h="70px" objectFit="cover" borderRadius="sm" flexShrink={0}
         />
 
@@ -321,8 +308,7 @@ function IGDBResultCard({ game, onAdd, adding }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
             <TagToggle value={tag} onChange={setTag} />
             <Button size="xs"
-              bg="var(--color-accent)" color="white"
-              _hover={{ bg: 'var(--color-accent-hover)' }}
+              variant="primary"
               isLoading={adding}
               onClick={() => onAdd(game, tag)}
             >

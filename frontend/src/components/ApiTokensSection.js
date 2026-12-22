@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import {
   Button, VStack, HStack, Text, Input, IconButton, Select, Badge, Box, useToast,
 } from '@chakra-ui/react';
-import { DeleteIcon, CopyIcon } from '@chakra-ui/icons';
+import { FiTrash2, FiCopy } from 'react-icons/fi';
 import { api } from '@/utils/api';
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
@@ -101,15 +101,14 @@ export default function ApiTokensSection({ isOpen }) {
 
       {newToken && (
         <Box mb={3} px={3} py={2} borderRadius="md"
-          bg="rgba(234,179,8,0.1)" borderWidth="1px" borderColor="#ca8a04">
-          <Text fontSize="xs" color="#ca8a04" fontWeight="600" mb={2}>
+          bg="var(--color-warning-subtle)" borderWidth="1px" borderColor="var(--color-warning)">
+          <Text fontSize="xs" color="var(--color-warning)" fontWeight="600" mb={2}>
             Copy your new token now. You won&apos;t see it again.
           </Text>
           <HStack>
             <Input size="sm" readOnly value={newToken} fontFamily="mono"
               onFocus={(e) => e.target.select()} {...inputStyle} />
-            <IconButton size="sm" aria-label="Copy token" icon={<CopyIcon />}
-              bg="var(--color-accent)" color="white" _hover={{ opacity: 0.85 }}
+            <IconButton size="sm" variant="primary" aria-label="Copy token" icon={<FiCopy size={14} />}
               onClick={handleCopy} />
           </HStack>
           <Button size="xs" variant="ghost" mt={2} onClick={() => setNewToken(null)}>
@@ -148,7 +147,7 @@ export default function ApiTokensSection({ isOpen }) {
                     : <>Expires {t.expires_at ? fmtDate(t.expires_at) : 'never'}</>}
                 </Text>
               </VStack>
-              <IconButton size="xs" variant="ghost" aria-label={`Revoke ${t.name}`} icon={<DeleteIcon />}
+              <IconButton size="xs" variant="ghost" aria-label={`Revoke ${t.name}`} icon={<FiTrash2 size={13} />}
                 color="var(--color-text-muted)" _hover={{ color: 'var(--color-danger)' }}
                 onClick={() => handleRevoke(t)} />
             </HStack>
@@ -172,8 +171,8 @@ export default function ApiTokensSection({ isOpen }) {
             <option value="never">Never expires</option>
           </Select>
         </HStack>
-        <Button size="sm" alignSelf="flex-start" isLoading={creating} isDisabled={!name.trim()}
-          onClick={handleCreate} bg="var(--color-accent)" color="white" _hover={{ opacity: 0.85 }}>
+        <Button size="sm" variant="primary" alignSelf="flex-start" isLoading={creating} isDisabled={!name.trim()}
+          onClick={handleCreate}>
           Create Token
         </Button>
       </VStack>

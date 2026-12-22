@@ -1,13 +1,20 @@
 import { withIconSrc } from './mapCategories.mjs';
 
-let API_BASE = null;
+let configRequest;
 
-export async function getApiBase() {
-  if (API_BASE) return API_BASE;
-  const res = await fetch('/api/config');
-  const data = await res.json();
-  API_BASE = data.apiUrl;
-  return API_BASE;
+export function getApiBase() {
+  if (!configRequest) {
+    configRequest = fetch('/api/config').then(async res => {
+      if (!res.ok) throw new APIError('Could not load configuration', res.status);
+      const { apiUrl } = await res.json();
+      if (typeof apiUrl !== 'string') throw new Error('Missing API URL');
+      return apiUrl;
+    }).catch(err => {
+      configRequest = null;
+      throw err;
+    });
+  }
+  return configRequest;
 }
 
 export class APIError extends Error {

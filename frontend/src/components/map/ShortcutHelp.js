@@ -82,7 +82,7 @@ export default function ShortcutHelp({ isOpen, onClose }) {
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" scrollBehavior="inside" isCentered>
       <ModalOverlay />
-      <ModalContent bg="var(--color-bg-surface)" color="var(--color-text-primary)" mx={3}>
+      <ModalContent mx={3}>
         <ModalHeader fontSize="md">Map shortcuts</ModalHeader>
         <ModalCloseButton />
         <ModalBody pb={5}>

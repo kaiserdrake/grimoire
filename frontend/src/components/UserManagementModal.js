@@ -9,8 +9,7 @@ import {
   AlertDialog, AlertDialogBody, AlertDialogFooter, AlertDialogHeader,
   AlertDialogContent, AlertDialogOverlay,
 } from '@chakra-ui/react';
-import { AddIcon, DeleteIcon } from '@chakra-ui/icons';
-import { FiKey, FiMail, FiDownload } from 'react-icons/fi';
+import { FiKey, FiMail, FiDownload, FiPlus, FiTrash2 } from 'react-icons/fi';
 import { api } from '@/utils/api';
 
 const QUOTA_5GB = 5 * 1024 * 1024 * 1024;
@@ -126,21 +125,13 @@ export default function UserManagementModal({ isOpen, onClose }) {
 
   return (
     <>
-      <Modal isOpen={isOpen} onClose={onClose} size="3xl" isCentered>
-        <ModalOverlay backdropFilter="blur(4px)" />
-        <ModalContent
-          bg="var(--color-bg-surface)"
-          borderColor="var(--color-border)"
-          borderWidth="1px"
-          color="var(--color-text-primary)"
-          maxH="80vh"
-        >
-          <ModalHeader borderBottomWidth="1px" borderColor="var(--color-border-subtle)">
+      <Modal isOpen={isOpen} onClose={onClose} size="3xl" isCentered scrollBehavior="inside">
+        <ModalOverlay />
+        <ModalContent maxH="80vh">
+          <ModalHeader>
             <HStack justify="space-between" pr={8}>
               <Text>User Management</Text>
-              <Button size="sm" leftIcon={<AddIcon />}
-                bg="var(--color-accent)" color="white"
-                _hover={{ bg: 'var(--color-accent-hover)' }}
+              <Button size="sm" variant="primary" leftIcon={<FiPlus size={14} />}
                 onClick={() => setShowCreate(!showCreate)}
               >
                 New User
@@ -181,8 +172,7 @@ export default function UserManagementModal({ isOpen, onClose }) {
                     </FormControl>
                     <HStack>
                       <Button size="sm" variant="ghost" onClick={() => setShowCreate(false)}>Cancel</Button>
-                      <Button size="sm" bg="var(--color-accent)" color="white"
-                        _hover={{ bg: 'var(--color-accent-hover)' }}
+                      <Button size="sm" variant="primary"
                         onClick={handleCreate} isLoading={isLoading}
                       >
                         Create
@@ -217,8 +207,7 @@ export default function UserManagementModal({ isOpen, onClose }) {
                       onChange={(e) => setNewPw(e.target.value)}
                       bg="var(--color-bg-page)" borderColor="var(--color-border)"
                     />
-                    <Button size="sm" bg="var(--color-accent)" color="white"
-                      _hover={{ bg: 'var(--color-accent-hover)' }}
+                    <Button size="sm" variant="primary"
                       onClick={handleResetPassword} isLoading={isLoading} isDisabled={!newPw}
                     >
                       Save
@@ -240,8 +229,7 @@ export default function UserManagementModal({ isOpen, onClose }) {
                       onChange={(e) => setNewEmail(e.target.value)}
                       bg="var(--color-bg-page)" borderColor="var(--color-border)"
                     />
-                    <Button size="sm" bg="var(--color-accent)" color="white"
-                      _hover={{ bg: 'var(--color-accent-hover)' }}
+                    <Button size="sm" variant="primary"
                       onClick={handleChangeEmail} isLoading={isLoading} isDisabled={!newEmail}
                     >
                       Save
@@ -321,7 +309,7 @@ export default function UserManagementModal({ isOpen, onClose }) {
                                 <IconButton size="xs" variant="ghost" icon={<FiKey />} aria-label="Reset password"
                                   onClick={() => setUserToReset(u)}
                                 />
-                                <IconButton size="xs" variant="ghost" icon={<DeleteIcon />}
+                                <IconButton size="xs" variant="ghost" icon={<FiTrash2 size={13} />}
                                   aria-label="Delete user" onClick={() => setUserToDelete(u)}
                                   style={{ color: 'var(--color-danger)' }}
                                 />
@@ -336,26 +324,22 @@ export default function UserManagementModal({ isOpen, onClose }) {
               </Table>
             </VStack>
           </ModalBody>
-          <ModalFooter borderTopWidth="1px" borderColor="var(--color-border-subtle)">
-            <Button size="sm" variant="ghost" bg="transparent" border="none" boxShadow="none"
-              _hover={{ bg: 'transparent', opacity: 0.75 }} onClick={onClose}>Close</Button>
+          <ModalFooter>
+            <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>
 
       <AlertDialog isOpen={!!userToDelete} leastDestructiveRef={cancelRef} onClose={() => setUserToDelete(null)} isCentered>
-        <AlertDialogOverlay backdropFilter="blur(4px)">
-          <AlertDialogContent bg="var(--color-bg-surface)" borderColor="var(--color-border)" borderWidth="1px" color="var(--color-text-primary)">
+        <AlertDialogOverlay>
+          <AlertDialogContent>
             <AlertDialogHeader>Delete {userToDelete?.name}?</AlertDialogHeader>
             <AlertDialogBody color="var(--color-text-secondary)">
               This will permanently delete the user and all their data. This cannot be undone.
             </AlertDialogBody>
             <AlertDialogFooter gap={2}>
-              <Button ref={cancelRef} size="sm" variant="ghost" bg="transparent" border="none" boxShadow="none"
-                _hover={{ bg: 'transparent', opacity: 0.75 }} onClick={() => setUserToDelete(null)}>Cancel</Button>
-              <Button size="sm" onClick={handleDelete} isLoading={isLoading}
-                style={{ background: 'var(--color-danger)', color: 'white' }}
-              >Delete</Button>
+              <Button ref={cancelRef} size="sm" variant="ghost" onClick={() => setUserToDelete(null)}>Cancel</Button>
+              <Button size="sm" variant="danger" onClick={handleDelete} isLoading={isLoading}>Delete</Button>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialogOverlay>
