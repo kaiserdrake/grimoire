@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#0f172a"/>
+  <g fill="#255fe6">
+    <rect x="413" y="184" width="198" height="656" rx="31"/>
+    <rect x="184" y="413" width="656" height="198" rx="31"/>
+  </g>
+  <g fill="#0f172a">
+    <polygon points="483,230 541,230 512,202"/>
+    <polygon points="794,483 794,541 822,512"/>
+    <polygon points="541,794 483,794 512,822"/>
+    <polygon points="230,541 230,483 202,512"/>
+  </g>
+  <g fill="#f49f11">
+    <polygon points="393,393 393,260 375,375 260,393"/>
+    <polygon points="631,393 764,393 649,375 631,260"/>
+    <polygon points="631,631 631,764 649,649 764,631"/>
+    <polygon points="393,631 260,631 375,649 393,764"/>
+    <polygon points="512,426 537.5,486.5 598,512 537.5,537.5 512,598 486.5,537.5 426,512 486.5,486.5"/>
+    <polygon points="512,274 555,341 512,325.5 469,341"/>
+    <polygon points="464,712 475,702 497,723 549,673 559,683 497,745"/>
+    <rect x="276" y="471.5" width="15" height="15"/>
+    <rect x="303" y="471.5" width="70" height="15"/>
+    <rect x="276" y="504.5" width="15" height="15"/>
+    <rect x="303" y="504.5" width="70" height="15"/>
+    <rect x="276" y="537.5" width="15" height="15"/>
+    <rect x="303" y="537.5" width="70" height="15"/>
+  </g>
+  <circle cx="699" cy="512" r="41.5" fill="none" stroke="#f49f11" stroke-width="15"/>
+</svg>

@@ -21,7 +21,7 @@ export const COLOR_TOKENS = {
     '--color-text-muted': '#5B6270',
     '--color-text-inverse': '#FFFFFF',
 
-    // Primary Accent — Cobalt Arcane Blue (harmonized with grimoire.png)
+    // Primary Accent — Cobalt Arcane Blue (matches the app logo)
     '--color-accent': '#0C62C4',
     '--color-accent-hover': '#094FA0',
     '--color-accent-subtle': '#E5F1FD',
