@@ -1,5 +1,9 @@
 # Dev only: build from source. Local tags keep dev builds apart from the GHCR prod images.
 services:
+  grimoire-db:
+    ports:
+      - '5433:5432'
+
   grimoire-backend:
     build: ./backend
     image: grimoire-backend:dev

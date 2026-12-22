@@ -386,18 +386,20 @@ Some routes accept only the signed-in session cookie. A token gets `403` on thes
 - Admin routes, including user management (`/api/users...`). Admin power is never used through a token.
 - API token management (`/api/tokens...`). A token cannot create or revoke tokens.
 - Password changes.
+- Retrieving and resetting share links (`/api/note-files/:fileId/share` and `/api/focus/readme/share`, with `POST` to the corresponding `/reset` suffix).
 - IGDB credentials (`/api/igdb/credentials`).
 
 On the bulletin board, a token can delete only its own posts. The admin override needs a session.
 
-### Bearer on uploads and the focus README
+### Bearer on uploads and raw notes
 
-Two routes also accept a Bearer token:
+These GET routes also accept a read-only Bearer token:
 
 - `/uploads/...` (game images and maps). Sending a valid token is optional. Without a header, `/uploads` works exactly as before, with no login required. Use a token only if you want a request to fail when the token is revoked or expired.
-- `/api/focus/readme/raw`. A valid token returns the README of the token's owner. Without a token, the route works as before (cookie, or `?user=<name>`).
+- `/api/note-files/:fileId/raw` returns the owner's note. For external access, use **Copy raw markdown URL** in presentation mode on the notes page. The link includes `?token=<note-token>`.
+- `/api/focus/readme/raw` returns the owner's focused README. Use **Settings → Copy focus README URL** for a stable link with `?user=<name>&key=<share-key>`. It follows future focus changes.
 
-Both routes are `GET` only, so a `read` token is enough.
+Owners can read both raw routes with a session cookie or API bearer token alone. Old external links without the secret no longer work. Treat copied links as secrets. Anyone with a link can read the corresponding content without signing in. Use **Reset link** next to the copy button to revoke that link immediately, then copy the new URL.
 
 ### Password changes, revoking and deletion
 
