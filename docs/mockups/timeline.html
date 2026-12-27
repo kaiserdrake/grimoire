@@ -1,0 +1,1402 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grimoire Mockup — Timeline Visualization Proposal</title>
+<style>
+/* ── Grimoire Arcane Codex Tokens (synced with frontend/src/theme/tokens.css) ── */
+:root {
+  --color-bg-page: #F6F4EF;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #ECE8DF;
+  --color-bg-hover: #E2DDD1;
+  --color-border: #CFC8BA;
+  --color-border-subtle: #E3DDD2;
+  --color-text-primary: #1B1E24;
+  --color-text-secondary: #4A5160;
+  --color-text-muted: #5B6270;
+  --color-accent: #0C62C4;
+  --color-accent-hover: #094FA0;
+  --color-accent-subtle: #E5F1FD;
+  --color-accent-text: #FFFFFF;
+  --color-gold: #875B00;
+  --color-gold-subtle: #FBF3DC;
+  --color-gantt-playing-bg: #D6E9FC;
+  --color-gantt-playing-text: #0A427E;
+  --color-gantt-playing-border: #6AAAE8;
+  --color-gantt-completed-bg: #D2F0E2;
+  --color-gantt-completed-text: #135232;
+  --color-gantt-completed-border: #4BA87A;
+  --color-gantt-pend-bg: #FAE5BF;
+  --color-gantt-pend-text: #663D00;
+  --color-gantt-pend-border: #D69E2E;
+  --color-gantt-dropped-bg: #F7D6D6;
+  --color-gantt-dropped-text: #8C1D1D;
+  --color-gantt-dropped-border: #D96B6B;
+  --shadow-sm: 0 1px 3px rgba(27,30,36,0.07), 0 1px 2px rgba(27,30,36,0.05);
+  --shadow-md: 0 4px 12px rgba(27,30,36,0.10), 0 2px 4px rgba(27,30,36,0.05);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-pill: 9999px;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --color-bg-page: #0E1117;
+  --color-bg-surface: #161B24;
+  --color-bg-subtle: #1E2532;
+  --color-bg-hover: #273042;
+  --color-border: #2E394D;
+  --color-border-subtle: #222B3B;
+  --color-text-primary: #EDF0F5;
+  --color-text-secondary: #A3AEBF;
+  --color-text-muted: #8895AA;
+  --color-accent: #3B9EFF;
+  --color-accent-hover: #5EB0FF;
+  --color-accent-subtle: #142942;
+  --color-accent-text: #0B1220;
+  --color-gold: #E5B84B;
+  --color-gold-subtle: #2E2514;
+  --color-gantt-playing-bg: #173354;
+  --color-gantt-playing-text: #9ED0FF;
+  --color-gantt-playing-border: #3B9EFF;
+  --color-gantt-completed-bg: #14382A;
+  --color-gantt-completed-text: #7CE0B0;
+  --color-gantt-completed-border: #4CC38A;
+  --color-gantt-pend-bg: #3D2D12;
+  --color-gantt-pend-text: #F5C469;
+  --color-gantt-pend-border: #E8A838;
+  --color-gantt-dropped-bg: #421D22;
+  --color-gantt-dropped-text: #FCA5A5;
+  --color-gantt-dropped-border: #F56E6E;
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.35), 0 1px 2px rgba(0,0,0,0.25);
+  --shadow-md: 0 4px 14px rgba(0,0,0,0.45), 0 2px 4px rgba(0,0,0,0.25);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--color-bg-page);
+  color: var(--color-text-primary);
+  font: 14px/1.45 var(--font-sans);
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+/* ── Page chrome ── */
+.topbar {
+  position: sticky; top: 0; z-index: 60;
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+  padding: 10px 16px;
+}
+.topbar-inner {
+  max-width: 1180px; margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand-badge {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  background: var(--color-gold-subtle); color: var(--color-gold);
+  border: 1px solid var(--color-border);
+}
+.brand h1 { font-size: 16px; margin: 0; font-weight: 700; }
+.topbar-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.page { max-width: 1180px; margin: 0 auto; padding: 16px; }
+.page.phone-frame {
+  max-width: 395px;
+  margin: 16px auto;
+  border: 8px solid var(--color-border);
+  border-radius: 26px;
+  padding: 12px 10px 18px;
+  background: var(--color-bg-page);
+  box-shadow: var(--shadow-md);
+}
+
+/* ── Buttons & segmented controls ── */
+.btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: inherit; font-size: 12px; font-weight: 600;
+  padding: 5px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-surface); color: var(--color-text-secondary);
+  cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.btn.active {
+  background: var(--color-accent); color: var(--color-accent-text);
+  border-color: var(--color-accent);
+}
+.btn.subtle.active {
+  background: var(--color-accent-subtle); color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.btn-xs { padding: 3px 8px; font-size: 11.5px; }
+
+.seg {
+  display: inline-flex; background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  padding: 2px; gap: 2px; flex-wrap: wrap;
+}
+.seg button {
+  border: none; background: transparent; color: var(--color-text-secondary);
+  font: inherit; font-size: 12px; font-weight: 600;
+  padding: 4px 10px; border-radius: 4px; cursor: pointer;
+}
+.seg button:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.seg button.active {
+  background: var(--color-bg-surface); color: var(--color-accent);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ── Toolbar & Legend ── */
+.intro-banner {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.intro-banner p { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
+.intro-banner strong { color: var(--color-text-primary); }
+
+.toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+}
+.toolbar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.legend-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
+  font-size: 12px; color: var(--color-text-muted);
+}
+.status-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.status-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: var(--radius-pill);
+  font-size: 11.5px; font-weight: 600; cursor: pointer;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-surface); color: var(--color-text-secondary);
+  user-select: none;
+}
+.status-chip[data-st="playing"]   { --st-bg: var(--color-gantt-playing-bg);   --st-fg: var(--color-gantt-playing-text);   --st-bd: var(--color-gantt-playing-border); }
+.status-chip[data-st="completed"] { --st-bg: var(--color-gantt-completed-bg); --st-fg: var(--color-gantt-completed-text); --st-bd: var(--color-gantt-completed-border); }
+.status-chip[data-st="pend"]      { --st-bg: var(--color-gantt-pend-bg);      --st-fg: var(--color-gantt-pend-text);      --st-bd: var(--color-gantt-pend-border); }
+.status-chip[data-st="dropped"]   { --st-bg: var(--color-gantt-dropped-bg);   --st-fg: var(--color-gantt-dropped-text);   --st-bd: var(--color-gantt-dropped-border); }
+.status-chip.on { background: var(--st-bg); color: var(--st-fg); border-color: var(--st-bd); }
+.status-chip.off { opacity: 0.45; }
+
+/* ── Card wrapper ── */
+.card {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: 12px;
+}
+.card-head-title { font-weight: 700; color: var(--color-text-primary); }
+.card-head-meta { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+
+/* ── Main desktop layout (Primary + Companion Inspector) ── */
+.workspace {
+  display: grid;
+  grid-template-columns: 1fr 290px;
+  gap: 12px;
+  align-items: start;
+}
+.workspace.no-inspector { grid-template-columns: 1fr; }
+.page.phone-frame .workspace { grid-template-columns: 1fr; }
+@media (max-width: 900px) { .workspace { grid-template-columns: 1fr; } }
+
+/* ── Packed Swimlane Timeline ── */
+.tl-scroller {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 460px;
+  position: relative;
+  background: var(--color-bg-surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+.tl-canvas { position: relative; min-width: 100%; }
+.tl-header {
+  position: sticky; top: 0; z-index: 20;
+  height: 44px;
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border);
+}
+.tl-year-tick {
+  position: absolute; top: 4px;
+  font-size: 11px; font-weight: 700; color: var(--color-text-secondary);
+  padding-left: 4px; user-select: none; pointer-events: none;
+}
+.tl-month-btn {
+  position: absolute; top: 20px; height: 22px;
+  border: none; background: transparent;
+  font: inherit; font-size: 11px; font-weight: 600; color: var(--color-text-muted);
+  text-align: left; padding: 0 5px; cursor: pointer;
+  border-left: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  transition: background 0.1s, color 0.1s;
+  overflow: hidden; white-space: nowrap;
+}
+.tl-month-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.tl-month-btn.selected {
+  background: var(--color-accent-subtle); color: var(--color-accent); font-weight: 700;
+}
+
+.tl-body { position: relative; }
+.tl-gridline {
+  position: absolute; top: 0; bottom: 0; width: 1px;
+  background: var(--color-border-subtle); pointer-events: none;
+}
+.tl-gridline.year { background: var(--color-border); }
+.tl-month-band {
+  position: absolute; top: 0; bottom: 0;
+  background: var(--color-accent-subtle); opacity: 0.45;
+  pointer-events: none; z-index: 1;
+}
+.tl-break {
+  position: absolute; top: 0; bottom: 0; z-index: 6;
+  background-color: var(--color-bg-page);
+  background-image: repeating-linear-gradient(
+    -45deg, transparent, transparent 5px,
+    var(--color-border-subtle) 5px, var(--color-border-subtle) 6px
+  );
+  border-left: 1px dashed var(--color-border);
+  border-right: 1px dashed var(--color-border);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; color: var(--color-text-muted);
+  user-select: none;
+}
+.tl-today {
+  position: absolute; top: 0; bottom: 0; width: 2px;
+  background: var(--color-accent); opacity: 0.75; z-index: 12; pointer-events: none;
+}
+.tl-today-tag {
+  position: absolute; top: 2px; transform: translateX(-50%);
+  font-size: 9.5px; font-weight: 700; padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-accent); color: var(--color-accent-text);
+  white-space: nowrap;
+}
+.tl-lane-bg {
+  position: absolute; left: 0; right: 0;
+  border-bottom: 1px dashed var(--color-border-subtle);
+  pointer-events: none;
+}
+
+/* ── Cover-Anchored Session Pill (Primary View) ── */
+.pill {
+  position: absolute; z-index: 8;
+  height: 36px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 2px 8px 2px 3px;
+  border-radius: 7px;
+  border: 1.5px solid var(--st-bd);
+  background: var(--st-bg);
+  color: var(--st-fg);
+  cursor: pointer;
+  overflow: hidden;
+  text-align: left;
+  font: inherit;
+  transition: transform 0.1s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+}
+.pill[data-st="playing"]   { --st-bg: var(--color-gantt-playing-bg);   --st-fg: var(--color-gantt-playing-text);   --st-bd: var(--color-gantt-playing-border); }
+.pill[data-st="completed"] { --st-bg: var(--color-gantt-completed-bg); --st-fg: var(--color-gantt-completed-text); --st-bd: var(--color-gantt-completed-border); }
+.pill[data-st="pend"]      { --st-bg: var(--color-gantt-pend-bg);      --st-fg: var(--color-gantt-pend-text);      --st-bd: var(--color-gantt-pend-border); border-style: dashed; }
+.pill[data-st="dropped"]   { --st-bg: var(--color-gantt-dropped-bg);   --st-fg: var(--color-gantt-dropped-text);   --st-bd: var(--color-gantt-dropped-border); border-style: dotted; }
+
+.pill.ongoing {
+  border-right-style: dashed;
+  background-image: repeating-linear-gradient(
+    -45deg, transparent, transparent 7px,
+    rgba(128,128,128,0.10) 7px, rgba(128,128,128,0.10) 14px
+  );
+}
+.pill:hover, .pill.related {
+  z-index: 15;
+  box-shadow: 0 0 0 2px var(--color-accent), var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.pill.dimmed { opacity: 0.32; }
+
+.pill-inner {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  position: sticky; left: 6px;
+}
+.cover {
+  width: 22px; height: 28px; border-radius: 4px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9px; font-weight: 800; color: #fff; letter-spacing: 0.02em;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.22);
+  user-select: none;
+}
+.cover.lg { width: 32px; height: 42px; font-size: 11px; border-radius: 5px; }
+.pill-text {
+  display: flex; flex-direction: column; min-width: 0; line-height: 1.15;
+}
+.pill-title {
+  font-size: 11.5px; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pill-sub {
+  font-size: 10px; opacity: 0.85;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Short-session callout pill (for 1-4 day sessions so they remain readable & tappable) */
+.pill.short {
+  padding: 2px 6px 2px 3px;
+  min-width: 34px;
+  overflow: visible;
+}
+.pill.short::before {
+  content: "";
+  position: absolute; left: 0; bottom: -5px; width: 2px; height: 5px;
+  background: var(--st-bd);
+}
+.pill-short-badge {
+  font-size: 10px; font-weight: 800; line-height: 1;
+}
+
+/* ── Companion: Period "What Was I Playing?" Ledger ── */
+.inspector-body { padding: 10px; max-height: 460px; overflow-y: auto; }
+.month-group { margin-bottom: 14px; }
+.month-group:last-child { margin-bottom: 0; }
+.month-group-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding-bottom: 5px; margin-bottom: 7px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.month-group-title { font-size: 12.5px; font-weight: 700; color: var(--color-text-primary); }
+.month-group-count { font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+
+.ledger-list { display: flex; flex-direction: column; gap: 6px; }
+.ledger-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+}
+.page.phone-frame .ledger-grid { grid-template-columns: 1fr; }
+
+.ledger-item {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface);
+  cursor: pointer; text-align: left; width: 100%; font: inherit;
+  transition: border-color 0.12s, background 0.12s;
+}
+.ledger-item:hover { border-color: var(--color-accent); background: var(--color-bg-subtle); }
+.ledger-item.related { border-color: var(--color-accent); background: var(--color-accent-subtle); }
+.ledger-info { flex: 1; min-width: 0; }
+.ledger-title {
+  font-size: 12.5px; font-weight: 700; color: var(--color-text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ledger-dates {
+  font-size: 11px; color: var(--color-text-muted); font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+.ledger-tags { display: flex; align-items: center; gap: 5px; margin-top: 3px; flex-wrap: wrap; }
+.st-pill {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 10px; font-weight: 700; padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--st-bd);
+  background: var(--st-bg); color: var(--st-fg);
+}
+.st-pill[data-st="playing"]   { --st-bg: var(--color-gantt-playing-bg);   --st-fg: var(--color-gantt-playing-text);   --st-bd: var(--color-gantt-playing-border); }
+.st-pill[data-st="completed"] { --st-bg: var(--color-gantt-completed-bg); --st-fg: var(--color-gantt-completed-text); --st-bd: var(--color-gantt-completed-border); }
+.st-pill[data-st="pend"]      { --st-bg: var(--color-gantt-pend-bg);      --st-fg: var(--color-gantt-pend-text);      --st-bd: var(--color-gantt-pend-border); border-style: dashed; }
+.st-pill[data-st="dropped"]   { --st-bg: var(--color-gantt-dropped-bg);   --st-fg: var(--color-gantt-dropped-text);   --st-bd: var(--color-gantt-dropped-border); border-style: dotted; }
+.plat-tag {
+  font-size: 10px; color: var(--color-text-muted);
+  background: var(--color-bg-subtle); padding: 1px 5px; border-radius: 4px;
+}
+
+/* ── Alternative: Month Calendar Grid ── */
+.cal-nav { display: flex; align-items: center; gap: 6px; }
+.cal-grid {
+  display: grid; grid-template-columns: repeat(7, 1fr);
+  border-top: 1px solid var(--color-border-subtle);
+}
+.cal-dow {
+  padding: 6px 4px; text-align: center;
+  font-size: 11px; font-weight: 700; color: var(--color-text-muted);
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border-subtle);
+}
+.cal-dow:nth-child(7n) { border-right: none; }
+.cal-cell {
+  min-height: 82px; padding: 4px;
+  border-right: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  display: flex; flex-direction: column; gap: 3px;
+  min-width: 0;
+}
+.cal-cell:nth-child(7n) { border-right: none; }
+.cal-cell.out { background: var(--color-bg-subtle); opacity: 0.45; }
+.cal-cell.today { background: var(--color-accent-subtle); }
+.cal-day-num { font-size: 11px; font-weight: 700; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.cal-chip {
+  display: flex; align-items: center; gap: 3px;
+  padding: 1px 4px; border-radius: 3px;
+  font-size: 10px; font-weight: 600;
+  border: 1px solid var(--st-bd); background: var(--st-bg); color: var(--st-fg);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer;
+}
+.cal-chip[data-st="playing"]   { --st-bg: var(--color-gantt-playing-bg);   --st-fg: var(--color-gantt-playing-text);   --st-bd: var(--color-gantt-playing-border); }
+.cal-chip[data-st="completed"] { --st-bg: var(--color-gantt-completed-bg); --st-fg: var(--color-gantt-completed-text); --st-bd: var(--color-gantt-completed-border); }
+.cal-chip[data-st="pend"]      { --st-bg: var(--color-gantt-pend-bg);      --st-fg: var(--color-gantt-pend-text);      --st-bd: var(--color-gantt-pend-border); border-style: dashed; }
+.cal-chip[data-st="dropped"]   { --st-bg: var(--color-gantt-dropped-bg);   --st-fg: var(--color-gantt-dropped-text);   --st-bd: var(--color-gantt-dropped-border); border-style: dotted; }
+.cal-more { font-size: 10px; color: var(--color-text-muted); padding-left: 2px; }
+.page.phone-frame .cal-cell { min-height: 54px; padding: 2px; }
+.page.phone-frame .cal-chip span.t { display: none; }
+
+/* ── Comparison: Current Gantt ("Before") ── */
+.gantt-row {
+  display: flex; align-items: center; height: 36px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.gantt-label {
+  width: 155px; flex-shrink: 0; padding: 0 10px;
+  position: sticky; left: 0; z-index: 10;
+  background: var(--color-bg-surface);
+  border-right: 1px solid var(--color-border-subtle);
+  height: 100%; display: flex; align-items: center;
+  font-size: 11.5px; font-weight: 600; color: var(--color-accent);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gantt-track {
+  position: relative; height: 26px; background: var(--color-bg-subtle); flex-shrink: 0;
+}
+.gantt-bar {
+  position: absolute; top: 4px; bottom: 4px; border-radius: 3px; cursor: pointer;
+}
+
+/* ── Session Detail Drawer / Modal ── */
+.detail-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-surface);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.detail-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.detail-meta { font-size: 12px; color: var(--color-text-secondary); }
+.empty-msg { padding: 28px 16px; text-align: center; color: var(--color-text-muted); font-size: 13px; }
+.callout-note {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-bg-surface);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: 12px; color: var(--color-text-secondary);
+}
+.callout-note b { color: var(--color-text-primary); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-badge">Mockup</span>
+      <h1>Grimoire Timeline — Visualization Comparison</h1>
+    </div>
+    <div class="topbar-controls">
+      <div class="seg" role="tablist" aria-label="Viewport preview">
+        <button id="vpDesktop" class="active" role="tab" aria-selected="true">Desktop</button>
+        <button id="vpPhone" role="tab" aria-selected="false">Phone (375px)</button>
+      </div>
+      <button id="densityBtn" class="btn" title="Toggle between normal library and heavy overlap stress test">Dataset: Normal (14)</button>
+      <button id="themeBtn" class="btn" aria-label="Toggle light or dark theme">Theme: Light</button>
+    </div>
+  </div>
+</header>
+
+<main id="page" class="page">
+  <div class="intro-banner">
+    <p>
+      <strong>Recommendation:</strong> Replace the 1-row-per-game anonymous bar graph with
+      <strong>Packed Cover Swimlanes</strong> (primary) + a <strong>Period "What Was I Playing?" Ledger</strong> (companion &amp; automatic phone view).
+      Click any month header to inspect that period, or switch tabs below to compare with alternatives.
+    </p>
+    <div class="seg" id="viewTabs" role="tablist" aria-label="Timeline visualization">
+      <button data-view="swimlanes" class="active" role="tab" aria-selected="true">★ Packed Swimlanes</button>
+      <button data-view="ledger" role="tab" aria-selected="false">Period Ledger</button>
+      <button data-view="calendar" role="tab" aria-selected="false">Month Calendar</button>
+      <button data-view="gantt" role="tab" aria-selected="false">Current Gantt (Before)</button>
+    </div>
+  </div>
+
+  <!-- Shared Range + Zoom Toolbar -->
+  <div class="toolbar">
+    <div class="toolbar-group" id="presetBar">
+      <button class="btn btn-xs" data-preset="3m">3 months</button>
+      <button class="btn btn-xs" data-preset="6m">6 months</button>
+      <button class="btn btn-xs active" data-preset="year">Year (2026)</button>
+      <button class="btn btn-xs" data-preset="all">All time (2022–2026)</button>
+    </div>
+    <div class="toolbar-group" id="zoomBar">
+      <button class="btn btn-xs" id="zoomOut" aria-label="Zoom out">−</button>
+      <span id="zoomLabel" style="font-size:11.5px;font-weight:700;min-width:40px;text-align:center;font-variant-numeric:tabular-nums">100%</span>
+      <button class="btn btn-xs" id="zoomIn" aria-label="Zoom in">+</button>
+      <button class="btn btn-xs" id="zoomReset">Reset</button>
+      <button class="btn btn-xs subtle active" id="toggleInspector" title="Show or hide Period Ledger side panel">Period panel</button>
+    </div>
+  </div>
+
+  <!-- Accessible Status Legend / Filter (icon + border style + label, not color alone) -->
+  <div class="legend-row">
+    <div class="status-filters" id="statusFilters" role="group" aria-label="Filter by status"></div>
+    <span id="summaryStats" style="font-variant-numeric:tabular-nums"></span>
+  </div>
+
+  <!-- Dynamic View Container -->
+  <div id="stage"></div>
+
+  <!-- Selected Session Inspector Footer -->
+  <div id="detailBar" class="detail-bar" aria-live="polite">
+    <div class="detail-left">
+      <span style="font-size:12px;color:var(--color-text-muted)">Click any game pill, bar, or card to inspect its session details (in Grimoire this opens GameDetailModal).</span>
+    </div>
+  </div>
+
+  <div class="callout-note" id="viewNote"></div>
+</main>
+
+<script>
+// ── Fictional Sample Dataset (zero real user data) ────────────────────────────
+const TODAY = new Date(2026, 11, 27); // 2026-12-27
+
+const STATUS_META = {
+  playing:   { label: 'Playing',   glyph: '●', borderDesc: 'solid + striped if ongoing' },
+  completed: { label: 'Completed', glyph: '✓', borderDesc: 'solid' },
+  pend:      { label: 'Pended',    glyph: '⏸', borderDesc: 'dashed' },
+  dropped:   { label: 'Dropped',   glyph: '✕', borderDesc: 'dotted' },
+};
+
+const RATINGS = { 1: 'Not good', 2: 'Okay', 3: 'Good', 4: 'Very Good', 5: 'Epic' };
+
+const BASE_SESSIONS = [
+  // Multi-session resumed game (Ashen Crown: pended in Jan, resumed & completed in Apr)
+  { id: 1, game_id: 101, pt: 1, title: 'Ashen Crown', abbr: 'AC', hue: '#6b3fa0', plat: 'PS5', rating: 4.8, rel: '2024-02-10', start: '2026-01-04', end: '2026-01-26', status: 'pend' },
+  { id: 2, game_id: 101, pt: 1, title: 'Ashen Crown', abbr: 'AC', hue: '#6b3fa0', plat: 'PS5', rating: 4.8, rel: '2024-02-10', start: '2026-04-03', end: '2026-05-12', status: 'completed' },
+
+  // Overlapping winter/spring games
+  { id: 3, game_id: 102, pt: 2, title: 'Starward Drift', abbr: 'SD', hue: '#1c6ea4', plat: 'PC', rating: 4.1, rel: '2025-11-18', start: '2026-01-12', end: '2026-02-22', status: 'completed' },
+  { id: 4, game_id: 103, pt: 3, title: 'Paper Lanterns', abbr: 'PL', hue: '#c2593f', plat: 'Switch', rating: 4.5, rel: '2023-09-01', start: '2026-01-18', end: '2026-01-19', status: 'completed' }, // 2-day indie!
+  { id: 5, game_id: 104, pt: 4, title: 'Hollow Spire', abbr: 'HS', hue: '#2b7a5b', plat: 'Steam Deck', rating: 2.2, rel: '2021-05-14', start: '2026-02-05', end: '2026-02-28', status: 'dropped' },
+  { id: 6, game_id: 105, pt: 5, title: 'Clockwork Vale', abbr: 'CV', hue: '#9a6b1f', plat: 'PC', rating: 3.9, rel: '2026-03-01', start: '2026-03-02', end: '2026-04-18', status: 'completed' },
+  { id: 7, game_id: 106, pt: 6, title: 'Driftwood Express', abbr: 'DE', hue: '#2f6f8f', plat: 'Steam Deck', rating: 3.6, rel: '2025-06-20', start: '2026-03-21', end: '2026-03-21', status: 'completed' }, // 1-day session!
+
+  // Long ongoing RPG spanning 7+ months
+  { id: 8, game_id: 107, pt: 7, title: 'Iron & Ember', abbr: 'IE', hue: '#8c2d3b', plat: 'PC', rating: 4.6, rel: '2025-08-12', start: '2026-05-15', end: null, status: 'playing' },
+
+  // Early summer cluster, followed by an Aug-Sep gap
+  { id: 9,  game_id: 108, pt: 8,  title: 'Glass Harbor', abbr: 'GH', hue: '#3a5a8c', plat: 'PS5', rating: 4.3, rel: '2026-05-28', start: '2026-06-02', end: '2026-07-14', status: 'completed' },
+  { id: 10, game_id: 109, pt: 9,  title: 'Mossbound', abbr: 'MB', hue: '#3f7d44', plat: 'Switch', rating: 3.5, rel: '2019-10-08', start: '2026-06-20', end: '2026-07-05', status: 'completed' },
+
+  // Autumn/Winter cluster
+  { id: 11, game_id: 110, pt: 10, title: 'Velvet Nocturne', abbr: 'VN', hue: '#7b3266', plat: 'PS5', rating: 4.9, rel: '2026-10-02', start: '2026-10-04', end: '2026-11-20', status: 'completed' },
+  { id: 12, game_id: 111, pt: 11, title: 'Sunken Atlas', abbr: 'SA', hue: '#1f7070', plat: 'PC', rating: 3.8, rel: '2022-04-15', start: '2026-10-18', end: '2026-11-08', status: 'pend' },
+  { id: 13, game_id: 112, pt: 12, title: 'Cinderfall', abbr: 'CF', hue: '#a3481b', plat: 'PC', rating: 4.2, rel: '2026-11-14', start: '2026-11-24', end: null, status: 'playing' },
+  { id: 14, game_id: 113, pt: 13, title: 'Tidebreaker', abbr: 'TB', hue: '#2c4c7e', plat: 'Steam Deck', rating: 3.4, rel: '2020-07-03', start: '2026-12-10', end: '2026-12-14', status: 'completed' },
+
+  // Older year (2022) to demonstrate collapsed 2023-2025 empty-year break in All Time
+  { id: 15, game_id: 114, pt: 14, title: 'Obsidian Loom', abbr: 'OL', hue: '#4c3b73', plat: 'PC', rating: 4.7, rel: '2018-03-11', start: '2022-04-10', end: '2022-06-22', status: 'completed' },
+  { id: 16, game_id: 115, pt: 15, title: 'Sunless Orchard', abbr: 'SO', hue: '#7d6220', plat: 'Switch', rating: 3.7, rel: '2021-11-05', start: '2022-08-05', end: '2022-09-18', status: 'completed' },
+];
+
+const EXTRA_STRESS_SESSIONS = [
+  { id: 20, game_id: 120, pt: 20, title: 'Frostgate Chronicles', abbr: 'FC', hue: '#2c6b8e', plat: 'PC', rating: 4.0, rel: '2025-01-12', start: '2026-01-20', end: '2026-02-14', status: 'completed' },
+  { id: 21, game_id: 121, pt: 21, title: 'Bramble Knight', abbr: 'BK', hue: '#4b6b2f', plat: 'Switch', rating: 3.3, rel: '2024-09-19', start: '2026-02-10', end: '2026-02-13', status: 'completed' },
+  { id: 22, game_id: 122, pt: 22, title: 'Echoes of Mir', abbr: 'EM', hue: '#6f427c', plat: 'PS5', rating: 4.4, rel: '2025-04-02', start: '2026-03-08', end: '2026-04-02', status: 'completed' },
+  { id: 23, game_id: 123, pt: 23, title: 'Neon Courier', abbr: 'NC', hue: '#a12f6e', plat: 'Steam Deck', rating: 2.8, rel: '2023-12-01', start: '2026-03-15', end: '2026-03-17', status: 'dropped' },
+  { id: 24, game_id: 124, pt: 24, title: 'Salt & Compass', abbr: 'SC', hue: '#27666b', plat: 'PC', rating: 4.1, rel: '2026-04-01', start: '2026-04-12', end: '2026-05-06', status: 'completed' },
+  { id: 25, game_id: 125, pt: 25, title: 'Lantern Ward', abbr: 'LW', hue: '#99582a', plat: 'Switch', rating: 3.9, rel: '2022-08-22', start: '2026-05-01', end: '2026-05-24', status: 'pend' },
+  { id: 26, game_id: 126, pt: 26, title: 'Gilded Ruin', abbr: 'GR', hue: '#876b1f', plat: 'PS5', rating: 4.5, rel: '2026-06-10', start: '2026-06-12', end: '2026-07-28', status: 'completed' },
+  { id: 27, game_id: 127, pt: 27, title: 'Micro Circuits', abbr: 'MC', hue: '#3b4f7a', plat: 'PC', rating: 3.2, rel: '2025-07-04', start: '2026-06-25', end: '2026-06-26', status: 'completed' },
+  { id: 28, game_id: 128, pt: 28, title: 'Whispering Pines', abbr: 'WP', hue: '#2d6a4f', plat: 'Steam Deck', rating: 4.2, rel: '2021-02-14', start: '2026-07-10', end: '2026-07-22', status: 'completed' },
+  { id: 29, game_id: 129, pt: 29, title: 'Skyline Foundry', abbr: 'SF', hue: '#4a5568', plat: 'PC', rating: 3.7, rel: '2024-11-11', start: '2026-10-08', end: '2026-10-29', status: 'completed' },
+  { id: 30, game_id: 130, pt: 30, title: 'Cobalt Signal', abbr: 'CS', hue: '#1d4e89', plat: 'PS5', rating: 4.0, rel: '2026-10-15', start: '2026-10-22', end: '2026-11-14', status: 'completed' },
+  { id: 31, game_id: 131, pt: 31, title: 'Dusty Grimoire', abbr: 'DG', hue: '#6d4c41', plat: 'Switch', rating: 4.6, rel: '2020-01-30', start: '2026-11-02', end: '2026-12-04', status: 'completed' },
+  { id: 32, game_id: 132, pt: 32, title: 'Amber Coast', abbr: 'AC', hue: '#b5651d', plat: 'Steam Deck', rating: 3.5, rel: '2025-05-09', start: '2026-11-18', end: '2026-11-20', status: 'completed' },
+  { id: 33, game_id: 133, pt: 33, title: 'Nightshift Express', abbr: 'NE', hue: '#3d348b', plat: 'PC', rating: 3.1, rel: '2023-03-17', start: '2026-12-01', end: '2026-12-18', status: 'dropped' },
+  { id: 34, game_id: 134, pt: 34, title: 'Winterglass', abbr: 'WG', hue: '#35688a', plat: 'PS5', rating: 4.4, rel: '2026-12-05', start: '2026-12-08', end: null, status: 'playing' },
+];
+
+// ── State ─────────────────────────────────────────────────────────────────────
+const state = {
+  view: 'swimlanes',       // 'swimlanes' | 'ledger' | 'calendar' | 'gantt'
+  preset: 'year',          // '3m' | '6m' | 'year' | 'all'
+  zoom: 1,
+  phone: false,
+  stress: false,
+  dark: false,
+  showInspector: true,
+  selectedMonth: null,     // 'YYYY-MM' or null (all months in range)
+  calMonth: new Date(2026, 2, 1), // March 2026 (rich overlap + 1-day game)
+  hoveredGameId: null,
+  selectedSessionId: null,
+  statuses: { playing: true, completed: true, pend: true, dropped: true },
+};
+
+// ── Date & Scale Helpers (mirrors timeScale.mjs concepts) ─────────────────────
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function parseD(str) {
+  if (!str) return null;
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function diffDays(a, b) {
+  return Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
+}
+function fmtShort(d) {
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+function fmtFull(d) {
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+function ymKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+function ymLabel(key) {
+  const [y, m] = key.split('-').map(Number);
+  return `${MONTHS[m - 1]} ${y}`;
+}
+
+function getAllSessions() {
+  const raw = state.stress ? [...BASE_SESSIONS, ...EXTRA_STRESS_SESSIONS] : BASE_SESSIONS;
+  return raw.filter(s => state.statuses[s.status]).map(s => ({
+    ...s,
+    startD: parseD(s.start),
+    endD: s.end ? parseD(s.end) : TODAY,
+    ongoing: !s.end,
+  }));
+}
+
+function getRange() {
+  if (state.preset === '3m') return { start: new Date(2026, 9, 1), end: new Date(2026, 11, 31) };
+  if (state.preset === '6m') return { start: new Date(2026, 6, 1), end: new Date(2026, 11, 31) };
+  if (state.preset === 'year') return { start: new Date(2026, 0, 1), end: new Date(2026, 11, 31) };
+  return { start: new Date(2022, 0, 1), end: new Date(2026, 11, 31) };
+}
+
+function buildScale(rangeStart, rangeEnd, sessions, containerW) {
+  const collapse = state.preset === 'all';
+  const breakPx = 44;
+  let segments = [];
+  if (!collapse) {
+    segments = [{ type: 'span', start: rangeStart, end: rangeEnd, days: diffDays(rangeStart, rangeEnd) + 1 }];
+  } else {
+    // Collapse empty years 2023-2025 (3 empty years)
+    segments = [
+      { type: 'span', start: new Date(2022, 0, 1), end: new Date(2022, 11, 31), days: 365 },
+      { type: 'break', fromYear: 2023, toYear: 2025, count: 3 },
+      { type: 'span', start: new Date(2026, 0, 1), end: new Date(2026, 11, 31), days: 365 },
+    ];
+  }
+  const breaksW = segments.filter(s => s.type === 'break').length * breakPx;
+  const totalDays = segments.reduce((acc, s) => s.type === 'span' ? acc + s.days : acc, 0);
+  const baseActiveW = Math.max(containerW - breaksW, state.preset === 'all' ? 760 : containerW);
+  const activeW = baseActiveW * state.zoom;
+  const trackW = activeW + breaksW;
+
+  let cx = 0;
+  segments = segments.map(seg => {
+    const w = seg.type === 'break' ? breakPx : (seg.days / totalDays) * activeW;
+    const out = { ...seg, x: cx, width: w };
+    cx += w;
+    return out;
+  });
+
+  function dateToPx(d) {
+    if (d <= rangeStart) return 0;
+    if (d >= rangeEnd) return trackW;
+    for (const seg of segments) {
+      if (seg.type === 'span' && d >= seg.start && d <= seg.end) {
+        return seg.x + (diffDays(seg.start, d) / seg.days) * seg.width;
+      }
+    }
+    return 0;
+  }
+  function dateEndToPx(d) {
+    if (d < rangeStart) return 0;
+    if (d >= rangeEnd) return trackW;
+    for (const seg of segments) {
+      if (seg.type === 'span' && d >= seg.start && d <= seg.end) {
+        return seg.x + ((diffDays(seg.start, d) + 1) / seg.days) * seg.width;
+      }
+    }
+    return dateToPx(d);
+  }
+  return { segments, trackW, dateToPx, dateEndToPx };
+}
+
+// ── Greedy Interval Packing into Swimlanes ────────────────────────────────────
+// Packs non-overlapping sessions onto the fewest lanes, with visual collision
+// awareness for short pills (which have a minimum rendered width of 36px).
+function packIntoLanes(items) {
+  // Sort by start px, then longer spans first so long anchors settle cleanly
+  const sorted = [...items].sort((a, b) => (a.left - b.left) || (b.visualRight - a.visualRight));
+  const laneEnds = []; // rightmost visual pixel in each lane
+  const GAP = 8;
+  for (const item of sorted) {
+    let placed = -1;
+    for (let i = 0; i < laneEnds.length; i++) {
+      if (laneEnds[i] + GAP <= item.left) {
+        placed = i;
+        break;
+      }
+    }
+    if (placed === -1) {
+      placed = laneEnds.length;
+      laneEnds.push(item.visualRight);
+    } else {
+      laneEnds[placed] = item.visualRight;
+    }
+    item.lane = placed;
+  }
+  return { items: sorted, laneCount: Math.max(1, laneEnds.length) };
+}
+
+// ── Build Month Buckets for Period Ledger ─────────────────────────────────────
+function buildMonthBuckets(sessions, rangeStart, rangeEnd) {
+  const buckets = [];
+  let cur = new Date(rangeEnd.getFullYear(), rangeEnd.getMonth(), 1);
+  const minM = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), 1);
+  while (cur >= minM) {
+    const mStart = new Date(cur.getFullYear(), cur.getMonth(), 1);
+    const mEnd = new Date(cur.getFullYear(), cur.getMonth() + 1, 0);
+    const active = sessions.filter(s => s.endD >= mStart && s.startD <= mEnd);
+    if (active.length > 0) {
+      buckets.push({ key: ymKey(cur), label: ymLabel(ymKey(cur)), sessions: active });
+    }
+    cur = new Date(cur.getFullYear(), cur.getMonth() - 1, 1);
+  }
+  return buckets;
+}
+
+// ── Render Helpers ────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+
+function renderStatusFilters() {
+  const wrap = $('statusFilters');
+  wrap.innerHTML = '';
+  for (const [st, meta] of Object.entries(STATUS_META)) {
+    const btn = document.createElement('button');
+    btn.className = `status-chip ${state.statuses[st] ? 'on' : 'off'}`;
+    btn.dataset.st = st;
+    btn.setAttribute('aria-pressed', String(state.statuses[st]));
+    btn.title = `${meta.label} (${meta.borderDesc}) — click to toggle`;
+    btn.innerHTML = `<span aria-hidden="true">${meta.glyph}</span><span>${meta.label}</span>`;
+    btn.onclick = () => { state.statuses[st] = !state.statuses[st]; render(); };
+    wrap.appendChild(btn);
+  }
+}
+
+function selectSession(s) {
+  state.selectedSessionId = s.id;
+  const meta = STATUS_META[s.status];
+  const dur = diffDays(s.startD, s.endD) + 1;
+  const ratingLbl = RATINGS[Math.round(s.rating)] || 'Okay';
+  $('detailBar').innerHTML = `
+    <div class="detail-left">
+      <div class="cover lg" style="background:${s.hue}">${s.abbr}</div>
+      <div>
+        <div style="font-weight:700;font-size:13.5px">${s.title}
+          <span class="st-pill" data-st="${s.status}" style="margin-left:6px">${meta.glyph} ${meta.label}</span>
+        </div>
+        <div class="detail-meta">
+          ${fmtFull(s.startD)} → ${s.ongoing ? 'Ongoing' : fmtFull(s.endD)} (${dur}d)
+          · ${s.plat} · Rating: ${s.rating.toFixed(1)} (${ratingLbl}) · Released ${s.rel.slice(0,4)}
+        </div>
+      </div>
+    </div>
+    <button class="btn btn-xs" onclick="alert('In Grimoire this opens GameDetailModal for ${s.title.replace(/'/g,"\\'")}.')">Open Game ↗</button>
+  `;
+}
+
+function bindHoverHighlight(el, gameId) {
+  el.onmouseenter = () => {
+    state.hoveredGameId = gameId;
+    document.querySelectorAll('[data-game-id]').forEach(n => {
+      const same = Number(n.dataset.gameId) === gameId;
+      n.classList.toggle('related', same);
+      n.classList.toggle('dimmed', !same);
+    });
+  };
+  el.onmouseleave = () => {
+    state.hoveredGameId = null;
+    document.querySelectorAll('[data-game-id]').forEach(n => {
+      n.classList.remove('related', 'dimmed');
+    });
+  };
+}
+
+// ── View 1: Packed Cover Swimlanes (Recommended Primary) ──────────────────────
+function renderSwimlanes(sessions, range) {
+  const inRange = sessions.filter(s => s.endD >= range.start && s.startD <= range.end);
+  const availW = state.phone ? 350 : (state.showInspector ? 820 : 1120);
+  const scale = buildScale(range.start, range.end, inRange, availW);
+
+  const MIN_PILL_W = 36;
+  const positioned = inRange.map(s => {
+    const cs = s.startD < range.start ? range.start : s.startD;
+    const ce = s.endD > range.end ? range.end : s.endD;
+    const left = scale.dateToPx(cs);
+    const right = scale.dateEndToPx(ce);
+    const rawW = Math.max(2, right - left);
+    const isShort = rawW < 58;
+    const width = isShort ? Math.max(MIN_PILL_W, rawW) : rawW;
+    return { s, left, rawW, width, visualRight: left + width, isShort };
+  });
+
+  const { items, laneCount } = packIntoLanes(positioned);
+  const LANE_H = 44;
+  const bodyH = Math.max(120, laneCount * LANE_H + 14);
+
+  const ws = document.createElement('div');
+  ws.className = `workspace${state.showInspector && !state.phone ? '' : ' no-inspector'}`;
+
+  // Left card: Packed Swimlanes
+  const card = document.createElement('div');
+  card.className = 'card';
+  const distinctGames = new Set(inRange.map(s => s.game_id)).size;
+  card.innerHTML = `
+    <div class="card-head">
+      <span class="card-head-title">Packed Cover Swimlanes <span style="font-weight:500;color:var(--color-text-muted)">(${laneCount} lanes for ${distinctGames} games — vs ${distinctGames} rows in Gantt)</span></span>
+      <span class="card-head-meta">${state.selectedMonth ? `Filtered: ${ymLabel(state.selectedMonth)}` : 'Click any month header to inspect'}</span>
+    </div>
+  `;
+
+  const scroller = document.createElement('div');
+  scroller.className = 'tl-scroller';
+  const canvas = document.createElement('div');
+  canvas.className = 'tl-canvas';
+  canvas.style.width = `${Math.max(availW, scale.trackW)}px`;
+
+  // Header with clickable month slices
+  const header = document.createElement('div');
+  header.className = 'tl-header';
+  const body = document.createElement('div');
+  body.className = 'tl-body';
+  body.style.height = `${bodyH}px`;
+
+  // Lane background stripes
+  for (let l = 0; l < laneCount; l++) {
+    const bg = document.createElement('div');
+    bg.className = 'tl-lane-bg';
+    bg.style.top = `${l * LANE_H + 7}px`;
+    bg.style.height = `${LANE_H}px`;
+    body.appendChild(bg);
+  }
+
+  // Segments: ticks, gridlines, breaks
+  for (const seg of scale.segments) {
+    if (seg.type === 'break') {
+      const brkH = document.createElement('div');
+      brkH.className = 'tl-break';
+      brkH.style.left = `${seg.x}px`;
+      brkH.style.width = `${seg.width}px`;
+      brkH.title = `${seg.count} empty years (${seg.fromYear}–${seg.toYear})`;
+      brkH.innerHTML = `<span>//</span><span>${seg.count}y</span>`;
+      header.appendChild(brkH);
+
+      const brkB = brkH.cloneNode(true);
+      brkB.innerHTML = '';
+      body.appendChild(brkB);
+      continue;
+    }
+
+    // Year ticks & month buttons inside span
+    let cur = new Date(seg.start.getFullYear(), seg.start.getMonth(), 1);
+    let lastYear = -1;
+    while (cur <= seg.end) {
+      const mStart = cur < seg.start ? seg.start : cur;
+      const nextM = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+      const mEnd = new Date(nextM - 86400000);
+      const x0 = scale.dateToPx(mStart);
+      const x1 = scale.dateEndToPx(mEnd > seg.end ? seg.end : mEnd);
+      const w = Math.max(18, x1 - x0);
+      const key = ymKey(cur);
+
+      if (cur.getFullYear() !== lastYear) {
+        const yt = document.createElement('span');
+        yt.className = 'tl-year-tick';
+        yt.style.left = `${x0}px`;
+        yt.textContent = cur.getFullYear();
+        header.appendChild(yt);
+        lastYear = cur.getFullYear();
+
+        const yl = document.createElement('div');
+        yl.className = 'tl-gridline year';
+        yl.style.left = `${x0}px`;
+        body.appendChild(yl);
+      } else {
+        const ml = document.createElement('div');
+        ml.className = 'tl-gridline';
+        ml.style.left = `${x0}px`;
+        body.appendChild(ml);
+      }
+
+      const mb = document.createElement('button');
+      mb.className = `tl-month-btn${state.selectedMonth === key ? ' selected' : ''}`;
+      mb.style.left = `${x0}px`;
+      mb.style.width = `${w}px`;
+      mb.textContent = w >= 32 ? MONTHS[cur.getMonth()] : MONTHS[cur.getMonth()][0];
+      mb.title = `Inspect games played in ${ymLabel(key)}`;
+      mb.onclick = () => {
+        state.selectedMonth = state.selectedMonth === key ? null : key;
+        if (!state.showInspector && state.selectedMonth) state.showInspector = true;
+        render();
+      };
+      header.appendChild(mb);
+
+      if (state.selectedMonth === key) {
+        const band = document.createElement('div');
+        band.className = 'tl-month-band';
+        band.style.left = `${x0}px`;
+        band.style.width = `${w}px`;
+        body.appendChild(band);
+      }
+      cur = nextM;
+    }
+  }
+
+  // Today marker
+  if (TODAY >= range.start && TODAY <= range.end) {
+    const tx = scale.dateToPx(TODAY);
+    const tl = document.createElement('div');
+    tl.className = 'tl-today';
+    tl.style.left = `${tx}px`;
+    tl.innerHTML = `<span class="tl-today-tag">Today</span>`;
+    body.appendChild(tl);
+  }
+
+  // Pills
+  for (const it of items) {
+    const { s, left, width, lane, isShort } = it;
+    const meta = STATUS_META[s.status];
+    const btn = document.createElement('button');
+    btn.className = `pill${s.ongoing ? ' ongoing' : ''}${isShort ? ' short' : ''}`;
+    btn.dataset.st = s.status;
+    btn.dataset.gameId = s.game_id;
+    btn.style.left = `${left}px`;
+    btn.style.width = `${width}px`;
+    btn.style.top = `${lane * LANE_H + 11}px`;
+    const dateRange = `${fmtShort(s.startD)} → ${s.ongoing ? 'ongoing' : fmtShort(s.endD)}`;
+    btn.title = `${s.title} (${meta.label}) · ${dateRange} · ${s.plat}`;
+    btn.setAttribute('aria-label', `${s.title}, ${meta.label}, ${dateRange}`);
+
+    if (isShort) {
+      btn.innerHTML = `
+        <div class="cover" style="background:${s.hue}">${s.abbr}</div>
+        <span class="pill-short-badge" aria-hidden="true">${meta.glyph}</span>
+      `;
+    } else {
+      const showSub = width >= 135;
+      btn.innerHTML = `
+        <div class="pill-inner">
+          <div class="cover" style="background:${s.hue}">${s.abbr}</div>
+          <div class="pill-text">
+            <span class="pill-title"><span aria-hidden="true">${meta.glyph}</span> ${s.title}</span>
+            ${showSub ? `<span class="pill-sub">${dateRange}</span>` : ''}
+          </div>
+        </div>
+      `;
+    }
+    btn.onclick = () => selectSession(s);
+    bindHoverHighlight(btn, s.game_id);
+    body.appendChild(btn);
+  }
+
+  canvas.appendChild(header);
+  canvas.appendChild(body);
+  scroller.appendChild(canvas);
+  card.appendChild(scroller);
+  ws.appendChild(card);
+
+  // Right companion card: Period "What Was I Playing?" Inspector
+  if (state.showInspector && !state.phone) {
+    ws.appendChild(buildInspectorCard(inRange, range));
+  }
+  return ws;
+}
+
+function buildInspectorCard(inRange, range) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const buckets = buildMonthBuckets(inRange, range.start, range.end);
+  const visible = state.selectedMonth ? buckets.filter(b => b.key === state.selectedMonth) : buckets;
+
+  const head = document.createElement('div');
+  head.className = 'card-head';
+  head.innerHTML = `
+    <span class="card-head-title">${state.selectedMonth ? `Playing in ${ymLabel(state.selectedMonth)}` : 'What I Was Playing'}</span>
+    ${state.selectedMonth ? `<button class="btn btn-xs" id="clearMonthBtn">Show all</button>` : `<span class="card-head-meta">${buckets.length} active mos</span>`}
+  `;
+  card.appendChild(head);
+
+  const body = document.createElement('div');
+  body.className = 'inspector-body';
+  if (visible.length === 0) {
+    body.innerHTML = `<div class="empty-msg">No games played in this period.</div>`;
+  } else {
+    for (const b of visible) {
+      const grp = document.createElement('div');
+      grp.className = 'month-group';
+      grp.innerHTML = `
+        <div class="month-group-head">
+          <span class="month-group-title">${b.label}</span>
+          <span class="month-group-count">${b.sessions.length} ${b.sessions.length === 1 ? 'game' : 'games'}</span>
+        </div>
+      `;
+      const list = document.createElement('div');
+      list.className = 'ledger-list';
+      for (const s of b.sessions) list.appendChild(buildLedgerItem(s));
+      grp.appendChild(list);
+      body.appendChild(grp);
+    }
+  }
+  card.appendChild(body);
+  setTimeout(() => {
+    const clr = head.querySelector('#clearMonthBtn');
+    if (clr) clr.onclick = () => { state.selectedMonth = null; render(); };
+  }, 0);
+  return card;
+}
+
+function buildLedgerItem(s) {
+  const meta = STATUS_META[s.status];
+  const btn = document.createElement('button');
+  btn.className = 'ledger-item';
+  btn.dataset.gameId = s.game_id;
+  const dur = diffDays(s.startD, s.endD) + 1;
+  btn.innerHTML = `
+    <div class="cover" style="background:${s.hue}">${s.abbr}</div>
+    <div class="ledger-info">
+      <div class="ledger-title">${s.title}</div>
+      <div class="ledger-dates">${fmtShort(s.startD)} → ${s.ongoing ? 'Ongoing' : fmtShort(s.endD)} (${dur}d)</div>
+      <div class="ledger-tags">
+        <span class="st-pill" data-st="${s.status}">${meta.glyph} ${meta.label}</span>
+        <span class="plat-tag">${s.plat}</span>
+      </div>
+    </div>
+  `;
+  btn.onclick = () => selectSession(s);
+  bindHoverHighlight(btn, s.game_id);
+  return btn;
+}
+
+// ── View 2: Standalone Period Ledger (Companion & Automatic Phone Default) ────
+function renderLedger(sessions, range) {
+  const inRange = sessions.filter(s => s.endD >= range.start && s.startD <= range.end);
+  const buckets = buildMonthBuckets(inRange, range.start, range.end);
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <div class="card-head">
+      <span class="card-head-title">Period Ledger — "What Was I Playing?"</span>
+      <span class="card-head-meta">${buckets.length} active months · zero horizontal scroll</span>
+    </div>
+  `;
+  const body = document.createElement('div');
+  body.style.padding = '12px';
+  if (buckets.length === 0) {
+    body.innerHTML = `<div class="empty-msg">No sessions in this range.</div>`;
+  } else {
+    for (const b of buckets) {
+      const grp = document.createElement('div');
+      grp.className = 'month-group';
+      grp.innerHTML = `
+        <div class="month-group-head">
+          <span class="month-group-title">${b.label}</span>
+          <span class="month-group-count">${b.sessions.length} active</span>
+        </div>
+      `;
+      const grid = document.createElement('div');
+      grid.className = 'ledger-grid';
+      for (const s of b.sessions) grid.appendChild(buildLedgerItem(s));
+      grp.appendChild(grid);
+      body.appendChild(grp);
+    }
+  }
+  card.appendChild(body);
+  return card;
+}
+
+// ── View 3: Alternative — Month Calendar Grid ─────────────────────────────────
+function renderCalendar(sessions) {
+  const y = state.calMonth.getFullYear(), m = state.calMonth.getMonth();
+  const first = new Date(y, m, 1);
+  const startDow = first.getDay();
+  const gridStart = new Date(y, m, 1 - startDow);
+
+  const card = document.createElement('div');
+  card.className = 'card';
+  const head = document.createElement('div');
+  head.className = 'card-head';
+  head.innerHTML = `
+    <span class="card-head-title">Month Calendar (Alternative) — ${MONTHS[m]} ${y}</span>
+    <div class="cal-nav">
+      <button class="btn btn-xs" id="calPrev" aria-label="Previous month">← Prev</button>
+      <button class="btn btn-xs" id="calNext" aria-label="Next month">Next →</button>
+    </div>
+  `;
+  card.appendChild(head);
+
+  const grid = document.createElement('div');
+  grid.className = 'cal-grid';
+  for (const d of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']) {
+    const h = document.createElement('div');
+    h.className = 'cal-dow';
+    h.textContent = state.phone ? d[0] : d;
+    grid.appendChild(h);
+  }
+
+  for (let i = 0; i < 35; i++) {
+    const day = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+    const cell = document.createElement('div');
+    const isToday = day.getFullYear() === TODAY.getFullYear() && day.getMonth() === TODAY.getMonth() && day.getDate() === TODAY.getDate();
+    cell.className = `cal-cell${day.getMonth() !== m ? ' out' : ''}${isToday ? ' today' : ''}`;
+    cell.innerHTML = `<span class="cal-day-num">${day.getDate()}</span>`;
+
+    const active = sessions.filter(s => s.startD <= day && s.endD >= day);
+    const cap = state.phone ? 2 : 3;
+    for (const s of active.slice(0, cap)) {
+      const meta = STATUS_META[s.status];
+      const chip = document.createElement('div');
+      chip.className = 'cal-chip';
+      chip.dataset.st = s.status;
+      chip.title = `${s.title} (${meta.label})`;
+      chip.innerHTML = `<span>${meta.glyph}</span><span class="t">${s.title}</span>`;
+      chip.onclick = () => selectSession(s);
+      cell.appendChild(chip);
+    }
+    if (active.length > cap) {
+      const more = document.createElement('div');
+      more.className = 'cal-more';
+      more.textContent = `+${active.length - cap} more`;
+      cell.appendChild(more);
+    }
+    grid.appendChild(cell);
+  }
+  card.appendChild(grid);
+
+  setTimeout(() => {
+    head.querySelector('#calPrev').onclick = () => { state.calMonth = new Date(y, m - 1, 1); render(); };
+    head.querySelector('#calNext').onclick = () => { state.calMonth = new Date(y, m + 1, 1); render(); };
+  }, 0);
+  return card;
+}
+
+// ── View 4: Before — Current 1-Row-Per-Game Gantt ─────────────────────────────
+function renderCurrentGantt(sessions, range) {
+  const inRange = sessions.filter(s => s.endD >= range.start && s.startD <= range.end);
+  // Group by game and sort by release date desc (current default!)
+  const byGame = new Map();
+  for (const s of inRange) {
+    if (!byGame.has(s.game_id)) byGame.set(s.game_id, { id: s.game_id, title: s.title, rel: s.rel, bars: [] });
+    byGame.get(s.game_id).bars.push(s);
+  }
+  const rows = [...byGame.values()].sort((a, b) => b.rel.localeCompare(a.rel));
+
+  const availW = state.phone ? 200 : 940;
+  const scale = buildScale(range.start, range.end, inRange, availW);
+
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <div class="card-head">
+      <span class="card-head-title">Current Gantt (Before) — ${rows.length} rows, sorted by release date desc</span>
+      <span class="card-head-meta">Notice: anonymous bars, 1-day games shrink to 6px, overlaps split vertically</span>
+    </div>
+  `;
+
+  const scroller = document.createElement('div');
+  scroller.className = 'tl-scroller';
+  const inner = document.createElement('div');
+  inner.style.width = `${155 + scale.trackW}px`;
+
+  // Simple tick header
+  const hdr = document.createElement('div');
+  hdr.style.cssText = 'display:flex;position:sticky;top:0;z-index:20;background:var(--color-bg-subtle);border-bottom:1px solid var(--color-border);height:28px;';
+  hdr.innerHTML = `<div style="width:155px;flex-shrink:0;position:sticky;left:0;background:var(--color-bg-subtle);border-right:1px solid var(--color-border-subtle)"></div>`;
+  const tickWrap = document.createElement('div');
+  tickWrap.style.cssText = `position:relative;width:${scale.trackW}px;flex-shrink:0;`;
+  for (const seg of scale.segments) {
+    if (seg.type === 'break') {
+      const b = document.createElement('div');
+      b.className = 'tl-break';
+      b.style.cssText = `left:${seg.x}px;width:${seg.width}px;font-size:9px;`;
+      b.textContent = `// ${seg.count}y`;
+      tickWrap.appendChild(b);
+      continue;
+    }
+    let cur = new Date(seg.start.getFullYear(), seg.start.getMonth(), 1);
+    while (cur <= seg.end) {
+      const x = scale.dateToPx(cur < seg.start ? seg.start : cur);
+      const sp = document.createElement('span');
+      sp.style.cssText = `position:absolute;left:${x+3}px;top:6px;font-size:10.5px;color:var(--color-text-muted);`;
+      sp.textContent = cur.getMonth() === 0 ? `${cur.getFullYear()} ${MONTHS[0]}` : MONTHS[cur.getMonth()];
+      tickWrap.appendChild(sp);
+      cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+    }
+  }
+  hdr.appendChild(tickWrap);
+  inner.appendChild(hdr);
+
+  const COLOR_MAP = {
+    playing: 'var(--color-gantt-playing-border)',
+    completed: 'var(--color-gantt-completed-border)',
+    pend: 'var(--color-gantt-pend-border)',
+    dropped: 'var(--color-gantt-dropped-border)',
+  };
+
+  for (const row of rows) {
+    const rEl = document.createElement('div');
+    rEl.className = 'gantt-row';
+    const lbl = document.createElement('div');
+    lbl.className = 'gantt-label';
+    lbl.textContent = row.title;
+    rEl.appendChild(lbl);
+
+    const trk = document.createElement('div');
+    trk.className = 'gantt-track';
+    trk.style.width = `${scale.trackW}px`;
+
+    for (const seg of scale.segments) {
+      if (seg.type === 'break') {
+        const b = document.createElement('div');
+        b.className = 'tl-break';
+        b.style.cssText = `left:${seg.x}px;width:${seg.width}px;`;
+        trk.appendChild(b);
+      }
+    }
+    for (const s of row.bars) {
+      const left = scale.dateToPx(s.startD < range.start ? range.start : s.startD);
+      const right = scale.dateEndToPx(s.endD > range.end ? range.end : s.endD);
+      const w = Math.max(6, right - left);
+      const bar = document.createElement('div');
+      bar.className = 'gantt-bar';
+      bar.style.left = `${left}px`;
+      bar.style.width = `${w}px`;
+      bar.style.background = COLOR_MAP[s.status];
+      if (s.ongoing) {
+        bar.style.backgroundImage = 'repeating-linear-gradient(-45deg,transparent,transparent 4px,rgba(255,255,255,0.28) 4px,rgba(255,255,255,0.28) 8px)';
+      }
+      bar.title = `${fmtShort(s.startD)} → ${s.ongoing ? 'ongoing' : fmtShort(s.endD)}`;
+      bar.onclick = () => selectSession(s);
+      trk.appendChild(bar);
+    }
+    rEl.appendChild(trk);
+    inner.appendChild(rEl);
+  }
+  scroller.appendChild(inner);
+  card.appendChild(scroller);
+  return card;
+}
+
+// ── Main Render ───────────────────────────────────────────────────────────────
+const VIEW_NOTES = {
+  swimlanes: '<b>Why Packed Cover Swimlanes wins:</b> Concurrent games stack directly above each other (no 30-row sprawl), covers + titles live <em>inside</em> the bar (with sticky inner labels for long ongoing runs), 1–2 day games stay identifiable via compact cover pins, hovering a resumed game (try <em>Ashen Crown</em>) highlights all its sessions, and it keeps 1:1 horizontal alignment with the Personal Rating chart.',
+  ledger: '<b>Why Period Ledger is the ideal companion (and phone default):</b> Zero horizontal scrolling, full game titles, large tap targets, and instant answers to "what was I playing in October 2026?" even with 30+ games.',
+  calendar: '<b>Why Month Calendar is secondary:</b> Familiar for day-by-day inspection within a single month (try March 2026), but limited to one month at a time, repeats long playthroughs across every week, and cramps on phones.',
+  gantt: '<b>Current Gantt weaknesses shown with the same data:</b> 1 row per game wastes vertical space, release-date sorting scatters concurrent games apart, bars carry no title/cover/icon (color-only status), and 1–2 day games like <em>Paper Lanterns</em> &amp; <em>Driftwood Express</em> collapse into 6px slivers.',
+};
+
+function render() {
+  document.documentElement.dataset.theme = state.dark ? 'dark' : 'light';
+  $('page').className = state.phone ? 'page phone-frame' : 'page';
+  $('themeBtn').textContent = state.dark ? 'Theme: Dark' : 'Theme: Light';
+  $('densityBtn').textContent = state.stress ? 'Dataset: Stress (31)' : 'Dataset: Normal (16)';
+  $('zoomLabel').textContent = `${Math.round(state.zoom * 100)}%`;
+  $('toggleInspector').classList.toggle('active', state.showInspector);
+  $('toggleInspector').style.display = state.view === 'swimlanes' && !state.phone ? '' : 'none';
+  $('zoomBar').style.display = (state.view === 'swimlanes' || state.view === 'gantt') ? 'flex' : 'none';
+  $('presetBar').style.display = state.view === 'calendar' ? 'none' : 'flex';
+
+  document.querySelectorAll('#viewTabs button').forEach(b => {
+    const on = b.dataset.view === state.view;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  document.querySelectorAll('#presetBar button').forEach(b => {
+    b.classList.toggle('active', b.dataset.preset === state.preset);
+  });
+
+  renderStatusFilters();
+
+  const sessions = getAllSessions();
+  const range = getRange();
+  const inRange = sessions.filter(s => s.endD >= range.start && s.startD <= range.end);
+  const gamesCount = new Set(inRange.map(s => s.game_id)).size;
+  $('summaryStats').textContent = `${gamesCount} games · ${inRange.length} sessions shown`;
+
+  const stage = $('stage');
+  stage.innerHTML = '';
+  if (state.view === 'swimlanes') stage.appendChild(renderSwimlanes(sessions, range));
+  else if (state.view === 'ledger') stage.appendChild(renderLedger(sessions, range));
+  else if (state.view === 'calendar') stage.appendChild(renderCalendar(sessions));
+  else stage.appendChild(renderCurrentGantt(sessions, range));
+
+  $('viewNote').innerHTML = VIEW_NOTES[state.view];
+}
+
+// ── Wire Controls ─────────────────────────────────────────────────────────────
+document.querySelectorAll('#viewTabs button').forEach(b => {
+  b.onclick = () => { state.view = b.dataset.view; render(); };
+});
+document.querySelectorAll('#presetBar button').forEach(b => {
+  b.onclick = () => { state.preset = b.dataset.preset; state.zoom = 1; state.selectedMonth = null; render(); };
+});
+$('zoomIn').onclick = () => { state.zoom = Math.min(4, +(state.zoom * 1.35).toFixed(2)); render(); };
+$('zoomOut').onclick = () => { state.zoom = Math.max(0.75, +(state.zoom / 1.35).toFixed(2)); render(); };
+$('zoomReset').onclick = () => { state.zoom = 1; render(); };
+$('toggleInspector').onclick = () => { state.showInspector = !state.showInspector; render(); };
+$('themeBtn').onclick = () => { state.dark = !state.dark; render(); };
+$('densityBtn').onclick = () => { state.stress = !state.stress; render(); };
+$('vpDesktop').onclick = () => {
+  state.phone = false;
+  $('vpDesktop').classList.add('active'); $('vpPhone').classList.remove('active');
+  render();
+};
+$('vpPhone').onclick = () => {
+  state.phone = true;
+  state.view = 'ledger'; // Demonstrate automatic phone default to Period Ledger
+  $('vpPhone').classList.add('active'); $('vpDesktop').classList.remove('active');
+  render();
+};
+
+render();
+</script>
+</body>
+</html>

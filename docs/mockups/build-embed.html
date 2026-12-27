@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grimoire mockup: map and build embeds</title>
+<style>
+:root{--bg:#14121a;--card:#1e1b27;--line:#35303f;--text:#e8e4ef;--dim:#9a93a8;--acc:#b794f4;--up:#68d391;--warn:#f6ad55}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:24px 16px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px}
+h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 8px}
+.dim{color:var(--dim)}
+.embed{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.bar{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+button{font:inherit;color:var(--text);background:#2a2535;border:1px solid var(--line);border-radius:6px;cursor:pointer;padding:3px 10px}
+button:hover{border-color:var(--acc)}
+.map{position:relative;height:220px;background:radial-gradient(circle at 30% 40%,#2f4a3a 0 18%,transparent 19%),radial-gradient(circle at 70% 65%,#4a3f2f 0 22%,transparent 23%),#22303a}
+.pin{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;background:#000a;border:1px solid var(--acc);border-radius:20px;padding:1px 8px;font-size:12px}
+.grid{display:grid;grid-template-columns:230px 1fr}
+.pane{padding:12px}
+.stats{border-right:1px solid var(--line)}
+.stat{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed var(--line);cursor:help}
+.up{color:var(--up);font-size:12px}
+.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:430px;margin:auto}
+.slot{min-height:64px;text-align:center;line-height:1.3;font-size:12px}
+.slot.empty{border-style:dashed;color:var(--dim)}
+.slot.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.slot b{display:block;font-size:13px}
+#picker{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;min-height:30px}
+.treewrap{border-top:1px solid var(--line);padding:12px}
+#tree{position:relative;height:300px;overflow:auto;background:#181520 radial-gradient(#35303f 1px,transparent 1px) 0 0/20px 20px;border-radius:8px}
+#tree svg{position:absolute;inset:0;width:100%;height:100%}
+.node{position:absolute;width:120px;height:54px;text-align:center;line-height:1.3;touch-action:none;user-select:none;cursor:grab}
+.node.on{border-color:var(--acc);background:#3b2f57}
+.warn{color:var(--warn)}
+@media(max-width:640px){.grid{grid-template-columns:1fr}.stats{border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Act 2 notes</h1>
+<p class="dim">Mockup only. Sample data, nothing is saved.</p>
+
+<p>Farm the ice cave before the boss. The chest is behind the waterfall.</p>
+
+<div class="embed">
+  <div class="bar"><span>🗺️ <b>Frozen Highlands</b> <span class="dim">· 3 pins</span></span><button title="Would open the Map tab">Open in map ↗</button></div>
+  <div class="map">
+    <span class="pin" style="left:30%;top:40%">❄️ Ice Cave</span>
+    <span class="pin" style="left:44%;top:28%">📦 Chest</span>
+    <span class="pin" style="left:70%;top:65%">💀 Boss</span>
+  </div>
+</div>
+
+<h2>My build for the fight</h2>
+<div class="embed">
+  <div class="bar"><span>⚔️ <b>Frost Sorcerer</b> <span class="dim">· level 24</span></span><button id="lock">🔓 Editing</button></div>
+  <div class="grid">
+    <div class="pane stats"><h3>Stats</h3><div id="stats"></div><p class="dim" style="font-size:12px">Hover or tap a stat to see its sources.</p><div id="why" class="dim" style="font-size:12px"></div></div>
+    <div class="pane"><h3>Equipment</h3><div class="slots" id="slots"></div><div id="picker"></div></div>
+  </div>
+  <div class="treewrap">
+    <div style="display:flex;justify-content:space-between"><h3>Skill tree</h3><span id="points"></span></div>
+    <div id="tree"><svg id="links"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9a93a8"/></marker></defs><g id="edges"></g></svg></div>
+    <p class="dim" style="font-size:12px;margin:6px 0 0">Click a skill to add a rank, right-click to remove one, drag to move it.</p>
+  </div>
+</div>
+<p>If the boss enrages, swap the ring for the life one.</p>
+</main>
+
+<script>
+const base = {Int:45, Life:320, 'Crit %':12, 'Cold dmg %':0};
+const items = {
+  Head:[{n:'Frost Crown',m:{Int:8,'Cold dmg %':10}},{n:'Iron Cap',m:{Life:25}}],
+  Weapon:[{n:'Glacier Staff',m:{Int:12,'Crit %':4}},{n:'Apprentice Wand',m:{Int:3}}],
+  Chest:[{n:'Winter Robe',m:{Life:50}}],
+  'Off-hand':[{n:'Rime Orb',m:{'Crit %':3,'Cold dmg %':8}}],
+  'Ring 1':[{n:'Sapphire Band',m:{Int:5}},{n:'Ring of Vigor',m:{Life:40}}],
+  Boots:[{n:'Snow Treads',m:{Life:15}}]
+};
+const gear = {Head:0, Weapon:0, Chest:0, 'Ring 1':0};
+const skills = [
+  {id:'bolt',n:'Frost Bolt',x:20,y:120,r:5,max:5,m:{'Cold dmg %':3}},
+  {id:'nova',n:'Ice Nova',x:220,y:40,r:0,max:3,m:{'Crit %':2},need:'bolt'},
+  {id:'bliz',n:'Blizzard',x:220,y:200,r:3,max:5,m:{'Cold dmg %':5},need:'bolt'},
+  {id:'mind',n:'Deep Freeze',x:420,y:200,r:0,max:1,m:{Int:10},need:'bliz'}
+];
+const POINTS = 10;
+let locked = false, open = null;
+const $ = id => document.getElementById(id);
+const el = (tag, cls, html) => { const e = document.createElement(tag); e.className = cls || ''; e.innerHTML = html || ''; return e; };
+const mods = m => Object.entries(m).map(([k,v]) => k + ' +' + v).join(', ');
+
+function renderStats(){
+  $('stats').replaceChildren(...Object.keys(base).map(k => {
+    const from = [['Base', base[k]]];
+    for (const [s,i] of Object.entries(gear)) { const it = items[s][i]; if (it.m[k]) from.push([it.n, it.m[k]]); }
+    for (const s of skills) if (s.r && s.m[k]) from.push([s.n + ' ×' + s.r, s.m[k] * s.r]);
+    const total = from.reduce((a,[,v]) => a + v, 0), bonus = total - base[k];
+    const why = from.map(([n,v]) => n + ': ' + v).join(' · ');
+    const row = el('div','stat',`<span>${k}</span><span><b>${total}</b> ${bonus ? `<span class="up">(+${bonus})</span>` : ''}</span>`);
+    row.title = why; row.onclick = () => $('why').textContent = k + ' = ' + why;
+    return row;
+  }));
+}
+function renderSlots(){
+  $('slots').replaceChildren(...Object.keys(items).map(s => {
+    const it = items[s][gear[s]];
+    const b = el('button','slot' + (it ? '' : ' empty') + (open === s ? ' sel' : ''), `<span class="dim">${s}</span><b>${it ? it.n : 'empty'}</b>`);
+    if (it) b.title = mods(it.m);
+    b.onclick = () => { if (!locked) { open = open === s ? null : s; render(); } };
+    return b;
+  }));
+  const choices = !open ? [] : items[open].map((it,i) => {
+    const b = el('button','',`${it.n} <span class="up">${mods(it.m)}</span>`);
+    b.onclick = () => { gear[open] = i; open = null; render(); };
+    return b;
+  });
+  if (open) { const x = el('button','','Unequip'); x.onclick = () => { delete gear[open]; open = null; render(); }; choices.push(x); }
+  $('picker').replaceChildren(...choices);
+}
+function renderTree(){
+  document.querySelectorAll('.node').forEach(n => n.remove());
+  for (const s of skills) {
+    const unmet = s.r && s.need && !skills.find(p => p.id === s.need).r;
+    const b = el('button','node' + (s.r ? ' on' : ''), `${s.n}<br><span class="${unmet ? 'warn' : 'dim'}">${unmet ? '⚠ ' : ''}${s.r}/${s.max}</span>`);
+    b.style.left = s.x + 'px'; b.style.top = s.y + 'px'; b.title = mods(s.m) + ' per rank';
+    b.oncontextmenu = e => { e.preventDefault(); if (!locked && s.r) { s.r--; render(); } };
+    b.onpointerdown = e => {
+      if (locked || e.button) return;
+      const sx = e.clientX - s.x, sy = e.clientY - s.y, x0 = s.x, y0 = s.y;
+      let moved = false;
+      b.setPointerCapture(e.pointerId);
+      b.onpointermove = ev => {
+        const x = Math.max(0, ev.clientX - sx), y = Math.max(0, ev.clientY - sy);
+        if (!moved && Math.hypot(x - x0, y - y0) < 4) return;
+        moved = true; s.x = x; s.y = y; b.style.left = x + 'px'; b.style.top = y + 'px'; renderLinks();
+      };
+      b.onpointerup = () => { b.onpointermove = b.onpointerup = null; if (!moved && s.r < s.max) s.r++; render(); };
+    };
+    $('tree').append(b);
+  }
+  const used = skills.reduce((a,s) => a + s.r, 0);
+  $('points').textContent = 'Points ' + used + ' / ' + POINTS;
+  $('points').className = used > POINTS ? 'warn' : 'dim';
+  renderLinks();
+}
+function renderLinks(){
+  $('edges').innerHTML = skills.filter(s => s.need).map(s => {
+    const p = skills.find(k => k.id === s.need);
+    return `<line x1="${p.x+120}" y1="${p.y+27}" x2="${s.x}" y2="${s.y+27}" stroke="#9a93a8" marker-end="url(#arr)"/>`;
+  }).join('');
+}
+function render(){ renderStats(); renderSlots(); renderTree(); }
+$('lock').onclick = () => { locked = !locked; open = null; $('lock').textContent = locked ? '🔒 Locked' : '🔓 Editing'; render(); };
+render();
+</script>
+</body>
+</html>
