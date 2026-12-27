@@ -13,6 +13,8 @@ import GameListRow from '@/components/GameListRow';
 import GameCardView from '@/components/GameCardView';
 import RecentDrawer from '@/components/RecentDrawer';
 import EmptyState from '@/components/EmptyState';
+import LibrarySummary from '@/components/LibrarySummary';
+import { DEFAULT_FILTERS, gameCategories } from '@/utils/libraryView.mjs';
 import Loading from '@/components/Loading';
 import { useTabState } from '@/context/TabStateContext';
 import { useAuth } from '@/context/AuthContext';
@@ -159,7 +161,7 @@ export default function HomePage() {
 
   const { listState, setListState } = useTabState();
 
-  const activeFilters = listState.activeFilters ?? ['playing', 'wishlist', 'favorite', 'completed', 'pend', 'other'];
+  const activeFilters = listState.activeFilters ?? DEFAULT_FILTERS;
   const grouped      = listState.grouped ?? false;
   const search       = listState.search;
   const showSearch   = listState.showSearch;
@@ -229,20 +231,7 @@ export default function HomePage() {
       // Newly added games always show, so a just-added game never vanishes behind a filter.
       if (isNewlyAdded(g)) return true;
 
-      const pts = g.playthroughs ?? [];
-      const statuses = new Set(pts.map((p) => p.status));
-
-      if (activeFilters.includes('playing')   && statuses.has('playing'))   return true;
-      if (activeFilters.includes('completed') && statuses.has('completed'))  return true;
-      if (activeFilters.includes('pend')      && statuses.has('pend'))       return true;
-      if (activeFilters.includes('dropped')   && statuses.has('dropped'))    return true;
-      if (activeFilters.includes(g.tag))                                     return true;
-
-      // "Other": no tag, no playthroughs at all
-      const hasAnyPt = pts.length > 0;
-      if (activeFilters.includes('other') && !g.tag && !hasAnyPt)           return true;
-
-      return false;
+      return gameCategories(g).some((key) => activeFilters.includes(key));
   })
   .sort((a, b) => {
     // Newly added games come first (newest first) in every sort mode.
@@ -379,8 +368,14 @@ export default function HomePage() {
                 <GroupIcon size={16} />
               </ToolbarBtn>
               {/* Filter menu */}
-              <Menu closeOnSelect={false}>
-                <Tooltip label="Filter" hasArrow placement="bottom" openDelay={400}>
+              <Menu closeOnSelect={false} onClose={() => requestAnimationFrame(() => {
+                if (document.activeElement instanceof HTMLElement && !document.activeElement.matches(':focus-visible')) {
+                  document.activeElement.blur();
+                }
+              })}>
+                {({ isOpen }) => (
+                  <>
+                <Tooltip label="Filter" hasArrow placement="bottom" openDelay={400} isDisabled={isOpen}>
                 <MenuButton aria-label="Filter" {...toolbarBtnProps(activeFilters.length < ALL_FILTERS.length)}>
                   <Box display="flex" alignItems="center" justifyContent="center">
                     <FilterIcon />
@@ -435,6 +430,8 @@ export default function HomePage() {
                   {activeFilters.length === ALL_FILTERS.length ? 'Unselect all' : 'Select all'}
                 </MenuItem>
                 </MenuList>
+                  </>
+                )}
               </Menu>
 
               {/* Separator */}
@@ -449,8 +446,14 @@ export default function HomePage() {
                 <SearchIconSvg />
               </ToolbarBtn>
               {/* Sort dropdown */}
-              <Menu>
-                <Tooltip label={`Sort: ${currentSortLabel}`} hasArrow placement="bottom" openDelay={400}>
+              <Menu onClose={() => requestAnimationFrame(() => {
+                if (document.activeElement instanceof HTMLElement && !document.activeElement.matches(':focus-visible')) {
+                  document.activeElement.blur();
+                }
+              })}>
+                {({ isOpen }) => (
+                  <>
+                <Tooltip label={`Sort: ${currentSortLabel}`} hasArrow placement="bottom" openDelay={400} isDisabled={isOpen}>
                   <MenuButton aria-label="Sort" {...toolbarBtnProps(sortBy !== 'default')}>
                     <Box display="flex" alignItems="center" justifyContent="center">
                       <SortIconSvg />
@@ -469,6 +472,8 @@ export default function HomePage() {
                     </MenuItem>
                   ))}
                 </MenuList>
+                  </>
+                )}
               </Menu>
 
               {/* Separator */}
@@ -537,6 +542,23 @@ export default function HomePage() {
                   color="var(--color-text-primary)"
                   _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
                   _placeholder={{ color: 'var(--color-text-muted)' }}
+                />
+              )}
+
+              {!fetching && (
+                <LibrarySummary
+                  filters={ALL_FILTERS}
+                  games={games}
+                  shown={filtered}
+                  activeFilters={activeFilters}
+                  search={search}
+                  sortLabel={sortBy === 'default' ? null : currentSortLabel}
+                  onFiltersChange={(next) => setActiveFilters(next ?? DEFAULT_FILTERS)}
+                  onClearSearch={() => { setSearch(''); setShowSearch(false); }}
+                  onClearSort={() => setSortBy('default')}
+                  onReset={() => setListState((s) => ({
+                    ...s, activeFilters: DEFAULT_FILTERS, sortBy: 'default', search: '', showSearch: false,
+                  }))}
                 />
               )}
             </VStack>

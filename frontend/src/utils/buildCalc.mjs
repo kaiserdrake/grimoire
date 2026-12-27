@@ -1,0 +1,446 @@
+// ── Character builds: editing ─────────────────────────────────────────────────
+// Pure edits for the editor and the ```build embed (no React). The data shape,
+// the build data note parser and the totals are in buildShared.mjs; the server's limits
+// are in backend/src/builds.js. Every edit returns new data, or the same object
+// when there is nothing to do.
+
+import { DEFAULT_COLUMNS, MAX_LINKS, NODE_FILLS, formatModifier, nameKey, sectionsOfType } from './buildShared.mjs';
+
+export * from './buildShared.mjs';
+
+export const LIMITS = {
+  name: 80, subtitle: 120,
+  sections: 20, title: 60,
+  stats: 100, statName: 60, suffix: 8,
+  slots: 100, slotType: 40, itemName: 120, columns: 12, rows: 50,
+  nodes: 200, nodeName: 60, mods: 20, links: MAX_LINKS, maxRank: 99,
+  position: 4000, pointCap: 10000,
+  value: 1e9,
+};
+
+export const NODE_SIZE = { w: 140, h: 76 };
+const GRID = 10; // skill nodes snap to this
+
+export const SECTION_LABELS = { attributes: 'Attributes', equipment: 'Equipment', skills: 'Skill tree' };
+
+/** A typed value as a number within the limits, or null while it isn't one yet. */
+export function parseValue(text) {
+  const t = String(text ?? '').trim();
+  const n = t ? Number(t) : NaN;
+  return Number.isFinite(n) && Math.abs(n) <= LIMITS.value ? n : null;
+}
+
+export function nextId(ids, prefix) {
+  let max = 0;
+  for (const id of ids) {
+    const m = new RegExp(`^${prefix}(\\d+)$`).exec(id);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `${prefix}${max + 1}`;
+}
+
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+const patchById = (list, id, patch) => list.map((x) => (x.id === id ? { ...x, ...patch } : x));
+
+function moveById(list, id, delta) {
+  const from = list.findIndex((x) => x.id === id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= list.length) return list;
+  const next = [...list];
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+
+// ── Sections ─────────────────────────────────────────────────────────────────
+function mapSection(data, sectionId, change) {
+  let changed = false;
+  const sections = data.sections.map((s) => {
+    if (s.id !== sectionId) return s;
+    const next = change(s);
+    if (next !== s) changed = true;
+    return next;
+  });
+  return changed ? { ...data, sections } : data;
+}
+
+export function addSection(data, type) {
+  if (data.sections.length >= LIMITS.sections) return data;
+  const taken = new Set(data.sections.map((s) => nameKey(s.title)));
+  const base = SECTION_LABELS[type];
+  let title = base;
+  for (let n = 2; taken.has(nameKey(title)); n += 1) title = `${base} ${n}`;
+  const content = {
+    attributes: { stats: [] },
+    equipment: { columns: DEFAULT_COLUMNS, slots: [] },
+    skills: { pointCap: 0, nodes: [], links: [] },
+  }[type];
+  const id = nextId(data.sections.map((s) => s.id), 'sec');
+  return { ...data, sections: [...data.sections, { id, type, title, width: 'full', ...content }] };
+}
+
+export const updateSection = (data, id, patch) => mapSection(data, id, (s) => ({ ...s, ...patch }));
+
+export const removeSection = (data, id) => ({ ...data, sections: data.sections.filter((s) => s.id !== id) });
+
+export function moveSection(data, id, delta) {
+  const sections = moveById(data.sections, id, delta);
+  return sections === data.sections ? data : { ...data, sections };
+}
+
+// ── Attributes ───────────────────────────────────────────────────────────────
+export const addStat = (data, sectionId, { name, base = 0, suffix = '' }) => mapSection(data, sectionId, (s) => ({
+  ...s, stats: [...s.stats, { id: nextId(s.stats.map((x) => x.id), 's'), name, base, suffix }],
+}));
+
+/** The build's own attributes, items and skills all come from this note (or null). */
+export const setNote = (data, noteId) => (data.noteId === noteId ? data : { ...data, noteId });
+
+/** Stats for note attributes the build doesn't have yet, their values left to the note. */
+export function addNoteStats(data, sectionId, names) {
+  const have = new Set(sectionsOfType(data, 'attributes').flatMap((s) => s.stats).map((x) => nameKey(x.name)));
+  return names.reduce((d, name) => {
+    const count = d.sections.find((s) => s.id === sectionId)?.stats.length;
+    if (have.has(nameKey(name)) || !(count < LIMITS.stats)) return d;
+    have.add(nameKey(name));
+    return addStat(d, sectionId, { name, base: null });
+  }, data);
+}
+
+/**
+ * Change a stat. A rename carries skill modifiers along, unless another stat has
+ * the old name (they stay with it) or the new one (they would merge into it).
+ * The data note is the user's own text and is left alone.
+ */
+export function updateStat(data, sectionId, statId, patch) {
+  const before = data.sections.find((s) => s.id === sectionId)?.stats.find((x) => x.id === statId);
+  if (!before) return data;
+  const next = mapSection(data, sectionId, (s) => ({ ...s, stats: patchById(s.stats, statId, patch) }));
+  if (patch.name === undefined || patch.name === before.name) return next;
+  const count = (name) => sectionsOfType(data, 'attributes')
+    .flatMap((s) => s.stats).filter((x) => nameKey(x.name) === nameKey(name)).length;
+  const caseOnly = nameKey(patch.name) === nameKey(before.name);
+  if (!caseOnly && (count(before.name) > 1 || count(patch.name) > 0)) return next;
+  return {
+    ...next,
+    sections: next.sections.map((s) => (s.type !== 'skills' ? s : {
+      ...s,
+      nodes: s.nodes.map((n) => ({
+        ...n, mods: n.mods && n.mods.map((m) => (nameKey(m.stat) === nameKey(before.name) ? { ...m, stat: patch.name } : m)),
+      })),
+    })),
+  };
+}
+
+export const removeStat = (data, sectionId, statId) => mapSection(data, sectionId, (s) => ({
+  ...s, stats: s.stats.filter((x) => x.id !== statId),
+}));
+
+export const moveStat = (data, sectionId, statId, delta) => mapSection(data, sectionId, (s) => {
+  const stats = moveById(s.stats, statId, delta);
+  return stats === s.stats ? s : { ...s, stats };
+});
+
+// ── Equipment ────────────────────────────────────────────────────────────────
+export const slotAt = (section, col, row) => section.slots.find((s) => s.col === col && s.row === row);
+
+/** The first free cell, row by row; null when the grid is full. */
+export function firstFreeCell(section) {
+  for (let row = 0; row < LIMITS.rows; row += 1) {
+    for (let col = 0; col < section.columns; col += 1) {
+      if (!slotAt(section, col, row)) return { col, row };
+    }
+  }
+  return null;
+}
+
+export const gridRows = (section) => section.slots.reduce((max, s) => Math.max(max, s.row + 1), 0);
+
+/** A new slot in the given cell, or the first free one if it is taken. */
+export const addSlot = (data, sectionId, { type, col, row }) => mapSection(data, sectionId, (s) => {
+  if (s.slots.length >= LIMITS.slots) return s;
+  const cell = col !== undefined && !slotAt(s, col, row) ? { col, row } : firstFreeCell(s);
+  if (!cell) return s;
+  const id = nextId(s.slots.map((x) => x.id), 'sl');
+  return { ...s, slots: [...s.slots, { id, type, ...cell, item: '' }] };
+});
+
+/** Move a slot to a cell, swapping with whatever is there. */
+export const moveSlot = (data, sectionId, slotId, col, row) => mapSection(data, sectionId, (s) => {
+  const slot = s.slots.find((x) => x.id === slotId);
+  if (!slot || col < 0 || col >= s.columns || row < 0 || row >= LIMITS.rows) return s;
+  if (slot.col === col && slot.row === row) return s;
+  const other = slotAt(s, col, row);
+  let slots = patchById(s.slots, slotId, { col, row });
+  if (other) slots = patchById(slots, other.id, { col: slot.col, row: slot.row });
+  return { ...s, slots };
+});
+
+const mapSlot = (data, sectionId, slotId, patch) => mapSection(data, sectionId, (s) => ({
+  ...s, slots: patchById(s.slots, slotId, patch),
+}));
+
+/** The equipped item is kept; if the new type doesn't list it, it shows as missing. */
+export const setSlotType = (data, sectionId, slotId, type) => mapSlot(data, sectionId, slotId, { type });
+
+export const equipItem = (data, sectionId, slotId, name) => mapSlot(data, sectionId, slotId, { item: name || '' });
+
+export const removeSlot = (data, sectionId, slotId) => mapSection(data, sectionId, (s) => ({
+  ...s, slots: s.slots.filter((x) => x.id !== slotId),
+}));
+
+/** Change the grid width; slots that no longer fit move to free cells. */
+export const setColumns = (data, sectionId, columns) => mapSection(data, sectionId, (s) => {
+  const width = clamp(Math.round(columns), 1, LIMITS.columns);
+  if (width === s.columns) return s;
+  let next = { ...s, columns: width, slots: s.slots.filter((x) => x.col < width) };
+  const outside = s.slots.filter((x) => x.col >= width).sort((a, b) => a.row - b.row || a.col - b.col);
+  for (const slot of outside) {
+    const cell = firstFreeCell(next);
+    if (!cell) return s;
+    next = { ...next, slots: [...next.slots, { ...slot, ...cell }] };
+  }
+  return next;
+});
+
+/** Slot types in reading order, each once. */
+export function slotTypes(section) {
+  const seen = new Map();
+  for (const slot of [...section.slots].sort((a, b) => a.row - b.row || a.col - b.col)) {
+    if (!seen.has(nameKey(slot.type))) seen.set(nameKey(slot.type), slot.type);
+  }
+  return [...seen.values()];
+}
+
+// ── Skill tree ───────────────────────────────────────────────────────────────
+const snap = (n) => clamp(Math.round(n / GRID) * GRID, 0, LIMITS.position);
+
+// Keeps a gap, so a new node never hides a neighbour's link handle.
+const overlaps = (nodes, x, y) => nodes.some((n) =>
+  Math.abs(n.x - x) < NODE_SIZE.w + 20 && Math.abs(n.y - y) < NODE_SIZE.h + 16);
+
+const STEP = { x: NODE_SIZE.w + 40, y: NODE_SIZE.h + 24 };
+const ACROSS = 4; // unattached nodes fill rows of this many
+
+/** Where a new node goes: right of its parent, else the first free place in a grid; never on top of another. */
+export function freeNodeSpot(nodes, parent) {
+  if (parent) {
+    const x = snap(parent.x + STEP.x);
+    let y = parent.y;
+    while (overlaps(nodes, x, y) && y < LIMITS.position) y += NODE_SIZE.h + 20;
+    return { x, y: snap(y) };
+  }
+  for (let first = 0; 20 + (first + ACROSS - 1) * STEP.x <= LIMITS.position; first += ACROSS) {
+    for (let y = 20; y <= LIMITS.position; y += STEP.y) {
+      for (let col = first; col < first + ACROSS; col += 1) {
+        const at = { x: snap(20 + col * STEP.x), y: snap(y) };
+        if (!overlaps(nodes, at.x, at.y)) return at;
+      }
+    }
+  }
+  return { x: 20, y: 20 };
+}
+
+const mapTree = (data, sectionId, change) => mapSection(data, sectionId, (s) => {
+  const next = change(s);
+  return next ? { ...s, ...next } : s; // change() returns only the lists it altered
+});
+
+const mapNodes = (data, sectionId, change) => mapTree(data, sectionId, (s) => {
+  const nodes = change(s.nodes);
+  return nodes === s.nodes ? null : { nodes };
+});
+
+const newNodeId = (nodes) => nextId(nodes.map((n) => n.id), 'n');
+
+/** The kind new links get: as chosen for the tree, else what suits its style. */
+export const linkKindOf = (section) => section.linkKind ?? (section.style === 'spheres' ? 'line' : 'arrow');
+
+/**
+ * Create (no id) or update a node defined here: name, max and mods. A new node
+ * with a parent gets an arrow from it.
+ */
+export const saveNode = (data, sectionId, node, parentId) => mapTree(data, sectionId, (section) => {
+  const { nodes, links } = section;
+  const max = clamp(Math.round(node.max) || 1, 1, LIMITS.maxRank);
+  const fields = { name: node.name, max, mods: node.mods ?? [] };
+  if (node.id) {
+    return { nodes: nodes.map((n) => (n.id === node.id ? { ...n, ...fields, rank: Math.min(n.rank, max) } : n)) };
+  }
+  if (nodes.length >= LIMITS.nodes) return null;
+  const id = newNodeId(nodes);
+  const parent = nodes.find((n) => n.id === parentId);
+  return {
+    nodes: [...nodes, { id, ...fields, rank: 0, ...freeNodeSpot(nodes, parent) }],
+    links: parent && links.length < LIMITS.links
+      ? [...links, { id: nextId(links.map((l) => l.id), 'l'), from: parent.id, to: id, kind: linkKindOf(section) }] : links,
+  };
+});
+
+/** Nodes for note skills no tree of the build has yet; their definition stays in the note. */
+export function addNoteSkills(data, sectionId, names) {
+  const have = new Set(sectionsOfType(data, 'skills').flatMap((s) => s.nodes).map((n) => nameKey(n.name)));
+  return mapNodes(data, sectionId, (nodes) => {
+    let next = nodes;
+    for (const name of names) {
+      if (have.has(nameKey(name)) || next.length >= LIMITS.nodes) continue;
+      have.add(nameKey(name));
+      next = [...next, { id: newNodeId(next), name, rank: 0, max: null, mods: null, ...freeNodeSpot(next) }];
+    }
+    return next;
+  });
+}
+
+/** Colour a node; '' clears it. */
+export const setNodeFill = (data, sectionId, nodeId, fill) => mapNodes(data, sectionId, (nodes) => {
+  const node = nodes.find((n) => n.id === nodeId);
+  if (!node || (node.fill ?? '') === fill || (fill && !NODE_FILLS.includes(fill))) return nodes;
+  const { fill: before, ...bare } = node;
+  return nodes.map((n) => (n.id === nodeId ? (fill ? { ...bare, fill } : bare) : n));
+});
+
+/** Point a node whose note skill was renamed at another one; rank and links stay. */
+export const renameNode = (data, sectionId, nodeId, name) => mapNodes(data, sectionId,
+  (nodes) => patchById(nodes, nodeId, { name }));
+
+export const moveNode = (data, sectionId, nodeId, x, y) => mapNodes(data, sectionId, (nodes) => {
+  const node = nodes.find((n) => n.id === nodeId);
+  if (!node || (node.x === snap(x) && node.y === snap(y))) return nodes;
+  return patchById(nodes, nodeId, { x: snap(x), y: snap(y) });
+});
+
+/**
+ * Ranks stay within 0 and `max` (from the node or its note). A rank already
+ * above it, after the note changed, can only go down.
+ */
+export const addRank = (data, sectionId, nodeId, delta, max) => mapNodes(data, sectionId, (nodes) => {
+  const node = nodes.find((n) => n.id === nodeId);
+  if (!node) return nodes;
+  const top = Math.max(node.rank, Math.min(max ?? node.max ?? node.rank, LIMITS.maxRank));
+  const rank = clamp(node.rank + delta, 0, top);
+  return rank === node.rank ? nodes : patchById(nodes, nodeId, { rank });
+});
+
+export const removeNode = (data, sectionId, nodeId) => mapTree(data, sectionId, ({ nodes, links }) => ({
+  nodes: nodes.filter((n) => n.id !== nodeId),
+  links: links.filter((l) => l.from !== nodeId && l.to !== nodeId),
+}));
+
+// ── Links ────────────────────────────────────────────────────────────────────
+export const linkBetween = (section, a, b) => section.links.find(
+  (l) => (l.from === a && l.to === b) || (l.from === b && l.to === a));
+
+/** Join two nodes, by default with an arrow (`to` requires `from`). One link per pair. */
+export const addLink = (data, sectionId, from, to, kind) => mapTree(data, sectionId, (s) => {
+  const { nodes, links } = s;
+  const exists = (id) => nodes.some((n) => n.id === id);
+  if (from === to || !exists(from) || !exists(to) || linkBetween(s, from, to) || links.length >= LIMITS.links) return null;
+  return { links: [...links, { id: nextId(links.map((l) => l.id), 'l'), from, to, kind: kind ?? linkKindOf(s) }] };
+});
+
+/** `patch` is { kind } and/or { from, to } to turn it around. */
+export const updateLink = (data, sectionId, linkId, patch) => mapTree(data, sectionId, ({ links }) => ({
+  links: patchById(links, linkId, patch),
+}));
+
+export const removeLink = (data, sectionId, linkId) => mapTree(data, sectionId, ({ links }) => ({
+  links: links.filter((l) => l.id !== linkId),
+}));
+
+// ── A note from a build ──────────────────────────────────────────────────────
+const statLine = (x) => (x.base === null ? `- ${x.name}` : `- ${x.name}: ${x.base}${x.suffix || ''}`);
+const skillLine = (n) => {
+  const mods = (n.mods ?? []).map(formatModifier).join(', ');
+  return `- ${n.name}${n.max ? ` (max ${n.max})` : ''}${mods ? `: ${mods}` : ''}`;
+};
+
+// The first of each name, in order.
+const unique = (list) => {
+  const seen = new Map();
+  for (const x of list) if (!seen.has(nameKey(x.name))) seen.set(nameKey(x.name), x);
+  return [...seen.values()];
+};
+
+/** The text of a new build data note, listing what the build already has. */
+export function seedBuildNote(data) {
+  const all = (type, key) => sectionsOfType(data, type).flatMap((s) => s[key]);
+  const types = unique(sectionsOfType(data, 'equipment').flatMap(slotTypes).map((name) => ({ name })));
+  return [
+    'Data for character builds; several builds can use this note. One line each for an attribute (`- Int: 45`),',
+    'an item under a `## slot type` heading (`- Sapphire Band: Int +5`) and a skill (`- Frost Bolt (max 5): Cold damage +5%`).',
+    'Indented lines describe the item or skill above them, and an image is an item’s icon.',
+    '',
+    '# Attributes',
+    ...unique(all('attributes', 'stats')).map(statLine),
+    '',
+    '# Items',
+    ...types.flatMap((t) => ['', `## ${t.name}`]),
+    '',
+    '# Skills',
+    ...unique(all('skills', 'nodes')).map(skillLine),
+    '',
+  ].join('\n');
+}
+
+const sameMods = (a, b) => JSON.stringify(a.map((m) => [nameKey(m.stat), m.value, m.unit || '']))
+  === JSON.stringify(b.map((m) => [nameKey(m.stat), m.value, m.unit || '']));
+
+/**
+ * Hand over to the note whatever it lists exactly as the build has it, so later
+ * edits of the note apply. Stats sharing a name keep their own values.
+ */
+export function linkToNote(data, catalog) {
+  const names = sectionsOfType(data, 'attributes').flatMap((s) => s.stats).map((x) => nameKey(x.name));
+  const single = (name) => names.indexOf(name) === names.lastIndexOf(name);
+  return {
+    ...data,
+    sections: data.sections.map((section) => {
+      if (section.type === 'attributes') {
+        return {
+          ...section,
+          stats: section.stats.map((x) => {
+            const listed = catalog.attributes.get(nameKey(x.name));
+            return single(nameKey(x.name)) && listed && listed.base === x.base && listed.suffix === (x.suffix || '')
+              ? { ...x, base: null, suffix: '' } : x;
+          }),
+        };
+      }
+      if (section.type !== 'skills') return section;
+      return {
+        ...section,
+        nodes: section.nodes.map((n) => {
+          const skill = n.max === null ? null : catalog.skills.get(nameKey(n.name));
+          return skill && skill.max === n.max && sameMods(skill.mods, n.mods) ? { ...n, max: null, mods: null } : n;
+        }),
+      };
+    }),
+  };
+}
+
+/** The line from one node to another, stopping at their borders. */
+export function linkEnds(from, to) {
+  const c = (n) => ({ x: n.x + NODE_SIZE.w / 2, y: n.y + NODE_SIZE.h / 2 });
+  const a = c(from);
+  const b = c(to);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  // The share of the line, from each centre, that lies inside a node.
+  const t = Math.min(0.5, Math.min(
+    dx ? NODE_SIZE.w / 2 / Math.abs(dx) : Infinity,
+    dy ? NODE_SIZE.h / 2 / Math.abs(dy) : Infinity,
+  ));
+  return { x1: a.x + dx * t, y1: a.y + dy * t, x2: b.x - dx * t, y2: b.y - dy * t };
+}
+
+/** The sphere of a node in the "spheres" style, within the node's box. */
+export const ORB = { size: 44, x: NODE_SIZE.w / 2, y: 22 };
+
+/** A link between sphere centres. An arrow stops short, so its head stays visible. */
+export function orbEnds(from, to, arrow) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  const cut = arrow && length ? Math.min(0.5, (ORB.size / 2 + 6) / length) : 0;
+  const x1 = from.x + ORB.x;
+  const y1 = from.y + ORB.y;
+  return { x1, y1, x2: x1 + dx * (1 - cut), y2: y1 + dy * (1 - cut) };
+}

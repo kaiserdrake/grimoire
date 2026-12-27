@@ -74,7 +74,7 @@ export default function RatingPopover({ pt, onUpdated }) {
   };
 
   return (
-    <Popover placement="bottom-end" isLazy gutter={4}>
+    <Popover placement="bottom-end" isLazy gutter={4} returnFocusOnClose={false}>
       {({ isOpen, onClose }) => (
         <>
           <Tooltip label="Personal rating" hasArrow placement="top" openDelay={400} isDisabled={isOpen}>
@@ -91,9 +91,9 @@ export default function RatingPopover({ pt, onUpdated }) {
                   lineHeight={1}
                   whiteSpace="nowrap"
                   bg={isOpen ? 'var(--color-accent)' : 'var(--color-bg-subtle)'}
-                  color={isOpen ? 'white' : 'var(--color-accent)'}
+                  color={isOpen ? 'var(--color-accent-text)' : 'var(--color-accent)'}
                   borderColor="var(--color-accent)"
-                  _hover={{ bg: 'var(--color-accent)', color: 'white' }}
+                  _hover={{ bg: 'var(--color-accent)', color: 'var(--color-accent-text)' }}
                 >
                   {label}
                 </Button>

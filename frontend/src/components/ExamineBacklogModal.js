@@ -406,13 +406,18 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
   const avgHours     = gamesWithTTB.length ? totalHours / gamesWithTTB.length : 0;
   const shortest     = gamesWithTTB.length ? gamesWithTTB.reduce((a, b) => a.time_to_beat < b.time_to_beat ? a : b) : null;
 
+  const contentRef = useRef(null);
   const platformCounts = options.platformCounts;
   const topPlatforms = Object.entries(platformCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="xl" scrollBehavior="inside" isCentered>
+    <Modal isOpen={isOpen} onClose={onClose} size="xl" scrollBehavior="inside" isCentered
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
       <ModalContent
+        ref={contentRef}
+        tabIndex={-1}
+        _focus={{ outline: 'none' }}
         maxW={mode === 'preview' ? '900px' : '680px'}
         mx={4}
       >
@@ -479,7 +484,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
           ) : (
             <VStack spacing={5} align="stretch">
               {/* Stats */}
-              <SimpleGrid columns={4} spacing={2}>
+              <SimpleGrid columns={{ base: 2, sm: 4 }} spacing={2}>
                 <StatCard label="Total Games" value={games.length} sub={`${gamesWithTTB.length} with estimates`} />
                 <StatCard label="Total Hours" value={fmtHours(totalHours) || '—'} sub="estimated total" accent="var(--color-accent)" />
                 <StatCard label="Avg. Per Game" value={avgHours ? fmtHours(avgHours) : '—'} sub="avg time to beat" />
@@ -526,7 +531,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                     <Box
                       ml={1} px={1.5} py={0.5} borderRadius="4px"
                       bg="var(--color-accent)" fontSize="10px"
-                      fontWeight="700" color="white"
+                      fontWeight="700" color="var(--color-accent-text)"
                     >
                       {activeGames.length}
                     </Box>

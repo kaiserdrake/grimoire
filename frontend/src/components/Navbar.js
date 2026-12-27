@@ -102,7 +102,7 @@ export default function Navbar() {
               className="grimoire-brand"
               fontSize="xl"
               fontWeight="700"
-              letterSpacing="-0.02em"
+              letterSpacing="0.01em"
               style={{ color: 'var(--color-text-primary)' }}
             >
               Grimoire

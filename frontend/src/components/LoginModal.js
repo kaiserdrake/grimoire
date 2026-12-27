@@ -38,7 +38,7 @@ export default function LoginModal({ isOpen, onClose }) {
   const handleKeyDown = (e) => { if (e.key === 'Enter') handleSubmit(); };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} isCentered>
+    <Modal isOpen={isOpen} onClose={onClose} isCentered returnFocusOnClose={false}>
       <ModalOverlay />
       <ModalContent>
         <ModalHeader>

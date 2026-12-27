@@ -46,27 +46,9 @@ import { keyframes } from '@emotion/react';
 import { parsePinStyle, pinTypeLabel } from '@/constants/pins';
 import HoldToDelete from '../HoldToDelete';
 import CategoryIcon from './CategoryIcon';
+import { markdownSx } from './pinMarkdownSx';
 
 const PinMarkdown = dynamic(() => import('./PinMarkdown'));
-
-const markdownSx = {
-  fontSize: '0.8rem',
-  lineHeight: 1.5,
-  color: 'var(--color-text-secondary)',
-  wordBreak: 'break-word',
-  'p, ul, ol, pre, table, blockquote': { mb: '0.4em' },
-  '& > *:last-child': { mb: 0 },
-  'ul, ol': { pl: '1.2em' },
-  a: { color: 'var(--color-accent)', textDecoration: 'underline' },
-  code: { fontSize: '0.9em', px: '0.25em', borderRadius: '3px', bg: 'var(--color-bg-subtle)' },
-  pre: { p: '0.4em', borderRadius: '4px', bg: 'var(--color-bg-subtle)', overflowX: 'auto' },
-  'pre code': { p: 0, bg: 'transparent' },
-  blockquote: { pl: '0.6em', borderLeft: '2px solid var(--color-border)', color: 'var(--color-text-muted)' },
-  table: { borderCollapse: 'collapse', display: 'block', overflowX: 'auto' },
-  'th, td': { border: '1px solid var(--color-border-subtle)', px: '0.4em', py: '0.1em' },
-  img: { maxW: '100%', borderRadius: '4px' },
-  'h1, h2, h3, h4, h5, h6': { fontWeight: 600, fontSize: '0.9rem', mb: '0.3em', color: 'var(--color-text-primary)' },
-};
 
 // ── Found toggle ──────────────────────────────────────────────────────────────
 // Marking found: the check pops in, a ring pulses out, the button fills with the
@@ -106,7 +88,7 @@ function FoundButton({ isFound, onToggle }) {
       aria-pressed={isFound}
       variant={isFound ? 'solid' : 'outline'}
       bg={isFound ? 'var(--color-accent)' : 'transparent'}
-      color={isFound ? 'white' : 'var(--color-text-primary)'}
+      color={isFound ? 'var(--color-accent-text)' : 'var(--color-text-primary)'}
       borderColor={isFound ? 'var(--color-accent)' : 'var(--color-border)'}
       _hover={{ bg: isFound ? 'var(--color-accent-hover)' : 'var(--color-bg-hover)' }}
       transition="background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease"
@@ -116,7 +98,7 @@ function FoundButton({ isFound, onToggle }) {
         <Box
           as="span" display="inline-flex" alignItems="center" justifyContent="center"
           w="18px" h="18px" borderRadius="full"
-          border="2px solid" borderColor={isFound ? 'white' : 'var(--color-text-muted)'}
+          border="2px solid" borderColor={isFound ? 'var(--color-accent-text)' : 'var(--color-text-muted)'}
           bg={isFound ? 'whiteAlpha.300' : 'transparent'}
           transition="border-color 0.2s ease, background-color 0.2s ease"
         >
@@ -261,10 +243,15 @@ export function PinPopupContent({
 
 // ── Phone bottom sheet ────────────────────────────────────────────────────────
 export function PinSheet({ isOpen, onClose, pin, ...contentProps }) {
+  const sheetRef = useRef(null);
   return (
-    <Drawer isOpen={isOpen && !!pin} onClose={onClose} placement="bottom">
+    <Drawer isOpen={isOpen && !!pin} onClose={onClose} placement="bottom"
+      initialFocusRef={sheetRef} returnFocusOnClose={false}>
       <DrawerOverlay bg="blackAlpha.300" />
       <DrawerContent
+        ref={sheetRef}
+        tabIndex={-1}
+        _focus={{ outline: 'none' }}
         bg="var(--color-bg-surface)"
         borderTopRadius="12px"
         maxH="75vh"

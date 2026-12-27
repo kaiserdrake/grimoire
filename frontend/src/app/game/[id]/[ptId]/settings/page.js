@@ -14,6 +14,7 @@ import { GameDetailModal } from '@/components/LazyModals';
 import RecentDrawer from '@/components/RecentDrawer';
 import { SnapshotCameraSetting } from '@/components/SnapshotCameraSetting';
 import { useAuth } from '@/context/AuthContext';
+import { useIsMobile } from '@/components/useIsMobile';
 import { api, getApiBase } from '@/utils/api';
 import MapCategoriesEditor from '@/components/settings/MapCategoriesEditor';
 import { slugifyGroup, normalizeIcon, resolveGroupCodes } from '@/utils/noteIcons';
@@ -110,7 +111,7 @@ function UnusedImages({ gameId, apiBase }) {
           <Button size="xs" leftIcon={<FiTrash2 size={11} />} onClick={remove} isLoading={deleting}
             style={{
               background: confirm ? 'var(--color-danger)' : 'var(--color-bg-subtle)',
-              color: confirm ? 'white' : 'var(--color-danger)', border: 'none',
+              color: confirm ? 'var(--color-text-inverse)' : 'var(--color-danger)', border: 'none',
             }}>
             {confirm
               ? `Click again to delete ${items.length}`
@@ -150,6 +151,7 @@ export default function GameSettingsPage({ params }) {
   const [loading, setLoading]           = useState(true);
   const [gameModalOpen, setGameModalOpen] = useState(false);
   const [recentOpen, setRecentOpen]     = useState(false);
+  const isMobile = useIsMobile();
   const [apiBase, setApiBase]           = useState('');
 
   // ── Auto-save status: 'idle' | 'saving' | 'saved' ───────────────────────────
@@ -290,7 +292,7 @@ export default function GameSettingsPage({ params }) {
           <Spinner style={{ color: 'var(--color-accent)' }} />
         </Flex>
       ) : (
-        <Box className="settings-tight" style={{ maxWidth: '760px', margin: '0 auto', padding: '1rem 1rem 3rem' }}>
+        <Box className="settings-tight" style={{ maxWidth: '960px', margin: '0 auto', padding: '1rem 1rem 3rem' }}>
           <Flex align="center" justify="space-between" mb={4} gap={3} wrap="wrap">
             <HStack spacing={2} minW={0}>
               <FiSettings size={15} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />
@@ -335,7 +337,7 @@ export default function GameSettingsPage({ params }) {
                           placeholder="group name"
                           style={{ background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)', maxWidth: '180px' }}
                         />
-                        <Text fontSize="10px" style={{ color: 'var(--color-text-muted)' }}>
+                        <Text fontSize="10px" flexShrink={0} whiteSpace="nowrap" style={{ color: 'var(--color-text-muted)' }}>
                           → :icon[{slug}_&lt;code&gt;]
                         </Text>
                         <Box flex={1} />
@@ -354,7 +356,7 @@ export default function GameSettingsPage({ params }) {
                       {(g.icons || []).length > 0 && (
                         <VStack spacing={1.5} align="stretch" mb={2}>
                           {/* Header row */}
-                          <HStack spacing={2} px={1} style={{ color: 'var(--color-text-muted)' }}>
+                          <HStack spacing={2} px={1} display={isMobile ? 'none' : 'flex'} style={{ color: 'var(--color-text-muted)' }}>
                             <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" style={{ width: '44px' }}>Icon</Text>
                             <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" flex={1}>Name</Text>
                             <Text fontSize="10px" textTransform="uppercase" letterSpacing="0.06em" style={{ width: '160px' }}>Code</Text>
@@ -378,14 +380,15 @@ export default function GameSettingsPage({ params }) {
                                     style={{ maxHeight: '32px', maxWidth: '38px', objectFit: 'contain' }}
                                   />
                                 </Box>
+                                <Flex flex={1} minW={0} gap={isMobile ? 1 : 2} direction={isMobile ? 'column' : 'row'} align="stretch">
                                 <Input
-                                  size="xs" flex={1}
+                                  size="xs" flex={isMobile ? 'none' : 1}
                                   value={ic.name}
                                   onChange={e => updateIcon(gIdx, iIdx, { name: e.target.value })}
                                   placeholder="Tooltip name"
                                   style={{ background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}
                                 />
-                                <Box style={{ width: '160px' }}>
+                                <Box style={{ width: isMobile ? '100%' : '160px' }}>
                                   <Input
                                     size="xs"
                                     value={ic.code}
@@ -397,6 +400,7 @@ export default function GameSettingsPage({ params }) {
                                     :icon[{token}]
                                   </Text>
                                 </Box>
+                                </Flex>
                                 <Tooltip label="Remove icon" hasArrow placement="top" openDelay={300}>
                                   <IconButton
                                     icon={<FiTrash2 size={12} />}
@@ -469,7 +473,7 @@ export default function GameSettingsPage({ params }) {
       )}
 
       {/* ── Add-icon-by-URL modal ── */}
-      <Modal isOpen={urlModalIdx != null} onClose={() => setUrlModalIdx(null)} size="sm" isCentered>
+      <Modal isOpen={urlModalIdx != null} onClose={() => setUrlModalIdx(null)} size="sm" isCentered returnFocusOnClose={false}>
         <ModalOverlay />
         <ModalContent className="settings-tight">
           <ModalHeader fontSize="sm">Add icon from URL</ModalHeader>

@@ -8,6 +8,7 @@
 // `MAP_SHORTCUTS` is exported so the README / other views can list the same set.
 // Keep it in sync with the key handler in app/game/[id]/[ptId]/map/page.js.
 
+import { useRef } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
   Box, Flex, Text, Kbd,
@@ -79,10 +80,12 @@ function Combo({ combo }) {
 }
 
 export default function ShortcutHelp({ isOpen, onClose }) {
+  const contentRef = useRef(null);
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="md" scrollBehavior="inside" isCentered>
+    <Modal isOpen={isOpen} onClose={onClose} size="md" scrollBehavior="inside" isCentered
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
-      <ModalContent mx={3}>
+      <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }} mx={3}>
         <ModalHeader fontSize="md">Map shortcuts</ModalHeader>
         <ModalCloseButton />
         <ModalBody pb={5}>

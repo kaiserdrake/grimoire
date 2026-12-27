@@ -119,6 +119,17 @@ export default function BulletinReader({ post, loading, onClose }) {
                 ),
                 // No onSourceEdit: the bulletin preview is read-only, so checkboxes
                 // and priority pills render disabled (search + sorting still work).
+                // Map and build embeds need the owner's data; say so instead of showing the block.
+                pre: ({ node, ...props }) => {
+                  const cls = node?.children?.[0]?.properties?.className;
+                  if (cls?.includes?.('language-map')) {
+                    return <div className="map-embed map-embed-problem">Embedded map (shown only in the note itself).</div>;
+                  }
+                  if (cls?.includes?.('language-build')) {
+                    return <div className="map-embed map-embed-problem">Embedded build (shown only in the note itself).</div>;
+                  }
+                  return <pre {...props} />;
+                },
                 table: ({ node, ...props }) => (
                   props.className?.includes?.('note-frontmatter')
                     ? <table {...props} />

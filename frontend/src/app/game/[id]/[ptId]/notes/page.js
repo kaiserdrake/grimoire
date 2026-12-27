@@ -9,17 +9,20 @@ import {
   Tabs, TabList, Tab, TabPanels, TabPanel, Input, FormControl, FormLabel,
   ModalFooter, VStack,
   Popover, PopoverTrigger, PopoverContent, PopoverBody, Portal,
+  Menu, MenuButton, MenuList, MenuItem, MenuItemOption, MenuOptionGroup, MenuDivider,
 } from '@chakra-ui/react';
 import {
   FiSave, FiPlus, FiFileText, FiFolder, FiHelpCircle, FiBold, FiItalic,
   FiCode, FiList, FiMinus, FiImage, FiUpload, FiLink, FiGrid, FiEye, FiEdit3,
   FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCamera, FiCheckSquare,
   FiColumns, FiPlusSquare, FiSidebar, FiCheckCircle, FiChevronRight, FiChevronDown,
-  FiCpu, FiBookmark,
+  FiCpu, FiBookmark, FiSliders, FiMoreVertical,
 } from 'react-icons/fi';
 import Loading from '@/components/Loading';
 import { interactiveProps } from '@/utils/a11y.mjs';
-import ShareLinkControls from '@/components/ShareLinkControls';
+import ShareLinkControls, { ShareLinkMenuItems } from '@/components/ShareLinkControls';
+import SidebarDrawer from '@/components/SidebarDrawer';
+import { useIsMobile } from '@/components/useIsMobile';
 import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
 import { loadGameFiles, prepareNoteRead } from '@/utils/gameFiles.mjs';
@@ -41,8 +44,14 @@ import { buildIconMap, iconTokenFor, normalizeIcon } from '@/utils/noteIcons';
 import NoteTable from '@/components/NoteTable';
 import { slugify, withHeadingSlugs } from '@/utils/headings';
 import TierList from '@/components/TierList';
+import MapEmbed from '@/components/MapEmbed';
+import MapEmbedPicker from '@/components/MapEmbedPicker';
+import BuildEmbed from '@/components/BuildEmbed';
+import BuildEmbedPicker from '@/components/BuildEmbedPicker';
+import { formatBuildBlock, formatMapBlock, retargetBuildBlock, retargetMapBlock } from '@/utils/embedBlocks.mjs';
 
 const NotePreview = dynamic(() => import('@/components/NotePreview'));
+const BuildEditorModal = dynamic(() => import('@/components/builds/BuildEditorModal'), { ssr: false });
 
 function SourceEditor({ session, textareaRef, ...props }) {
   const { content } = useSyncExternalStore(session.subscribe, session.current, session.current);
@@ -242,10 +251,12 @@ function ImageUploadModal({ isOpen, onClose, onInsert, gameId }) {
 
   const canInsert = (tabIndex === 1 || tabIndex === 3) ? !!file : tabIndex === 2 ? !!url.trim() : false;
 
+  const contentRef = useRef(null);
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} isCentered size="md" returnFocusOnClose={false}>
+    <Modal isOpen={isOpen} onClose={handleClose} isCentered size="md"
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
-      <ModalContent>
+      <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }}>
         <ModalHeader fontSize="0.95rem">
           Insert Image
         </ModalHeader>
@@ -433,7 +444,7 @@ function extractHeadings(markdown) {
 // `onPreviewTable(kind)` handles "Add table row/column" when there's no textarea
 // to act on (render-edit), using the table cell last clicked in the preview.
 const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, onOpenImageModal, platform, iconGroups, apiBase,
-  ensureTarget = (fn) => fn(), onPopover, onPreviewTable }) {
+  ensureTarget = (fn) => fn(), onPopover, onPreviewTable, gameId, onOpenBuild }) {
   const apply = (before, after = '', placeholder = '') => ensureTarget(() => {
     if (!textareaRef.current) return;
     insertAtCursor(textareaRef.current, before, after, placeholder);
@@ -441,6 +452,8 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
   }, after ? { before, after } : null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [buildPickerOpen, setBuildPickerOpen] = useState(false);
 
   const tableAction = (kind) => {
     const ta = textareaRef.current;
@@ -468,6 +481,23 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
       onChange(textareaRef.current.value);
     }
     closePicker(setIconPickerOpen);
+  };
+
+  const insertMap = (choice) => {
+    if (textareaRef.current) {
+      insertAtCursor(textareaRef.current, `\n${formatMapBlock(choice)}\n`);
+      onChange(textareaRef.current.value);
+    }
+    closePicker(setMapPickerOpen);
+  };
+
+  const insertBuild = (buildId, { openEditor } = {}) => {
+    if (textareaRef.current) {
+      insertAtCursor(textareaRef.current, `\n${formatBuildBlock(buildId)}\n`);
+      onChange(textareaRef.current.value);
+    }
+    closePicker(setBuildPickerOpen);
+    if (openEditor) onOpenBuild?.(buildId);
   };
 
   const ITEMS = [
@@ -503,6 +533,8 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
     { icon: <FiLayers size={12} />, label: 'Insert tier list', action: () => apply(
       '\n```tier\nS: \nA: \nB: \nC: \nD: \nUnranked: \n```\n'
     )},
+    { icon: <FiMap size={12} />, label: 'Insert map', action: () => openPicker(setMapPickerOpen) },
+    { icon: <FiSliders size={12} />, label: 'Insert build', action: () => openPicker(setBuildPickerOpen) },
     null,
     { icon: <FiCpu size={12} />, label: 'Insert gamepad button', action: () => openPicker(setPickerOpen) },
     { icon: <FiTag size={12} />, label: 'Insert preset icon', action: () => openPicker(setIconPickerOpen) },
@@ -537,6 +569,12 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
           onClose={() => closePicker(setIconPickerOpen)}
         />
       )}
+      {mapPickerOpen && (
+        <MapEmbedPicker gameId={gameId} onSelect={insertMap} onClose={() => closePicker(setMapPickerOpen)} />
+      )}
+      {buildPickerOpen && (
+        <BuildEmbedPicker gameId={gameId} onSelect={insertBuild} onClose={() => closePicker(setBuildPickerOpen)} />
+      )}
     </div>
   );
 });
@@ -547,7 +585,7 @@ function MarkdownHelpModal({ isOpen, onClose }) {
     { heading: 'Text formatting', rows: [['**bold**','Bold'],['*italic*','Italic'],['~~strikethrough~~','Strikethrough'],['`inline code`','Inline code']] },
     { heading: 'Headings',        rows: [['# H1','Heading 1'],['## H2','Heading 2'],['### H3','Heading 3']] },
     { heading: 'Lists',           rows: [['- item','Bullet list'],['1. item','Numbered list'],['- [ ] task','Task list']] },
-    { heading: 'Other',           rows: [['> quote','Blockquote'],['---','Horizontal rule'],['[text](url)','Link'],['![alt](url)','Image'],['| A | B |','Table'],[':btn[cross]', 'Gamepad button (canonical name)'],['```code```','Code block']] },
+    { heading: 'Other',           rows: [['> quote','Blockquote'],['---','Horizontal rule'],['[text](url)','Link'],['![alt](url)','Image'],['| A | B |','Table'],[':btn[cross]', 'Gamepad button (canonical name)'],['```code```','Code block'],['```map```','Map embed (Insert map button)'],['```build```','Character build (Insert build button)']] },
     { heading: 'Table headers',   rows: [
       ['| Name :search |','Filter box for this column'],
       ['| Done :check |','Cells hold [ ] / [x] as checkboxes'],
@@ -559,10 +597,12 @@ function MarkdownHelpModal({ isOpen, onClose }) {
       ['| Priority :sort2desc |','…then by this one, descending'],
     ] },
   ];
+  const contentRef = useRef(null);
   return (
-    <Modal isOpen={isOpen} onClose={onClose} isCentered size="sm" scrollBehavior="inside">
+    <Modal isOpen={isOpen} onClose={onClose} isCentered size="sm" scrollBehavior="inside"
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
-      <ModalContent maxH="80vh">
+      <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }} maxH="80vh">
         <ModalHeader fontSize="0.9rem">
           Markdown Reference
         </ModalHeader>
@@ -744,19 +784,24 @@ export default function NotesPage({ params }) {
   });
   // Phones are for reading: every note opens locked (rendered) there unless it was
   // unlocked on this device during this visit. Not persisted, so a reload reads again.
-  const [isMobile] = useState(() =>
-    typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 768px)').matches);
+  const isMobile = useIsMobile();
+  const [viewFirst] = useState(isMobile); // decided once: a resize must not lock a note mid-edit
   const [mobileUnlocked, setMobileUnlocked] = useState({});
-  // File browser starts collapsed. Desktop remembers the last choice; phones always
-  // start collapsed and fold it away again after a file is picked.
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    if (typeof window === 'undefined' || isMobile) return false;
+  // File browser starts collapsed. Desktop remembers the last choice; on phones it
+  // is a drawer that starts closed and folds away again after a file is picked.
+  const [deskSidebarOpen, setDeskSidebarOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
     try { return localStorage.getItem('grimoire:notesSidebarOpen') === '1'; } catch { return false; }
   });
-  const toggleSidebar = () => setSidebarOpen((open) => {
-    if (!isMobile) { try { localStorage.setItem('grimoire:notesSidebarOpen', open ? '0' : '1'); } catch {} }
-    return !open;
-  });
+  const [drawerSidebarOpen, setDrawerSidebarOpen] = useState(false);
+  const sidebarOpen = isMobile ? drawerSidebarOpen : deskSidebarOpen;
+  const toggleSidebar = () => {
+    if (isMobile) return setDrawerSidebarOpen((open) => !open);
+    setDeskSidebarOpen((open) => {
+      try { localStorage.setItem('grimoire:notesSidebarOpen', open ? '0' : '1'); } catch {}
+      return !open;
+    });
+  };
   // How an unlocked note is edited: 'split' (markdown editor beside the preview) or
   // 'render' (edit blocks in place in the preview). Global, not per file.
   const [editMode, setEditMode]             = useState(() => {
@@ -781,6 +826,14 @@ export default function NotesPage({ params }) {
   const saving       = notesState.saving;
 
   const [activeLine, setActiveLine]       = useState(null);
+  // The full-screen build editor lives here, so re-rendering the preview can't close it.
+  const [editorBuildId, setEditorBuildId] = useState(null);
+  // For build data notes. Stable, so the preview's components aren't remade; `open` is set below.
+  const openItemNoteRef = useRef(null);
+  const buildNotes = useMemo(() => ({
+    open: (noteId, notePtId) => openItemNoteRef.current?.(noteId, notePtId),
+    created: (notePtId, file) => setFilesByPt((prev) => ({ ...prev, [notePtId]: [...(prev[notePtId] || []), file] })),
+  }), []);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
 
   const openRequest = useRef(0);
@@ -798,7 +851,7 @@ export default function NotesPage({ params }) {
   // editor/preview layout doesn't flash between modes before content arrives.
   const isPresentMode = isLoadingFile
     ? isPresentModeRef.current
-    : !!(activeFileId != null && (lockedFiles[activeFileId] || (isMobile && !mobileUnlocked[activeFileId])));
+    : !!(activeFileId != null && (lockedFiles[activeFileId] || (viewFirst && !mobileUnlocked[activeFileId])));
   if (!isLoadingFile) isPresentModeRef.current = isPresentMode;
   const isRenderEdit = !isPresentMode && editMode === 'render';
 
@@ -812,7 +865,7 @@ export default function NotesPage({ params }) {
 
   const toggleLocked = () => {
     if (activeFileId == null) return;
-    if (isMobile) {
+    if (viewFirst) {
       // Unlocking also drops a saved lock; locking just returns to the mobile default.
       const unlocking = isPresentMode;
       setMobileUnlocked((prev) => {
@@ -845,7 +898,8 @@ export default function NotesPage({ params }) {
   // the row highlight to the clicked block.
   const lastCellRef = useRef(null); // table cell last clicked in the preview
   const handlePreviewClick = useCallback((e) => {
-    lastCellRef.current = e.target.closest?.('td, th') ?? null;
+    // Tables inside an embed (a pin's note) aren't part of this note.
+    lastCellRef.current = e.target.closest?.('.note-embed-shell') ? null : e.target.closest?.('td, th') ?? null;
     if (!isPresentMode) return;
     const el = e.target.closest?.('[data-source-line]');
     if (!el) return;
@@ -857,7 +911,7 @@ export default function NotesPage({ params }) {
   // double-click; a handled one calls preventDefault.
   const handlePreviewDoubleClick = useCallback((e) => {
     if (content !== noteSession.current().content || !isRenderEdit || e.defaultPrevented) return;
-    if (e.target.closest?.('input, textarea, button, select, a')) return;
+    if (e.target.closest?.('input, textarea, button, select, a, .note-embed-shell')) return;
     const el = e.target.closest?.('[data-block-start]');
     if (!el || !previewRef.current?.contains(el)) return;
     const start = Number(el.getAttribute('data-block-start'));
@@ -1046,6 +1100,40 @@ export default function NotesPage({ params }) {
     ].join('\n'));
   }, [noteSession, applySourceChange]);
 
+  // "Pick map" on a ```map embed whose map is gone.
+  const persistMapBlock = useCallback((source, position, choice) => {
+    if (!position || source !== noteSession.current().content) return;
+    const next = retargetMapBlock(source, position.start.line, position.end.line, choice);
+    if (next != null) applySourceChange(next);
+  }, [noteSession, applySourceChange]);
+
+  // "Choose another build" / "Create build" on a ```build embed whose build is gone.
+  const persistBuildBlock = useCallback((source, position, buildId) => {
+    if (!position || source !== noteSession.current().content) return;
+    const next = retargetBuildBlock(source, position.start.line, position.end.line, buildId);
+    if (next != null) applySourceChange(next);
+  }, [noteSession, applySourceChange]);
+
+  // "Edit syntax" on an embed: render-edit opens the block, split view selects
+  // its first body line in the editor.
+  const editEmbedSyntax = useCallback((source, position) => {
+    // A block editor committing on blur can shift lines before the preview catches up.
+    if (!position || source !== noteSession.current().content) return;
+    const lines = noteSession.current().content.split('\n');
+    const { line: start } = position.start;
+    const { line: end } = position.end;
+    if (isRenderEdit) {
+      setEditBlock({ start, end, original: lines.slice(start - 1, end).join('\n') });
+      return;
+    }
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const from = lines.slice(0, start).reduce((n, l) => n + l.length + 1, 0);
+    ta.focus();
+    ta.setSelectionRange(from, from + (lines[start]?.length ?? 0));
+    updateCursorLine();
+  }, [noteSession, isRenderEdit, updateCursorLine]);
+
   // Replace a source range [start, end) — used by note-table checkbox toggles and
   // priority nudges, which carry the offsets of their token in the markdown, and by
   // inline text-cell edits.
@@ -1113,6 +1201,7 @@ export default function NotesPage({ params }) {
 
     const anchor = range.commonAncestorContainer.nodeType === 1
       ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    if (anchor?.closest?.('.note-embed-shell')) return false;
     const el = anchor?.closest?.('td[data-cell-kind="text"][data-src-start], [data-block-start]');
     if (!el) return false;
 
@@ -1361,9 +1450,13 @@ export default function NotesPage({ params }) {
   }, [toast]);
 
   const selectFile = useCallback((ptId, fileId) => {
-    if (isMobile) setSidebarOpen(false);
+    setDrawerSidebarOpen(false);
     return openFile(ptId, fileId);
-  }, [isMobile, openFile]);
+  }, [openFile]);
+  openItemNoteRef.current = (noteId, notePtId) => {
+    setEditorBuildId(null);
+    selectFile(notePtId, noteId);
+  };
   const openGame = useCallback(() => setGameModalOpen(true), []);
   const openImageModal = useCallback(() => setImageModalOpen(true), []);
 
@@ -1462,6 +1555,40 @@ export default function NotesPage({ params }) {
           </div>
         );
       }
+      if (Array.isArray(cls) && cls.includes('language-map')) {
+        const raw = (codeEl.children?.[0]?.value || '').replace(/\n$/, '');
+        // Only a top-level block can be opened in place by render-edit.
+        const canEdit = !isPresentMode && (!isRenderEdit || !!props['data-block-start']);
+        return (
+          <div className="note-embed-shell" data-source-line={props['data-source-line']}
+            data-block-start={props['data-block-start']} data-block-end={props['data-block-end']}>
+            <MapEmbed
+              raw={raw}
+              gameId={id}
+              onPickMap={isPresentMode ? undefined : (choice) => persistMapBlock(node.data.source, node.position, choice)}
+              onEditSyntax={canEdit ? () => editEmbedSyntax(node.data.source, node.position) : undefined}
+            />
+          </div>
+        );
+      }
+      if (Array.isArray(cls) && cls.includes('language-build')) {
+        const raw = (codeEl.children?.[0]?.value || '').replace(/\n$/, '');
+        const canEdit = !isPresentMode && (!isRenderEdit || !!props['data-block-start']);
+        return (
+          <div className="note-embed-shell" data-source-line={props['data-source-line']}
+            data-block-start={props['data-block-start']} data-block-end={props['data-block-end']}>
+            <BuildEmbed
+              raw={raw}
+              gameId={id}
+              noteLocked={isPresentMode}
+              onPickBuild={isPresentMode ? undefined : (buildId) => persistBuildBlock(node.data.source, node.position, buildId)}
+              onEditSyntax={canEdit ? () => editEmbedSyntax(node.data.source, node.position) : undefined}
+              onOpenEditor={setEditorBuildId}
+              notesApi={buildNotes}
+            />
+          </div>
+        );
+      }
       return <pre {...props}>{children}</pre>;
     },
     'block-editor': ({ node }) => {
@@ -1470,7 +1597,7 @@ export default function NotesPage({ params }) {
       return <BlockEditor initial={target.original} onCommit={(text) => commitBlock(target, text)} onCancel={() => setEditBlock(null)}
         taRef={blockTaRef} holdRef={blockHoldRef} onReady={handleBlockReady} />;
     },
-  }), [iconMap, persistTierBlock, persistSourceRange, captureTableImage, clearTableImage, navigateSection, isPresentMode, commitBlock, handleBlockReady]);
+  }), [iconMap, persistTierBlock, persistSourceRange, captureTableImage, clearTableImage, navigateSection, isPresentMode, commitBlock, handleBlockReady, id, isRenderEdit, persistMapBlock, persistBuildBlock, buildNotes, editEmbedSyntax]);
 
   if (!user) return (
     <>
@@ -1481,32 +1608,40 @@ export default function NotesPage({ params }) {
     </>
   );
 
+  const inlineSidebar = !loading && (!activeFileId || (!isMobile && sidebarOpen));
+  const sidebar = (
+    <Sidebar
+      game={game}
+      playthroughs={playthroughs}
+      filesByPt={sortedFilesByPt}
+      activePtId={activePtId}
+      activeFileId={activeFileId}
+      onSelectFile={selectFile}
+      onNewFile={handleNewFile}
+      onDeleteFile={handleDeleteFile}
+      onRenameFile={handleRenameFile}
+      onOpenGame={openGame}
+      initialPtId={initialPtId}
+      gameId={id}
+      sort={fileSort}
+      onToggleSortMode={toggleSortMode}
+      onToggleSortDir={toggleSortDir}
+    />
+  );
+
   return (
     <>
       <Navbar />
       <GameTabBar gameId={id} ptId={activePtId || initialPtId} hasPlaythroughs={loading || playthroughs.length > 0} />
       {/* With no note open the file browser is the only way in, so it stays visible. */}
-      <div className={`notes-workspace${!loading && (sidebarOpen || !activeFileId) ? '' : ' notes-sidebar-collapsed'}`}>
+      <div className={`notes-workspace${inlineSidebar ? '' : ' notes-sidebar-collapsed'}${inlineSidebar && isMobile ? ' ws-browse' : ''}`}>
 
         {/* ── Left: Sidebar ── */}
-        {loading || !(sidebarOpen || !activeFileId) ? null : (
-          <Sidebar
-            game={game}
-            playthroughs={playthroughs}
-            filesByPt={sortedFilesByPt}
-            activePtId={activePtId}
-            activeFileId={activeFileId}
-            onSelectFile={selectFile}
-            onNewFile={handleNewFile}
-            onDeleteFile={handleDeleteFile}
-            onRenameFile={handleRenameFile}
-            onOpenGame={openGame}
-            initialPtId={initialPtId}
-            gameId={id}
-            sort={fileSort}
-            onToggleSortMode={toggleSortMode}
-            onToggleSortDir={toggleSortDir}
-          />
+        {inlineSidebar && sidebar}
+        {isMobile && !inlineSidebar && !loading && (
+          <SidebarDrawer title="Files" isOpen={sidebarOpen} onClose={() => setDrawerSidebarOpen(false)}>
+            {sidebar}
+          </SidebarDrawer>
         )}
 
         {/* ── Right: Editor ── */}
@@ -1520,8 +1655,8 @@ export default function NotesPage({ params }) {
             <>
               <div className="notes-editor-topbar">
               <HStack spacing={1} minW={0} flex={1}>
-                <Tooltip label={sidebarOpen ? 'Hide files' : 'Show files'} openDelay={400}>
-                  <IconButton icon={<FiSidebar size={13} />} size="xs" variant="ghost"
+                <Tooltip label={sidebarOpen ? 'Hide files' : 'Show files'} openDelay={400} isDisabled={isMobile}>
+                  <IconButton className="ws-tap" icon={<FiSidebar size={13} />} size="xs" variant="ghost"
                     aria-label={sidebarOpen ? 'Hide files' : 'Show files'} aria-pressed={sidebarOpen}
                     onClick={toggleSidebar}
                     style={{ color: sidebarOpen ? 'var(--color-accent)' : 'var(--color-text-muted)', flexShrink: 0 }} />
@@ -1547,12 +1682,13 @@ export default function NotesPage({ params }) {
                   </Text>
                 )}
                 </HStack>
-                <HStack spacing={2} flexShrink={0}>
-                  {isMobile ? (
-                    // Phones: the slider lives in a popover behind a compact "100%" button.
+                {isMobile ? (
+                  // Phones: save and lock stay in the bar, the rest lives in the overflow menu.
+                  <HStack spacing={1} flexShrink={0}>
+                    {/* The zoom slider sits in a popover behind a compact "100%" button. */}
                     <Popover placement="bottom-end" isLazy>
                       <PopoverTrigger>
-                        <button className="notes-zoom-reset notes-zoom-button" aria-label="Zoom">
+                        <button className="notes-zoom-reset notes-zoom-button ws-tap" aria-label="Zoom">
                           <FiSearch size={11} /> {previewZoom}%
                         </button>
                       </PopoverTrigger>
@@ -1574,20 +1710,56 @@ export default function NotesPage({ params }) {
                         </PopoverContent>
                       </Portal>
                     </Popover>
-                  ) : (
-                    <>
-                      {previewZoom !== 100 && (
-                        <button className="notes-zoom-reset" onClick={() => setPreviewZoom(100)}>Reset</button>
-                      )}
-                      <input
-                        type="range" min={100} max={300} step={10}
-                        value={previewZoom}
-                        onChange={e => setPreviewZoom(Number(e.target.value))}
-                        className="notes-zoom-slider"
-                      />
-                      <span className="notes-zoom-label">{previewZoom}%</span>
-                    </>
+                    {!isPresentMode && saving && <Spinner size="xs" style={{ color: 'var(--color-accent)' }} />}
+                    {!isPresentMode && <IconButton className="ws-tap" size="sm" aria-label="Save" icon={<FiSave size={15} />}
+                      onClick={handleManualSave} isDisabled={!isDirty || saving}
+                      style={{
+                        background: isDirty ? 'var(--color-accent)' : 'transparent',
+                        color: isDirty ? 'var(--color-accent-text)' : 'var(--color-text-muted)', border: 'none',
+                      }} />}
+                    <IconButton className="ws-tap" size="sm" variant="ghost" onClick={toggleLocked}
+                      aria-label={isPresentMode ? 'Unlock' : 'Lock'}
+                      icon={isPresentMode ? <FiUnlock size={15} /> : <FiLock size={15} />}
+                      style={{ color: 'var(--color-text-muted)' }} />
+                    <Menu placement="bottom-end">
+                      <MenuButton as={IconButton} className="ws-tap" size="sm" variant="ghost" aria-label="More actions"
+                        icon={<FiMoreVertical size={16} />} style={{ color: 'var(--color-text-muted)' }} />
+                      <Portal>
+                        <MenuList fontSize="sm" minW="220px">
+                          {!isPresentMode && (
+                            <>
+                              <MenuOptionGroup type="radio" value={editMode} onChange={changeEditMode}>
+                                <MenuItemOption value="split">Side-by-side editing</MenuItemOption>
+                                <MenuItemOption value="render">Render editing</MenuItemOption>
+                              </MenuOptionGroup>
+                              <MenuDivider />
+                            </>
+                          )}
+                          <MenuItem icon={<FiBookmark size={13} />} onClick={handlePublish} isDisabled={publishing}>
+                            Pin to bulletin
+                          </MenuItem>
+                          {isPresentMode && activeFileId != null && (
+                            <ShareLinkMenuItems key={`${user?.id}-${activeFileId}`} fileId={activeFileId} />
+                          )}
+                          {!isPresentMode && (
+                            <MenuItem icon={<FiHelpCircle size={13} />} onClick={() => setHelpOpen(true)}>Markdown help</MenuItem>
+                          )}
+                        </MenuList>
+                      </Portal>
+                    </Menu>
+                  </HStack>
+                ) : (
+                <HStack spacing={2} flexShrink={0}>
+                  {previewZoom !== 100 && (
+                    <button className="notes-zoom-reset" onClick={() => setPreviewZoom(100)}>Reset</button>
                   )}
+                  <input
+                    type="range" min={100} max={300} step={10}
+                    value={previewZoom}
+                    onChange={e => setPreviewZoom(Number(e.target.value))}
+                    className="notes-zoom-slider"
+                  />
+                  <span className="notes-zoom-label">{previewZoom}%</span>
                   {!isPresentMode && saving && (
                     <HStack spacing={1}>
                       <Spinner size="xs" style={{ color: 'var(--color-accent)' }} />
@@ -1604,7 +1776,7 @@ export default function NotesPage({ params }) {
                     onClick={handleManualSave} isLoading={saving} isDisabled={!isDirty}
                     style={{
                       background: isDirty ? 'var(--color-accent)' : 'var(--color-bg-subtle)',
-                      color: isDirty ? 'white' : 'var(--color-text-muted)', border: 'none',
+                      color: isDirty ? 'var(--color-accent-text)' : 'var(--color-text-muted)', border: 'none',
                     }}>
                     Save
                   </Button> }
@@ -1647,16 +1819,19 @@ export default function NotesPage({ params }) {
                     {isPresentMode ? 'Unlock' : 'Lock'}
                   </Button>
                 </HStack>
+                )}
               </div>
 
               {isRenderEdit && (
                 <MarkdownToolbar
+                  gameId={id}
                   textareaRef={toolTargetRef}
                   onChange={() => {}}
                   onOpenImageModal={() => ensureBlockTarget(() => { holdBlock(true); setImageModalOpen(true); })}
                   ensureTarget={ensureBlockTarget}
                   onPopover={holdBlock}
                   onPreviewTable={previewTableAction}
+                  onOpenBuild={setEditorBuildId}
                   platform={gamepad}
                   iconGroups={iconGroups}
                   apiBase={apiBase}
@@ -1667,9 +1842,11 @@ export default function NotesPage({ params }) {
               <div className="notes-split-pane" style={isLoadingFile ? { opacity: 0, pointerEvents: 'none' } : undefined}>
                 {!isPresentMode && !isRenderEdit && <div className="notes-editor-body">
                   <MarkdownToolbar
+                    gameId={id}
                     textareaRef={textareaRef}
                     onChange={applySourceChange}
                     onOpenImageModal={openImageModal}
+                    onOpenBuild={setEditorBuildId}
                     platform={gamepad}
                     iconGroups={iconGroups}
                     apiBase={apiBase}
@@ -1737,6 +1914,10 @@ export default function NotesPage({ params }) {
           onDeleted={() => setGameModalOpen(false)} />
       )}
       <MarkdownHelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
+      {editorBuildId && (
+        <BuildEditorModal gameId={id} ptId={activePtId || initialPtId} buildId={editorBuildId}
+          notesApi={buildNotes} onClose={() => setEditorBuildId(null)} />
+      )}
       <ImageUploadModal
         isOpen={imageModalOpen}
         onClose={() => { setImageModalOpen(false); if (blockHoldRef.current) holdBlock(false); }}

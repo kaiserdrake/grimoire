@@ -15,6 +15,10 @@ export const TARGET_STEP  = 26;
 export const MIN_STEP     = 16;
 export const SOFT_SPAN    = 96;
 
+// Packed swimlanes: sessions narrower than SHORT_PILL_PX become cover pins.
+export const SHORT_PILL_PX    = 58;
+export const PIN_PILL_W       = 36;
+
 export const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 export function parseDate(str) {
@@ -158,6 +162,7 @@ export function createTimeScale({
   zoom = 1,
   collapseEmptyYears = false,
   today = new Date(),
+  minTrackW = 0, // zoom-1 floor for narrow screens; zooming out still fits the viewport
   minYearPx = MIN_YEAR_PX,
   breakPx = BREAK_PX,
   minGapYears = MIN_GAP_YEARS,
@@ -172,7 +177,7 @@ export function createTimeScale({
   const effectiveMinYr  = collapseEmptyYears ? minYearPx : 0;
 
   const fitActiveW  = Math.max(0, viewportTrackW - breaksW);
-  const baseActiveW = Math.max(fitActiveW, activeYears * effectiveMinYr);
+  const baseActiveW = Math.max(fitActiveW, minTrackW - breaksW, activeYears * effectiveMinYr);
 
   const minZoom     = baseActiveW > 0 ? Math.min(1, Math.max(0.1, fitActiveW / baseActiveW)) : 1;
   const clampedZoom = Math.max(minZoom, Math.min(MAX_ZOOM, zoom));
@@ -439,4 +444,64 @@ export function computeCoverLayout(points, timeScale) {
   }
 
   return result;
+}
+
+/**
+ * Horizontal geometry for one session pill. `tickX` is always the true start
+ * date; a cover pin may be pulled left so it stays inside its own year span
+ * (never over a break column or past the end of the track).
+ */
+export function sessionPillGeometry(start, end, timeScale) {
+  const tickX = timeScale.dateToPx(start);
+  const rawW = Math.max(0, timeScale.dateEndToPx(end) - tickX);
+  if (rawW >= SHORT_PILL_PX) return { left: tickX, width: rawW, tickX, short: false };
+
+  const width = Math.max(PIN_PILL_W, rawW);
+  const span = timeScale.findSpanForDate(start);
+  const minX = span ? span.x : 0;
+  const maxX = span ? span.x + span.width : timeScale.trackWidth;
+  const left = Math.max(minX, Math.min(tickX, maxX - width));
+  return { left, width, tickX, short: true };
+}
+
+/**
+ * Greedy interval packing: each item ({ left, width }, in pixels) goes to the
+ * first lane that is free where it starts, which gives the fewest lanes. Uses
+ * the rendered width, so widened cover pins never collide.
+ */
+export function packSessionLanes(items, gap = 0) {
+  const sorted = [...items].sort((a, b) => (a.left - b.left) || (b.width - a.width));
+  const laneEnds = [];
+  const placed = sorted.map((item) => {
+    // Half a pixel of slack: back-to-back days meet at the same float edge.
+    let lane = laneEnds.findIndex((end) => end + gap <= item.left + 0.5);
+    if (lane === -1) lane = laneEnds.length;
+    laneEnds[lane] = item.left + item.width;
+    return { ...item, lane };
+  });
+  return { items: placed, laneCount: laneEnds.length };
+}
+
+/** One pixel cell per calendar month, for the clickable month headers. */
+export function buildMonthCells(timeScale) {
+  const cells = [];
+  for (const seg of timeScale.spans) {
+    let cursor = startOfMonth(seg.start);
+    while (cursor <= seg.end) {
+      const year = cursor.getFullYear();
+      const month = cursor.getMonth();
+      const last = endOfMonth(cursor);
+      const x = timeScale.dateToPx(cursor < seg.start ? seg.start : cursor);
+      const right = timeScale.dateEndToPx(last > seg.end ? seg.end : last);
+      cells.push({
+        key: `${year}-${String(month + 1).padStart(2, '0')}`,
+        year,
+        month,
+        x,
+        width: Math.max(0, right - x),
+      });
+      cursor = new Date(year, month + 1, 1);
+    }
+  }
+  return cells;
 }

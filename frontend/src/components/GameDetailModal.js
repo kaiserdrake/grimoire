@@ -167,7 +167,7 @@ function PlaythroughRow({ pt, allPlaythroughs, gameId, onUpdated, onDeleted, upd
       {/* Sessions table */}
       {open && (
         <Box borderTopWidth="1px" borderColor="var(--color-border-subtle)" overflowX="auto">
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <table className="session-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--color-bg-page)' }}>
                 <th style={{ ...info(), padding: '5px 8px', textAlign: 'left', fontWeight: 600, width: '28px' }}>#</th>
@@ -673,20 +673,7 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
     getApiBase().then(setApiBase).catch(() => {});
   }, [isOpen]);
 
-  // Focus the relevant header button after the modal animation settles
-  useEffect(() => {
-    if (!isOpen) return;
-    const t = setTimeout(() => {
-      const hasNoPlaythroughs = !playthroughs || playthroughs.length === 0;
-      const focused = game && isFocused(game.id);
-      if (hasNoPlaythroughs && !focused) {
-        addPtBtnRef.current?.focus();
-      } else {
-        focusBtnRef.current?.focus();
-      }
-    }, 150);
-    return () => clearTimeout(t);
-  }, [isOpen]);
+  const dialogRef = useRef(null);
 
   // Load user's configured platform list
   useEffect(() => {
@@ -777,9 +764,13 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
   const devPub = [game.developer, game.publisher].filter(Boolean).join(' | ');
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="2xl" isCentered scrollBehavior="inside">
+    <Modal isOpen={isOpen} onClose={onClose} size="2xl" isCentered scrollBehavior="inside"
+      initialFocusRef={dialogRef} returnFocusOnClose={false}>
       <ModalOverlay />
       <ModalContent
+        ref={dialogRef}
+        tabIndex={-1}
+        _focus={{ outline: 'none' }}
         // dvh tracks iOS Safari's visible area (vh includes the space under its
         // bottom toolbar, which clipped the footer); vh stays as the fallback.
         sx={{ maxHeight: '90vh', '@supports (height: 100dvh)': { maxHeight: '90dvh' } }}
@@ -924,10 +915,11 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
         <ModalBody py={4} overflowY="auto">
           <VStack spacing={4} align="stretch">
             {/* Cover + core info + synopsis */}
-            <HStack spacing={4} align="stretch">
+            <Flex gap={4} align="stretch" direction={{ base: 'column', sm: 'row' }}>
               <Image loading="lazy" decoding="async" src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover} borderRadius="md"
-                w="180px" h="240px" objectFit="cover" flexShrink={0} />
-              <VStack align="start" spacing={1} flex={1} minW={0} h="240px">
+                w={{ base: '150px', sm: '180px' }} h={{ base: '200px', sm: '240px' }} alignSelf={{ base: 'center', sm: 'flex-start' }}
+                objectFit="cover" flexShrink={0} />
+              <VStack align="start" spacing={1} flex={{ base: 'none', sm: 1 }} minW={0} h={{ base: 'auto', sm: '240px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
                   {firstReleaseYear && <span style={info()}>{firstReleaseYear}</span>}
                   {game.time_to_beat && (
@@ -960,7 +952,7 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
                   </Box>
                 )}
               </VStack>
-            </HStack>
+            </Flex>
             {/* Releases */}
             {releases.length > 0 && (
             <Box>

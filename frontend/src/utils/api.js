@@ -38,6 +38,12 @@ const apiFetch = async (path, options = {}) => {
   return res.json();
 };
 
+// Tells listeners in this tab (the build data notes) that a note changed.
+const announce = (type, detail) => (result) => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(type, { detail: detail ?? result }));
+  return result;
+};
+
 const shareLink = (path, reset) => reset
   ? apiFetch(`${path}/reset`, { method: 'POST' })
   : apiFetch(path);
@@ -108,9 +114,11 @@ export const api = {
     get:    (fileId)       => apiFetch(`/api/note-files/${fileId}`),
     save:   (fileId, data, keepalive = false) => {
       const body = JSON.stringify(data);
-      return apiFetch(`/api/note-files/${fileId}`, { method: 'PUT', body, keepalive: keepalive && new Blob([body]).size <= 65536 });
+      return apiFetch(`/api/note-files/${fileId}`, { method: 'PUT', body, keepalive: keepalive && new Blob([body]).size <= 65536 })
+        .then(announce('grimoire:note-saved'));
     },
-    delete: (fileId)       => apiFetch(`/api/note-files/${fileId}`, { method: 'DELETE' }),
+    delete: (fileId)       => apiFetch(`/api/note-files/${fileId}`, { method: 'DELETE' })
+      .then(announce('grimoire:note-deleted', { id: fileId })),
   },
 
   // Attachments (game-scoped, set = 'maps' | 'notes')
@@ -204,6 +212,22 @@ export const api = {
     create: (mapId, data)        => apiFetch(`/api/maps/${mapId}/pins`, { method: 'POST', body: JSON.stringify(data) }),
     update: (mapId, pinId, data) => apiFetch(`/api/maps/${mapId}/pins/${pinId}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (mapId, pinId)       => apiFetch(`/api/maps/${mapId}/pins/${pinId}`, { method: 'DELETE' }),
+  },
+
+  // Character builds, game-scoped. Row: { id, game_id, name, subtitle, data, created_at, updated_at }
+  builds: {
+    list:   (gameId)          => apiFetch(`/api/games/${gameId}/builds`),
+    get:    (gameId, buildId) => apiFetch(`/api/games/${gameId}/builds/${buildId}`),
+    // data = { name, subtitle?, data? }
+    create: (gameId, data)    => apiFetch(`/api/games/${gameId}/builds`, { method: 'POST', body: JSON.stringify(data) }),
+    update: (gameId, buildId, patch, { keepalive = false } = {}) => {
+      const body = JSON.stringify(patch);
+      return apiFetch(`/api/games/${gameId}/builds/${buildId}`,
+        { method: 'PATCH', body, keepalive: keepalive && new Blob([body]).size <= 65536 });
+    },
+    delete: (gameId, buildId) => apiFetch(`/api/games/${gameId}/builds/${buildId}`, { method: 'DELETE' }),
+    // A note of this game that builds read: { id, title, content, playthrough_id }
+    buildNote: (gameId, noteId) => apiFetch(`/api/games/${gameId}/note-files/${noteId}`),
   },
 
   // Users

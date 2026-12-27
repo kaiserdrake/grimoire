@@ -35,7 +35,7 @@ body {
 
 .grimoire-brand {
   font-family: var(--font-display);
-  font-variation-settings: "opsz" 32;
+  letter-spacing: 0.01em;
 }
 
 .tabular-nums {
@@ -221,6 +221,7 @@ body {
   display: grid;
   grid-template-columns: 200px 1fr;
   height: calc(100vh - 56px - 38px);
+  height: calc(100dvh - 56px - 38px); /* excludes mobile browser toolbars */
   overflow: hidden;
   border-top: none;
 }
@@ -419,7 +420,7 @@ body {
   font-size: 0.875rem;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 768px) {
   .notes-split-pane { flex-direction: column; }
   .notes-split-divider { width: auto; height: 1px; }
   .notes-preview-split { flex: 1; }
@@ -1308,9 +1309,8 @@ tr.notes-preview-line-active th:first-child {
 
 /* ── Mobile fallback ── */
 @media (max-width: 768px) {
-  .notes-workspace { grid-template-columns: 1fr; grid-template-rows: 160px 1fr; }
-  .notes-sidebar { border-right: none; border-bottom: 1px solid var(--color-border); }
-  .notes-workspace.notes-sidebar-collapsed { grid-template-rows: 1fr; }
+  .notes-workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+  .notes-sidebar { border-right: none; }
 }
 
 /* ── Map viewer ────────────────────────────────────────────────────────────── */
@@ -1366,7 +1366,7 @@ tr.notes-preview-line-active th:first-child {
   border-radius: 999px;
   border: 2px solid rgba(0, 0, 0, 0.55);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-  color: #fff;
+  color: var(--color-text-inverse);
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
@@ -1559,7 +1559,7 @@ tr.notes-preview-line-active th:first-child {
   height: 14px;
   border-radius: 50%;
   background: var(--color-accent);
-  color: #fff;
+  color: var(--color-accent-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1572,9 +1572,50 @@ tr.notes-preview-line-active th:first-child {
 .map-workspace {
   grid-template-columns: 280px 1fr;
 }
-@media (max-width: 640px) {
-  .map-workspace { grid-template-columns: 1fr; grid-template-rows: 220px 1fr; }
+/* Phones: the file browser is a drawer (SidebarDrawer). With nothing open it is
+   the whole page (.ws-browse) instead, and the empty right pane is dropped. */
+@media (max-width: 768px) {
+  .map-workspace { grid-template-columns: 1fr; }
+  .notes-workspace.ws-browse > .notes-editor-area { display: none; }
+  .notes-editor-topbar { height: 44px; padding: 0 0.35rem; }
+  .notes-editor-topbar .ws-tap.ws-tap { min-width: 36px; height: 36px; }
+  .sidebar-drawer .notes-sidebar-title-btn,
+  .sidebar-drawer .notes-sidebar-folder,
+  .sidebar-drawer .notes-sidebar-file { min-height: 36px; font-size: 0.8rem; }
 }
+
+.sidebar-drawer.chakra-modal__content {
+  max-width: min(320px, 85vw);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+  border-right: 1px solid var(--color-border);
+}
+.sidebar-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 0.25rem 0.35rem 0.25rem 0.75rem;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.85rem;
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.sidebar-drawer > .notes-sidebar,
+.sidebar-drawer > .map-sidebar { flex: 1; min-height: 0; border-right: none; }
+
+/* Session tables inside a phone-width card */
+@media (max-width: 480px) {
+  .session-table th, .session-table td { padding-left: 4px !important; padding-right: 4px !important; }
+}
+.session-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.session-form label {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  font-size: 0.7rem; font-weight: 600; color: var(--color-text-muted);
+}
+.session-form label.wide { grid-column: 1 / -1; }
+.session-form input, .session-form select { width: 100%; min-width: 0; min-height: 36px; box-sizing: border-box; }
 
 /* Sidebar shell holding the collapsible Maps + Legend sections */
 .map-sidebar {
@@ -1689,7 +1730,7 @@ tr.notes-preview-line-active th:first-child {
   transition: background 0.1s, color 0.1s;
 }
 .map-legend-scope button.active {
-  color: #fff;
+  color: var(--color-accent-text);
   background: var(--color-accent);
 }
 .map-legend-tip {
@@ -1811,7 +1852,7 @@ tr.notes-preview-line-active th:first-child {
   transition: left 0.12s, background 0.12s;
 }
 .map-legend-switch.on .map-legend-switch-track { background: var(--color-accent); border-color: var(--color-accent); }
-.map-legend-switch.on .map-legend-switch-thumb { left: 13px; background: #fff; }
+.map-legend-switch.on .map-legend-switch-thumb { left: 13px; background: var(--color-accent-text); }
 
 /* Group header: a button that hides/shows the whole group. The eye is
    tri-state — all, some (dimmed) or none (crossed) visible. */
@@ -2264,8 +2305,23 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   transform: translateY(-2px);
 }
 
-/* ── Hover title overlay ────────────────────────────────────────────────────── */
-.game-card-hover-title {
+/* ── Cover card: status badge and title caption ────────────────────────────── */
+.game-card-status {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 2px 5px;
+  border: 1px solid;
+  border-radius: var(--radius-xs);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+/* The scrim is theme-independent: it always sits on cover art. */
+.game-card-caption {
   position: absolute;
   bottom: 0;
   left: 0;
@@ -2275,26 +2331,19 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   font-weight: 600;
   color: #fff;
   line-height: 1.3;
-  background: linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0) 100%);
-  opacity: 0;
-  transition: opacity 0.15s ease;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+  background: linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.6) 55%, rgba(0,0,0,0) 100%);
   pointer-events: none;
+}
+.game-card-caption > span {
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
 
-.game-card:hover .game-card-hover-title,
-.game-card:focus-visible .game-card-hover-title {
-  opacity: 1;
-}
-
 /* ── Touch & coarse-pointer accessibility ─────────────────────────────────── */
 @media (hover: none) {
-  .game-card-hover-title {
-    opacity: 1;
-  }
   .tier-item-edit {
     display: inline-flex;
   }
@@ -2565,8 +2614,9 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 .map-floor-switcher button:focus-visible,
 .map-floor-pill:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .map-floor-switcher button:disabled { opacity: 0.4; cursor: default; }
-.map-floor-switcher button[aria-current="true"] {
-  color: #fff;
+.map-floor-switcher button[aria-current="true"],
+.map-floor-switcher button[aria-current="true"]:hover:not(:disabled) {
+  color: var(--color-accent-text);
   background: var(--color-accent);
 }
 .map-floor-badge {
@@ -2607,4 +2657,447 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 /* Leaflet sets its own font stack; add the bundled Japanese font to it. */
 .leaflet-container.leaflet-container {
   font-family: 'Helvetica Neue', Arial, Helvetica, 'Noto Sans JP Variable', sans-serif;
+}
+
+/* ── Map embeds in notes (```map) ── */
+.note-embed-shell { margin: 0.75em 0; cursor: default; }
+.notes-render-edit .note-embed-shell[data-block-start] { cursor: default; }
+.map-embed {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.notes-preview-line-active .map-embed { border-color: var(--color-accent); }
+.map-embed-bar,
+.map-embed-problem { display: flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0.6rem; font-size: 0.8rem; }
+.map-embed-bar { background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border-subtle); }
+.map-embed-title {
+  font-family: var(--font-display); font-weight: 600; color: var(--color-text-primary);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.map-embed-count { color: var(--color-text-muted); white-space: nowrap; }
+.map-embed-actions { margin-left: auto; display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
+.map-embed-problem { flex-wrap: wrap; color: var(--color-text-secondary); }
+.map-embed-problem-text { flex: 1; min-width: 10rem; }
+.map-embed-frame { position: relative; }
+.map-embed-note { padding: 0.75rem; font-size: 0.8rem; color: var(--color-text-muted); }
+/* The preview's image styling must not reach Leaflet's map and pin images. */
+.notes-preview-content .map-embed .leaflet-container img:not(.gp-img):not(.note-icon) {
+  border: 0; border-radius: 0; margin: 0;
+}
+.notes-preview-content .map-embed .leaflet-container img.map-pin-img { border-radius: 50%; }
+/* A tapped pin: a card inside the frame. It scrolls by itself and, at its ends,
+   hands the swipe back to the page (no overscroll containment). */
+.map-embed-pin-card {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 2;
+  max-width: 360px; max-height: calc(100% - 16px);
+  display: flex; flex-direction: column;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  cursor: auto;
+}
+.map-embed-pin-head { display: flex; align-items: flex-start; gap: 0.4rem; padding: 4px 4px 4px 10px; flex-shrink: 0; }
+.map-embed-pin-title { flex: 1; min-width: 0; font-weight: 600; font-size: 0.85rem; overflow-wrap: anywhere; }
+.map-embed-pin-note { overflow-y: auto; min-height: 0; padding: 0 10px 8px; }
+.map-embed-picker-backdrop {
+  position: fixed; inset: 0; z-index: 1500;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.4); backdrop-filter: blur(2px);
+}
+.map-embed-picker {
+  width: min(340px, 92vw); max-height: 90vh;
+  display: flex; flex-direction: column;
+  padding: 0.6rem;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+.map-embed-picker--focus { width: min(600px, 94vw); overflow-y: auto; }
+.map-embed-picker-list { display: flex; flex-direction: column; overflow-y: auto; min-height: 0; max-height: 50vh; }
+.map-embed-picker-search {
+  width: 100%; margin-bottom: 0.4rem; padding: 0.3rem 0.5rem; flex-shrink: 0;
+  font-size: 16px; color: var(--color-text-primary);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+}
+.map-embed-preview {
+  flex-shrink: 0; overflow: hidden;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+}
+
+/* ── Character builds (```build and the Builds tab) ── */
+.game-tab-bar { overflow-x: auto; scrollbar-width: none; }
+.game-tab-bar::-webkit-scrollbar { display: none; }
+.game-tab-bar > span, .game-tab-btn { flex-shrink: 0; white-space: nowrap; }
+
+.build-card {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  overflow: clip; /* not "hidden", which would stop the skill panel sticking */
+  cursor: auto;
+}
+.notes-preview-line-active .build-card { border-color: var(--color-accent); }
+/* Plain buttons (Chakra's CSS reset is off). */
+.build-stat-row, .build-list-main, .build-slot, .build-cell, .build-chip, .build-node-name, .build-node-step {
+  border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.build-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem;
+  padding: 0.35rem 0.6rem; font-size: 0.8rem;
+  background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border-subtle);
+}
+.build-bar-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+.build-title { font-family: var(--font-display); font-weight: 600; color: var(--color-text-primary); }
+.build-muted { color: var(--color-text-muted); font-size: 0.75rem; }
+.build-error { color: var(--color-danger); font-size: 0.75rem; }
+.build-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.build-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 0.4rem; }
+.build-push { margin-left: auto; }
+
+.build-sheet-wrap { container-type: inline-size; }
+.build-sheet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* The shadow draws the dividers, whatever ends up beside or below a section. */
+.build-section { grid-column: 1 / -1; min-width: 0; box-shadow: 0 0 0 1px var(--color-border-subtle); }
+.build-section.half { grid-column: span 1; }
+.build-section-head {
+  display: flex; align-items: center; gap: 0.35rem; padding: 0.35rem 0.7rem;
+  background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+}
+.build-section-head .build-section-title { flex: 1; min-width: 60px; font-weight: 600; }
+.build-add-section {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; padding: 0.5rem 0.7rem;
+  background: var(--color-bg-subtle); border-top: 1px solid var(--color-border-subtle);
+}
+.build-pane { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; padding: 0.7rem; font-size: 0.85rem; }
+.build-pane-label {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-secondary);
+}
+.build-empty { font-size: 0.8rem; color: var(--color-text-muted); }
+.build-sheet-note { padding: 0.5rem 0.7rem; }
+.build-empty-sheet { padding: 1.2rem 0.7rem; text-align: center; }
+.build-wrap { flex-wrap: wrap; }
+.build-warning { display: flex; align-items: flex-start; gap: 0.35rem; font-size: 0.75rem; color: var(--color-warning); }
+.build-warning > svg { flex-shrink: 0; margin-top: 2px; }
+
+.build-stat { border-bottom: 1px dashed var(--color-border-subtle); }
+.build-stat:last-of-type { border-bottom: none; }
+.build-stat-row {
+  display: flex; align-items: center; gap: 0.35rem; width: 100%; min-height: 30px;
+  padding: 0.25rem 0.3rem; border-radius: var(--radius-xs); text-align: left;
+  transition: background 0.12s ease;
+}
+.build-stat-row:hover { background: var(--color-bg-hover); }
+.build-stat-chevron { display: inline-flex; color: var(--color-text-muted); flex-shrink: 0; }
+.build-stat-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.build-stat-total { font-family: var(--font-mono); font-weight: 600; }
+.build-delta {
+  display: inline-block; padding: 0 0.35rem; border-radius: var(--radius-pill);
+  font-family: var(--font-mono); font-size: 0.72rem;
+  color: var(--color-success); background: var(--color-success-subtle);
+}
+.build-delta.down { color: var(--color-danger); background: var(--color-danger-subtle); }
+.build-delta.unmatched { color: var(--color-text-muted); background: var(--color-bg-subtle); }
+.build-stat-detail { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.15rem 0.3rem 0.5rem; font-size: 0.78rem; }
+.build-source { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding-left: 0.9rem; }
+.build-source > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.build-stat-edit { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem; }
+
+.build-note-bar {
+  display: flex; flex-direction: column; gap: 0.35rem; padding: 0.45rem 0.7rem;
+  background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border-subtle);
+}
+.build-columns > span { flex-shrink: 0; }
+.build-palette { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.build-chip {
+  display: inline-flex; align-items: center; gap: 0.2rem; min-height: 26px; padding: 0.1rem 0.55rem;
+  font-size: 0.75rem; color: var(--color-text-secondary); background: var(--color-bg-subtle);
+  border: 1px dashed var(--color-border); border-radius: var(--radius-pill); cursor: grab;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.build-chip:hover:not(:disabled) { background: var(--color-bg-hover); border-color: var(--color-accent); color: var(--color-text-primary); }
+.build-chip:disabled { opacity: 0.4; cursor: default; }
+.build-palette, .build-grid { user-select: none; -webkit-user-select: none; }
+.build-slot.movable { cursor: grab; }
+.build-slot.dragging { opacity: 0.4; }
+.build-drag-ghost {
+  position: fixed; z-index: 2000; transform: translate(12px, 12px); pointer-events: none;
+  padding: 0.2rem 0.6rem; font-size: 0.75rem; font-weight: 600; white-space: nowrap;
+  color: var(--color-accent-text); background: var(--color-accent); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+.build-columns { display: flex; align-items: center; gap: 0.4rem; }
+
+.build-grid { display: grid; gap: 4px; overflow-x: auto; }
+.build-slot, .build-cell {
+  min-width: 0; min-height: 60px; border-radius: var(--radius-sm);
+  transition: background 0.12s, border-color 0.12s;
+}
+.build-cell {
+  display: flex; align-items: center; justify-content: center;
+  color: var(--color-text-muted); border: 1px dashed var(--color-border-subtle);
+}
+.build-cell:hover:not(:disabled) { background: var(--color-bg-hover); border-color: var(--color-accent); color: var(--color-accent); }
+.build-slot {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  padding: 2px; text-align: center; line-height: 1.2; overflow-wrap: anywhere; overflow: hidden;
+  background: var(--color-bg-subtle); border: 1px solid var(--color-border);
+}
+.build-slot:hover { background: var(--color-bg-hover); }
+.build-slot.empty { border-style: dashed; color: var(--color-text-muted); }
+.build-slot.problem { border-color: var(--color-warning); color: var(--color-warning); }
+.build-slot.selected, .build-cell.selected { border-color: var(--color-accent); background: var(--color-accent-subtle); color: var(--color-text-primary); }
+.build-slot.over, .build-cell.over { border: 2px solid var(--color-accent); background: var(--color-accent-subtle); }
+.build-slot-name, .build-slot-item {
+  max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.build-slot-name { font-size: 0.62rem; color: var(--color-text-muted); -webkit-line-clamp: 1; }
+.build-slot.selected .build-slot-name { color: var(--color-text-secondary); }
+.build-slot-item { font-size: 0.68rem; font-weight: 600; }
+.build-slot.empty .build-slot-item { font-weight: 400; }
+/* The preview's image styling must not reach item icons. */
+.build-item-icon,
+.notes-preview-content img.note-icon.build-item-icon { width: 24px; height: 24px; object-fit: contain; flex-shrink: 0; margin: 0; }
+
+.build-slot-panel { display: flex; flex-direction: column; gap: 0.4rem; padding-top: 0.35rem; border-top: 1px solid var(--color-border-subtle); }
+.build-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.build-pick-label { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.3rem; min-width: 0; overflow-wrap: anywhere; }
+.build-pick-on.build-pick-on { border-color: var(--color-accent); background: var(--color-accent-subtle); }
+.build-item-name { font-weight: 600; overflow-wrap: anywhere; }
+.build-item-detail { display: flex; flex-direction: column; gap: 0.3rem; }
+.build-item-detail:empty { display: none; }
+.build-mods { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.build-notes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8rem; color: var(--color-text-secondary); }
+
+.build-add { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.2rem; }
+.build-badge {
+  margin-left: 0.4rem; padding: 0 0.35rem; font-size: 0.68rem; white-space: nowrap;
+  color: var(--color-warning); background: var(--color-warning-subtle); border-radius: var(--radius-pill);
+}
+.build-flag { margin-right: 0.3rem; color: var(--color-warning); }
+.build-picker { width: auto; max-width: 100%; }
+.build-hint { font-size: 0.78rem; color: var(--color-accent); }
+.build-link-editor > .chakra-select__wrapper { flex: 1; }
+.build-pane .map-zoom-level { cursor: default; }
+.build-pane .map-zoom-level:hover { background: none; color: var(--color-text-secondary); }
+
+.build-points { font-weight: 600; font-family: var(--font-mono); }
+.build-points.over { color: var(--color-warning); }
+.build-cap { display: flex; align-items: center; gap: 0.3rem; }
+.build-cap .build-field { width: 4.5rem; }
+/* Only sideways scrolling: the tree grows with the page, so it never traps a swipe. */
+.build-tree {
+  overflow-x: auto; overflow-y: hidden;
+  background: var(--color-bg-subtle); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm);
+}
+.build-tree-canvas {
+  position: relative; min-width: 100%; cursor: grab;
+  background: radial-gradient(circle, var(--color-border) 1.5px, transparent 2px) 0 0 / 20px 20px;
+}
+.build-tree-canvas > svg { position: absolute; top: 0; left: 0; pointer-events: none; }
+.build-link { stroke: var(--color-text-muted); stroke-width: 1.5; }
+.build-link.on { stroke: var(--color-accent); stroke-width: 2.5; }
+.build-arrow { fill: var(--color-text-muted); }
+.build-link.selected { stroke: var(--color-accent); stroke-width: 4; }
+.build-link.draft { stroke: var(--color-accent); stroke-dasharray: 5 4; }
+/* A wide, invisible target over each link; swipes still scroll. */
+.build-link-hit { stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; }
+.build-handle {
+  position: absolute; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--color-bg-surface); border: 2px solid var(--color-accent); cursor: crosshair; touch-action: none;
+}
+.build-node {
+  position: absolute; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--color-bg-surface); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm); user-select: none; -webkit-user-select: none;
+}
+.build-node.on { border: 2px solid var(--color-accent); background: var(--color-accent-subtle); }
+/* A light tint keeps the theme's text readable; the band on top carries the colour. */
+.build-node.filled {
+  background: color-mix(in srgb, var(--node-fill) 22%, var(--color-bg-surface));
+  box-shadow: inset 0 5px 0 var(--node-fill), inset 0 6px 0 var(--node-edge), var(--shadow-sm);
+}
+/* Neither state relies on the background: invested has a solid rank bar, unmet a dashed edge and an icon. */
+.build-node.unmet { border: 2px dashed var(--color-warning); }
+.build-node.selected { outline: 2px solid var(--color-accent); }
+.build-node.arranging { touch-action: none; cursor: grab; }
+.build-node-name {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 0.25rem;
+  padding: 0 0.3rem; font-size: 0.75rem; font-weight: 600; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere;
+}
+.build-node-name > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.build-node-rank {
+  display: flex; align-items: center; justify-content: space-between; height: 34px; flex-shrink: 0;
+  font-family: var(--font-mono); font-size: 0.75rem; border-top: 1px solid var(--color-border-subtle);
+}
+.build-node-rank > span { flex: 1; text-align: center; }
+.build-node-step { display: flex; align-items: center; justify-content: center; width: 42px; height: 34px; }
+.build-node-step:hover:not(:disabled) { background: var(--color-bg-hover); }
+.build-node-step:disabled { opacity: 0.3; cursor: default; }
+.build-node.on .build-node-rank { background: var(--color-accent); color: var(--color-accent-text); }
+.build-node.on .build-node-step:disabled { opacity: 0.5; }
+.build-node.on .build-node-step:hover:not(:disabled) { background: var(--color-accent-hover); }
+/* Touch: the tree opens at 80%, so targets get 50px of canvas to stay 40px on screen.
+   Visuals don't change, except that the rank buttons are a little wider. */
+@media (pointer: coarse) {
+  .build-node { overflow: visible; }
+  .build-node-name { position: relative; overflow: visible; }
+  .build-node-name::after { content: ''; position: absolute; inset: -12px 0 0; }
+  .build-node-rank { border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+  .build-node-step { position: relative; width: 50px; }
+  .build-node-step::after { content: ''; position: absolute; inset: 0 0 -16px; }
+  .build-orb::after { content: ''; position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; transform: translate(-50%, -50%); }
+  .build-handle::after { content: ''; position: absolute; inset: -6px; }
+  .build-link-hit { stroke-width: 23; }
+}
+.build-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.build-swatch {
+  width: 26px; height: 26px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1px solid var(--color-border); outline: 2px solid transparent; outline-offset: 2px;
+  background: var(--node-fill);
+}
+button.build-swatch:not(.none) { border: 2px solid var(--node-edge); }
+.build-element {
+  display: inline-flex; align-items: center; gap: 0.35rem; min-height: 30px; padding: 0 0.55rem 0 0.3rem;
+  border: 1px solid var(--color-border); border-radius: 999px; background: transparent; color: inherit;
+  font: inherit; font-size: 0.75rem; cursor: pointer;
+}
+.build-element > .build-swatch { width: 18px; height: 18px; border: 2px solid var(--node-edge); cursor: inherit; }
+.build-element[aria-pressed="true"] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); font-weight: 600; }
+
+/* Element fills. Light and dark get an outline that stands out in that theme. */
+:root {
+  --build-fill-fire: #E8490F;
+  --build-fill-water: #1660D0;
+  --build-fill-ice: #A6E6F8;
+  --build-fill-lightning: #FFE22E;
+  --build-fill-earth: #8B5A2B;
+  --build-fill-wind: #4FD3B4;
+  --build-fill-nature: #3A8A26;
+  --build-fill-poison: #AE2FB0;
+  --build-fill-light: #FFF4B8;
+  --build-fill-dark: #2C1B47;
+  --build-edge-light: #9A7610;
+  --build-edge-ice: #2B87A8;
+  --build-edge-lightning: #8F7A00;
+  --build-edge-wind: #1C8A70;
+}
+[data-theme="dark"] {
+  --build-edge-light: #FFE89A;
+  --build-edge-dark: #B29BEA;
+  --build-edge-ice: #A6E6F8;
+  --build-edge-lightning: #FFE22E;
+  --build-edge-wind: #4FD3B4;
+  --build-edge-water: #4C8DF0;
+  --build-edge-earth: #B98352;
+  --build-edge-nature: #5CB845;
+  --build-edge-poison: #D45BD6;
+}
+.build-swatch[aria-pressed="true"] { outline-color: var(--color-accent); }
+/* "No fill": a struck-through circle. */
+.build-swatch.none {
+  background: linear-gradient(135deg, transparent 45%, var(--color-danger) 45% 55%, transparent 55%), var(--color-bg-surface);
+}
+/* Stuck to the bottom of the screen, so a tall tree doesn't push it out of reach. */
+.build-node-panel {
+  display: flex; flex-direction: column; gap: 0.4rem; padding: 0.5rem 0;
+  border-top: 1px dashed var(--color-border-subtle); background: var(--color-bg-surface);
+  position: sticky; bottom: 0; z-index: 2; max-height: 40vh; overflow-y: auto;
+}
+.build-node-panel > * { flex-shrink: 0; }
+
+/* The "spheres" style. State is told by shape: unlocked has a second ring, unmet a
+   dashed edge and a warning mark, selected a dotted halo and an underlined name. */
+.build-orb-node {
+  position: absolute; display: flex; flex-direction: column; align-items: center;
+  pointer-events: none; user-select: none; -webkit-user-select: none;
+}
+.build-orb-node > * { pointer-events: auto; cursor: pointer; }
+.build-orb-node.arranging { touch-action: none; }
+.build-orb {
+  position: relative; box-sizing: border-box; width: 44px; height: 44px; flex-shrink: 0; padding: 0;
+  border-radius: 50%; border: 2px solid var(--color-text-muted); background: var(--color-bg-subtle);
+}
+.build-orb.filled {
+  --orb: color-mix(in srgb, var(--node-fill) 45%, var(--color-bg-subtle));
+  border: 2px solid var(--node-edge);
+  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--orb) 40%, white), var(--orb) 55%,
+    color-mix(in srgb, var(--orb) 65%, black));
+}
+.build-orb-node.on .build-orb {
+  box-shadow: 0 0 0 3px var(--color-bg-subtle), 0 0 0 5px var(--color-text-primary);
+}
+.build-orb-node.on .build-orb:not(.filled) { border: 5px solid var(--color-text-primary); }
+.build-orb-node.on .build-orb.filled { --orb: var(--node-fill); }
+.build-orb-node.unmet .build-orb,
+.build-orb-node.unmet.on .build-orb:not(.filled) { border: 3px dashed var(--color-warning); }
+.build-orb-node.selected .build-orb { outline: 3px dotted var(--color-accent); outline-offset: 7px; }
+.build-orb-flag {
+  position: absolute; top: -9px; right: -11px; display: flex; padding: 2px; border-radius: 50%;
+  color: var(--color-warning); background: var(--color-bg-surface);
+}
+/* A halo in the canvas colour keeps the text readable where lines pass. */
+.build-orb-label {
+  display: flex; flex-direction: column; align-items: center; max-width: 100%; margin-top: 7px; text-align: center;
+  font-size: 0.72rem; line-height: 1.15; color: var(--color-text-primary);
+  text-shadow: 0 0 3px var(--color-bg-subtle), 0 0 3px var(--color-bg-subtle), 0 0 2px var(--color-bg-subtle);
+}
+.build-orb-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  overflow-wrap: anywhere; font-weight: 600;
+}
+.build-orb-node.selected .build-orb-name { text-decoration: underline; }
+.build-orb-rank { font-family: var(--font-mono); }
+/* Hides a link line where it would strike through the text. */
+.build-orb-label > span { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--color-bg-subtle) 85%, transparent); }
+
+.build-editor { display: flex; flex-direction: column; gap: 0.65rem; width: 100%; max-width: 960px; margin: 0 auto; }
+.build-title-input { font-family: var(--font-display); font-weight: 600; }
+.build-editor-state { display: flex; flex-direction: column; align-items: center; gap: 0.6rem; padding: 3rem 1rem; color: var(--color-text-muted); }
+.build-save { display: inline-flex; align-items: center; gap: 0.3rem; flex-shrink: 0; }
+.build-page-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0.75rem; background: var(--color-bg-page); }
+
+.build-list-item {
+  display: flex; align-items: center; gap: 0.1rem; padding-right: 0.3rem;
+  color: var(--color-text-secondary); transition: background 0.1s ease, color 0.1s ease;
+}
+.build-list-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.build-list-item.active { background: var(--color-accent-subtle); color: var(--color-accent); }
+.build-list-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px;
+  padding: 0.3rem 0.5rem; text-align: left; font-size: 0.75rem; line-height: 1.25;
+}
+.build-list-title-row { display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
+.build-list-name { font-weight: 500; }
+.build-list-item.active .build-list-name { font-weight: 600; }
+.build-list-sub { padding-left: 1rem; font-size: 0.68rem; }
+
+@container (max-width: 560px) {
+  .build-section.half { grid-column: 1 / -1; }
+}
+@media (pointer: coarse) {
+  .build-topbar { min-height: 44px; height: auto; padding: 0.15rem 0.4rem; }
+  .build-editor button:not(.build-node-name):not(.build-node-step):not(.build-orb):not(.build-swatch),
+  .build-card button:not(.build-node-name):not(.build-node-step):not(.build-orb):not(.build-swatch),
+  .build-topbar button,
+  .build-topbar a,
+  .build-list-item button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  .build-pane .map-zoom-controls { height: 40px; }
+  .build-pane .map-zoom-btn { width: 40px; }
+  .build-element { min-height: 40px; }
+}
+@media (max-width: 640px) {
+  /* 16px stops iOS zooming in on a focused field. */
+  .build-field.build-field { font-size: 16px; }
+  .build-stat-row { min-height: 40px; }
 }

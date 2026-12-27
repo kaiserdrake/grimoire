@@ -5,6 +5,11 @@ import {
   buildHeaderTicks,
   computeCoverLayout,
   findActiveYears,
+  sessionPillGeometry,
+  packSessionLanes,
+  buildMonthCells,
+  SHORT_PILL_PX,
+  PIN_PILL_W,
   MIN_YEAR_PX,
   BREAK_PX,
   TARGET_STEP,
@@ -282,4 +287,100 @@ test('computeCoverLayout shifts edge clusters inward as a unit without crossing 
   for (let i = 1; i < xs.length; i++) {
     assert.ok(xs[i] - xs[i - 1] >= MIN_STEP - 1e-6);
   }
+});
+
+// ── Packed swimlanes ─────────────────────────────────────────────────────────
+
+const yearScale = (extra = {}) => createTimeScale({
+  rangeStart: d(2026, 1, 1),
+  rangeEnd: d(2026, 12, 31),
+  containerWidth: 730,
+  labelWidth: 0,
+  today: d(2026, 12, 27),
+  ...extra,
+});
+
+test('packSessionLanes reuses the first free lane, so lanes follow concurrency', () => {
+  const { items, laneCount } = packSessionLanes([
+    { id: 'late', left: 300, width: 50 },
+    { id: 'long', left: 0, width: 200 },
+    { id: 'overlap', left: 50, width: 100 },
+    { id: 'third', left: 60, width: 40 },
+    { id: 'next', left: 200, width: 60 },
+  ]);
+  assert.equal(laneCount, 3);
+  assert.deepEqual(
+    Object.fromEntries(items.map((i) => [i.id, i.lane])),
+    { long: 0, overlap: 1, third: 2, next: 0, late: 0 },
+  );
+});
+
+test('packSessionLanes honours the gap, tolerates float edges and handles no items', () => {
+  const touching = [{ left: 0, width: 100.0000001 }, { left: 100, width: 10 }];
+  assert.equal(packSessionLanes(touching).laneCount, 1);
+  assert.equal(packSessionLanes(touching, 4).laneCount, 2);
+  assert.deepEqual(packSessionLanes([]), { items: [], laneCount: 0 });
+});
+
+test('sessionPillGeometry widens short sessions to a pin that stays inside the track', () => {
+  const ts = yearScale(); // 2px per day
+  const long = sessionPillGeometry(d(2026, 3, 1), d(2026, 4, 29), ts);
+  assert.equal(long.short, false);
+  assert.ok(long.width >= SHORT_PILL_PX);
+  assert.equal(long.left, long.tickX);
+
+  const oneDay = sessionPillGeometry(d(2026, 3, 21), d(2026, 3, 21), ts);
+  assert.equal(oneDay.short, true);
+  assert.equal(oneDay.width, PIN_PILL_W);
+  assert.equal(oneDay.left, oneDay.tickX);
+
+  const lastDay = sessionPillGeometry(d(2026, 12, 30), d(2026, 12, 31), ts);
+  assert.equal(lastDay.left, ts.trackWidth - PIN_PILL_W);
+  assert.ok(lastDay.tickX > lastDay.left);
+
+  // Two 1-day sessions a week apart collide as pins and need two lanes.
+  const near = [d(2026, 3, 1), d(2026, 3, 8)].map((day) => sessionPillGeometry(day, day, ts));
+  assert.equal(packSessionLanes(near).laneCount, 2);
+});
+
+test('sessionPillGeometry keeps a pin out of the following year break', () => {
+  const ts = createTimeScale({
+    rangeStart: d(2020, 1, 1),
+    rangeEnd: d(2026, 12, 31),
+    sessions: [{ start_date: '2020-12-30', end_date: '2020-12-30' }],
+    containerWidth: 900,
+    labelWidth: 0,
+    collapseEmptyYears: true,
+    today: d(2026, 12, 27),
+  });
+  const pin = sessionPillGeometry(d(2020, 12, 30), d(2020, 12, 30), ts);
+  assert.ok(pin.left + pin.width <= ts.breaks[0].x + 1e-6);
+});
+
+test('buildMonthCells tiles each span with one cell per month and skips break years', () => {
+  const ts = yearScale();
+  const cells = buildMonthCells(ts);
+  assert.equal(cells.length, 12);
+  assert.equal(cells[0].key, '2026-01');
+  assert.equal(cells[0].x, 0);
+  for (let i = 1; i < cells.length; i++) {
+    assert.ok(Math.abs(cells[i - 1].x + cells[i - 1].width - cells[i].x) < 1e-6);
+  }
+  const gappy = createTimeScale({
+    rangeStart: d(2020, 1, 1),
+    rangeEnd: d(2026, 12, 31),
+    sessions: [{ start_date: '2020-02-01', end_date: '2020-03-01' }],
+    labelWidth: 0,
+    collapseEmptyYears: true,
+    today: d(2026, 12, 27),
+  });
+  assert.deepEqual([...new Set(buildMonthCells(gappy).map((c) => c.year))], [2020, 2026]);
+});
+
+test('minTrackW gives narrow screens a wider default track that can still zoom out to fit', () => {
+  const narrow = yearScale({ containerWidth: 340, minTrackW: 640 });
+  assert.equal(narrow.trackWidth, 640);
+  assert.ok(narrow.getResetScrollLeft() > 0);
+  assert.ok(Math.abs(yearScale({ containerWidth: 340, minTrackW: 640, zoom: 0.1 }).trackWidth - 340) < 1e-6);
+  assert.equal(yearScale({ minTrackW: 640 }).trackWidth, 730);
 });

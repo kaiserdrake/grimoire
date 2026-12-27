@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody, ModalFooter,
   Button, Radio, RadioGroup, Stack, Text,
@@ -34,10 +34,13 @@ export default function FloorParentModal({ isOpen, onClose, map, candidates, tit
     if (ok) onClose();
   };
 
+  const contentRef = useRef(null);
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="sm" isCentered>
+    <Modal isOpen={isOpen} onClose={onClose} size="sm" isCentered
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
-      <ModalContent mx={3}>
+      <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }} mx={3}>
         <ModalHeader fontSize="md">{title}</ModalHeader>
         <ModalCloseButton />
         <ModalBody>

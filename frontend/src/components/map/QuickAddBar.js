@@ -59,7 +59,7 @@ function Chip({ active, onClick, title, children }) {
       border="1px solid"
       borderColor={active ? 'var(--color-accent)' : 'var(--color-border)'}
       bg={active ? 'var(--color-accent)' : 'var(--color-bg-surface)'}
-      color={active ? 'white' : 'var(--color-text-secondary)'}
+      color={active ? 'var(--color-accent-text)' : 'var(--color-text-secondary)'}
       _hover={active ? undefined : { bg: 'var(--color-bg-hover)', color: 'var(--color-text-primary)' }}
       transition="background 0.15s, color 0.15s"
     >

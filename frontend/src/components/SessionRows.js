@@ -7,6 +7,7 @@ import { PT_STATUS_LABELS, PT_STATUS_STYLE } from '@/constants/playthroughs';
 import { fmtDate, sessionDays } from '@/utils/sessions.mjs';
 import { api } from '@/utils/api';
 import HoldToDelete from './HoldToDelete';
+import { useIsMobile } from './useIsMobile';
 
 const info = (color = 'var(--color-text-muted)') => ({
   margin: 0, fontSize: '0.75rem', lineHeight: '1.4', color,
@@ -58,10 +59,38 @@ export function StatusBadge({ status }) {
   );
 }
 
+// Phones: the edit/add form as a stacked grid instead of table columns.
+function StackedSessionForm({ startDate, setStartDate, endDate, setEndDate, status, setStatus, actions }) {
+  return (
+    <tr style={{ background: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
+      <td colSpan={6} style={{ padding: '8px' }}>
+        <div className="session-form">
+          <label>Start
+            <input type="date" style={inputStyle} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </label>
+          <label>End
+            <input type="date" style={inputStyle} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+          </label>
+          <label className="wide">Status
+            <select style={inputStyle} value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="playing">Playing</option>
+              <option value="pend">Pended</option>
+              <option value="completed">Completed</option>
+              <option value="dropped">Dropped</option>
+            </select>
+          </label>
+        </div>
+        {actions}
+      </td>
+    </tr>
+  );
+}
+
 // ── Session row ───────────────────────────────────────────────────────────────
 
 export function SessionRow({ session, index, ptId, onUpdated, onDeleted }) {
   const toast = useToast();
+  const isMobile = useIsMobile();
   const [editing,   setEditing]   = useState(false);
   const [startDate, setStartDate] = useState(session.start_date?.slice(0, 10) || '');
   const [endDate,   setEndDate]   = useState(session.end_date?.slice(0, 10) || '');
@@ -121,6 +150,21 @@ export function SessionRow({ session, index, ptId, onUpdated, onDeleted }) {
   };
 
   if (editing) {
+    const actions = (
+      <HStack justify="space-between">
+        <HoldToDelete onDelete={handleDelete} size="xs" icon={<FiTrash2 size={11} />} />
+        <HStack spacing={2}>
+          <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+          <Button size="xs" variant="primary" isLoading={saving} onClick={handleSave}>Save</Button>
+        </HStack>
+      </HStack>
+    );
+    if (isMobile) {
+      return (
+        <StackedSessionForm startDate={startDate} setStartDate={setStartDate} endDate={endDate} setEndDate={setEndDate}
+          status={status} setStatus={setStatus} actions={actions} />
+      );
+    }
     return (
       <>
         <tr style={{ background: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
@@ -145,13 +189,7 @@ export function SessionRow({ session, index, ptId, onUpdated, onDeleted }) {
         {/* Buttons on their own row — Delete left, Cancel/Save right */}
         <tr style={{ background: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
           <td colSpan={6} style={{ padding: '4px 8px 8px' }}>
-            <HStack justify="space-between">
-              <HoldToDelete onDelete={handleDelete} size="xs" icon={<FiTrash2 size={11} />} />
-              <HStack spacing={2}>
-                <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
-                <Button size="xs" variant="primary" isLoading={saving} onClick={handleSave}>Save</Button>
-              </HStack>
-            </HStack>
+            {actions}
           </td>
         </tr>
       </>
@@ -199,6 +237,7 @@ export function SessionRow({ session, index, ptId, onUpdated, onDeleted }) {
 // The add-session form. Opened from the playthrough footer's "+ Add session".
 export function AddSessionRow({ ptId, onAdded, onClose }) {
   const toast = useToast();
+  const isMobile = useIsMobile();
   const [startDate, setStartDate] = useState('');
   const [endDate,   setEndDate]   = useState('');
   const [status,    setStatus]    = useState('playing');
@@ -226,6 +265,20 @@ export function AddSessionRow({ ptId, onAdded, onClose }) {
     }
   };
 
+  const actions = (
+    <HStack spacing={2}>
+      <Button size="xs" variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button size="xs" variant="primary" isLoading={saving} onClick={handleAdd}>Add</Button>
+    </HStack>
+  );
+
+  if (isMobile) {
+    return (
+      <StackedSessionForm startDate={startDate} setStartDate={setStartDate} endDate={endDate} setEndDate={setEndDate}
+        status={status} setStatus={setStatus} actions={actions} />
+    );
+  }
+
   // Open state: inputs on first row, buttons on second row
   return (
     <>
@@ -250,10 +303,7 @@ export function AddSessionRow({ ptId, onAdded, onClose }) {
       </tr>
       <tr style={{ background: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border-subtle)' }}>
         <td colSpan={6} style={{ padding: '4px 8px 8px' }}>
-          <HStack spacing={2}>
-            <Button size="xs" variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button size="xs" variant="primary" isLoading={saving} onClick={handleAdd}>Add</Button>
-          </HStack>
+          {actions}
         </td>
       </tr>
     </>

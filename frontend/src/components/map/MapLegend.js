@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useRef } from 'react';
 import {
   Drawer, DrawerOverlay, DrawerContent, DrawerHeader, DrawerBody, DrawerCloseButton,
 } from '@chakra-ui/react';
@@ -179,10 +179,12 @@ export default MemoMapLegend;
 
 // Phones: the same legend in a Chakra bottom drawer, so the map stays in view.
 export function MapLegendDrawer({ isOpen, onClose, title = 'Filters', showTip = false, ...legendProps }) {
+  const drawerRef = useRef(null);
   return (
-    <Drawer isOpen={isOpen} placement="bottom" onClose={onClose}>
+    <Drawer isOpen={isOpen} placement="bottom" onClose={onClose}
+      initialFocusRef={drawerRef} returnFocusOnClose={false}>
       <DrawerOverlay />
-      <DrawerContent className="map-legend-drawer">
+      <DrawerContent ref={drawerRef} tabIndex={-1} _focus={{ outline: 'none' }} className="map-legend-drawer">
         <DrawerCloseButton />
         <DrawerHeader fontSize="sm" py={3}>{title}</DrawerHeader>
         <DrawerBody>

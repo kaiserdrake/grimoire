@@ -74,7 +74,7 @@ function PlaythroughCard({ pt, allPlaythroughs, defaultOpen, onUpdated }) {
       {/* Sessions table */}
       {open && (
         <Box borderTopWidth="1px" borderColor="var(--color-border-subtle)" overflowX="auto">
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <table className="session-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--color-bg-page)' }}>
                 {['#', 'Start', 'End', 'Status', 'Days', ''].map((h, i) => (
@@ -104,6 +104,9 @@ function PlaythroughCard({ pt, allPlaythroughs, defaultOpen, onUpdated }) {
     </Box>
   );
 }
+
+// Below the navbar and game tab bar; dvh excludes mobile browser toolbars.
+const VIEWPORT_HEIGHT = { height: 'calc(100vh - 94px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 94px)' } };
 
 // ── Game info card ────────────────────────────────────────────────────────────
 function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clearFocus, playthroughs, onTagUpdate }) {
@@ -141,11 +144,11 @@ function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clear
     <Box mb={5} p={4} borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="md"
       bg="var(--color-bg-subtle)">
 
-      {/* ── Top row: cover + two-column details ── */}
-      <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start' }}>
+      {/* ── Top row: cover + two-column details (stacked on phones) ── */}
+      <Flex gap="14px" direction={{ base: 'column', sm: 'row' }} align={{ base: 'stretch', sm: 'flex-start' }}>
 
         {/* Cover */}
-        <Box flexShrink={0} borderRadius="md" overflow="hidden" w="105px" h="140px"
+        <Box flexShrink={0} alignSelf={{ base: 'center', sm: 'flex-start' }} borderRadius="md" overflow="hidden" w="105px" h="140px"
           boxShadow="0 2px 8px rgba(0,0,0,0.25)">
           <img loading="lazy" decoding="async" src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
@@ -188,7 +191,7 @@ function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clear
           </div>
 
           {/* Two-column meta */}
-          <div style={{ display: 'flex', gap: '16px' }}>
+          <Flex gap="16px" direction={{ base: 'column', sm: 'row' }}>
 
             {/* Left col: genres / dev / pub / series */}
             {leftMeta.length > 0 && (
@@ -204,7 +207,7 @@ function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clear
 
             {/* Right col: ratings + time to beat */}
             {hasRightCol && (
-              <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-start' }}>
+              <Flex flexShrink={0} direction={{ base: 'row', sm: 'column' }} gap={{ base: '16px', sm: '8px' }} align="flex-start">
                 {hasRatings && (
                   <div style={{ display: 'flex', gap: '8px' }}>
                     {game.aggregated_rating != null && <RatingBadge score={game.aggregated_rating} label="Critics" />}
@@ -219,11 +222,11 @@ function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clear
                     <span style={{ ...metaLabel }}>To beat</span>
                   </div>
                 )}
-              </div>
+              </Flex>
             )}
-          </div>
+          </Flex>
         </div>
-      </div>
+      </Flex>
 
       {/* ── Synopsis (collapsible) ── */}
       {game.summary && (
@@ -303,7 +306,7 @@ export default function PlaythroughPage({ params }) {
     <>
       <Navbar />
       <GameTabBar gameId={id} ptId={ptId} hasPlaythroughs={loading || playthroughs.length > 0} />
-      <Flex justify="center" align="center" height="calc(100vh - 94px)">
+      <Flex justify="center" align="center" sx={VIEWPORT_HEIGHT}>
         <SignInPrompt>Please sign in.</SignInPrompt>
       </Flex>
     </>
@@ -315,14 +318,8 @@ export default function PlaythroughPage({ params }) {
       <GameTabBar gameId={id} ptId={ptId} hasPlaythroughs={loading || playthroughs.length > 0} />
       <RecentDrawer isOpen={recentOpen} onToggle={() => setRecentOpen(o => !o)} />
 
-      <div style={{
-        height: 'calc(100vh - 94px)',
-        overflowY: 'auto',
-        padding: '1.5rem 2rem',
-        maxWidth: '860px',
-        margin: '0 auto',
-        boxSizing: 'border-box',
-      }}>
+      <Box sx={VIEWPORT_HEIGHT} overflowY="auto" py={{ base: 3, md: 6 }} px={{ base: 3, md: 8 }}
+        maxW="860px" mx="auto" boxSizing="border-box">
         {loading ? (
           <Loading py={16} />
         ) : !game ? (
@@ -434,7 +431,7 @@ export default function PlaythroughPage({ params }) {
             </Box>
           </>
         )}
-      </div>
+      </Box>
 
       {game && gameModalOpen && (
         <GameDetailModal

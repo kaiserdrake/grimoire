@@ -26,6 +26,10 @@ import {
   adoptUncategorisedPins, selectCategories, isValidPinStyle,
 } from './mapCategories.js';
 import { MAP_FLOOR_DDL, validateLayerInput, moveMapLayer } from './mapFloors.js';
+import {
+  BUILD_DDL, LIMITS as BUILD_LIMITS, validateBuildInput, embeddedBuildIds, expandBuildBlocks,
+  normalizeData as normalizeBuildData, parseBuildNote,
+} from './builds.js';
 import { isAuthenticated, isAdmin, requireSession, optionalBearer, generateApiToken, issueSession, sessionUser } from './auth.js';
 
 dotenv.config();
@@ -577,7 +581,21 @@ app.get('/api/users/:id/export', isAuthenticated, isAdmin, async (req, res) => {
             ) ORDER BY p.created_at
           ) FILTER (WHERE p.id IS NOT NULL),
           '[]'
-        ) AS playthroughs
+        ) AS playthroughs,
+        COALESCE((
+          SELECT json_agg(b.* ORDER BY b.created_at, b.id)
+          FROM game_builds b
+          WHERE b.game_id = g.id AND b.user_id = g.user_id
+        ), '[]') AS builds,
+        COALESCE((
+          SELECT json_agg(jsonb_build_object('id', n.id, 'title', n.title, 'content', n.content) ORDER BY n.id)
+          FROM note_files n
+          JOIN playthroughs np ON np.id = n.playthrough_id
+          WHERE np.game_id = g.id AND n.user_id = g.user_id AND n.id IN (
+            SELECT (b.data->>'noteId')::numeric FROM game_builds b
+            WHERE b.game_id = g.id AND b.user_id = g.user_id AND jsonb_typeof(b.data->'noteId') = 'number'
+          )
+        ), '[]') AS build_notes
       FROM games g
       LEFT JOIN playthroughs p ON p.game_id = g.id AND p.user_id = g.user_id
       WHERE g.user_id = $1
@@ -1203,6 +1221,30 @@ const expandNoteIcons = async (content, { gameId, userId, req }) => {
   }
 };
 
+// Replaces ```build blocks in shared raw markdown with plain tables, using only the
+// note owner's builds and build data notes for the note's game: an id typed into a note
+// or a build can't reach anyone else's. Best-effort, like the icons above.
+const expandNoteBuilds = async (content, { gameId, userId }) => {
+  try {
+    const ids = embeddedBuildIds(content);
+    if (!ids.length) return content;
+    const { rows } = await query(
+      'SELECT id, name, subtitle, data FROM game_builds WHERE id = ANY($1::int[]) AND user_id=$2 AND game_id=$3',
+      [ids, userId, gameId]
+    );
+    const noteIds = [...new Set(rows.map((b) => normalizeBuildData(b.data).noteId).filter(Boolean))];
+    const notes = noteIds.length ? (await query(
+      `SELECT nf.id, nf.content FROM note_files nf JOIN playthroughs p ON p.id = nf.playthrough_id
+        WHERE nf.id = ANY($1::int[]) AND nf.user_id=$2 AND p.game_id=$3`,
+      [noteIds, userId, gameId]
+    )).rows : [];
+    return expandBuildBlocks(content, new Map(rows.map((b) => [b.id, b])),
+      new Map(notes.map((n) => [n.id, { status: 'ok', catalog: parseBuildNote(n.content) }])));
+  } catch {
+    return content;
+  }
+};
+
 // Only a signed-in owner can retrieve or reset share links.
 async function noteShare(req, res) {
   try {
@@ -1256,7 +1298,8 @@ app.get('/api/note-files/:fileId/raw', optionalBearer, async (req, res) => {
     }
 
     const { game_id, user_id } = result.rows[0];
-    const content = await expandNoteIcons(result.rows[0].content ?? '', { gameId: game_id, userId: user_id, req });
+    const withIcons = await expandNoteIcons(result.rows[0].content ?? '', { gameId: game_id, userId: user_id, req });
+    const content = await expandNoteBuilds(withIcons, { gameId: game_id, userId: user_id });
 
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.send(content);
@@ -1304,7 +1347,8 @@ app.get('/api/focus/readme/raw', optionalBearer, async (req, res) => {
     if (result.rows.length === 0) return res.status(404).send('No README note for the focused game.');
 
     const { game_id, user_id } = result.rows[0];
-    const content = await expandNoteIcons(result.rows[0].content ?? '', { gameId: game_id, userId: user_id, req });
+    const withIcons = await expandNoteIcons(result.rows[0].content ?? '', { gameId: game_id, userId: user_id, req });
+    const content = await expandNoteBuilds(withIcons, { gameId: game_id, userId: user_id });
 
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.send(content);
@@ -2113,6 +2157,131 @@ app.post('/api/map-categories/:id/adopt', isAuthenticated, async (req, res) => {
   }
 });
 
+// ── CHARACTER BUILDS ──────────────────────────────────────────────────────────
+// Per user and game; validation in builds.js. Every statement filters on both.
+
+// A build data note: this user's, in a playthrough of this game.
+app.get('/api/games/:gameId/note-files/:fileId', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  const fileId = parseId(req.params.fileId);
+  if (gameId === null || fileId === null) return res.status(404).json({ message: 'Note file not found.' });
+  try {
+    const { rows } = await query(
+      `SELECT nf.id, nf.title, nf.content, nf.playthrough_id, nf.updated_at
+         FROM note_files nf JOIN playthroughs p ON p.id = nf.playthrough_id
+        WHERE nf.id=$1 AND nf.user_id=$2 AND p.game_id=$3`,
+      [fileId, req.user.id, gameId]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Note file not found.' });
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('Error reading build data note:', err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.get('/api/games/:gameId/builds', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  try {
+    if (!(await ownedGame(gameId, req.user.id))) return res.status(404).json({ message: 'Game not found.' });
+    const { rows } = await query(
+      'SELECT * FROM game_builds WHERE game_id=$1 AND user_id=$2 ORDER BY created_at, id',
+      [gameId, req.user.id]
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error('Error listing builds:', err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.post('/api/games/:gameId/builds', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  const userId = req.user.id;
+  try {
+    if (!(await ownedGame(gameId, userId))) return res.status(404).json({ message: 'Game not found.' });
+    const v = validateBuildInput(req.body);
+    if (!v.ok) return res.status(400).json({ message: v.message });
+    const { name, subtitle, data } = v.value;
+    const row = await withTransaction(async (client) => {
+      // Serialise concurrent creates for one game so the cap holds.
+      await client.query('SELECT id FROM games WHERE id=$1 FOR UPDATE', [gameId]);
+      const count = await client.query(
+        'SELECT COUNT(*)::int AS n FROM game_builds WHERE game_id=$1 AND user_id=$2', [gameId, userId]
+      );
+      if (count.rows[0].n >= BUILD_LIMITS.builds) return null;
+      const { rows } = await client.query(
+        'INSERT INTO game_builds (game_id, user_id, name, subtitle, data) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+        [gameId, userId, name, subtitle, JSON.stringify(data)]
+      );
+      return rows[0];
+    });
+    if (!row) return res.status(409).json({ message: `At most ${BUILD_LIMITS.builds} builds per game.` });
+    res.status(201).json(row);
+  } catch (err) {
+    console.error('Error creating build:', err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.get('/api/games/:gameId/builds/:buildId', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  const buildId = parseId(req.params.buildId);
+  if (gameId === null || buildId === null) return res.status(404).json({ message: 'Build not found.' });
+  try {
+    const { rows } = await query(
+      'SELECT * FROM game_builds WHERE id=$1 AND game_id=$2 AND user_id=$3',
+      [buildId, gameId, req.user.id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Build not found.' });
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('Error reading build:', err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.patch('/api/games/:gameId/builds/:buildId', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  const buildId = parseId(req.params.buildId);
+  const userId = req.user.id;
+  if (gameId === null || buildId === null) return res.status(404).json({ message: 'Build not found.' });
+  const v = validateBuildInput(req.body, { partial: true });
+  if (!v.ok) return res.status(400).json({ message: v.message });
+  try {
+    const keys = Object.keys(v.value); // validated allowlist, safe as column names
+    const sets = keys.map((k, i) => `${k}=$${i + 1}`);
+    const vals = keys.map((k) => (k === 'data' ? JSON.stringify(v.value.data) : v.value[k]));
+    const { rows } = await query(
+      `UPDATE game_builds SET ${sets.join(', ')}, updated_at=NOW()
+        WHERE id=$${keys.length + 1} AND game_id=$${keys.length + 2} AND user_id=$${keys.length + 3} RETURNING *`,
+      [...vals, buildId, gameId, userId]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Build not found.' });
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('Error updating build:', err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+app.delete('/api/games/:gameId/builds/:buildId', isAuthenticated, async (req, res) => {
+  const gameId = parseId(req.params.gameId);
+  const buildId = parseId(req.params.buildId);
+  if (gameId === null || buildId === null) return res.status(404).json({ message: 'Build not found.' });
+  try {
+    const { rows } = await query(
+      'DELETE FROM game_builds WHERE id=$1 AND game_id=$2 AND user_id=$3 RETURNING id',
+      [buildId, gameId, req.user.id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Build not found.' });
+    res.json({ message: 'Build deleted.' });
+  } catch (err) {
+    console.error('Error deleting build:', err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
 // ── USER SETTINGS ─────────────────────────────────────────────────────────────
 app.get('/api/settings/:key', isAuthenticated, async (req, res) => {
   const { key } = req.params;
@@ -2283,6 +2452,7 @@ async function runMigrations() {
   // Map pin types (categories): DDL is fatal on error like the rest; backfill and reconcile are not.
   for (const sql of MAP_CATEGORY_DDL) await query(sql);
   for (const sql of MAP_FLOOR_DDL) await query(sql);
+  for (const sql of BUILD_DDL) await query(sql);
   try {
     const r = await withTransaction((client) => backfillMapCategories(client));
     if (!r.skipped) {

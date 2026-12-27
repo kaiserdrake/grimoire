@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, ModalFooter, Button, VStack, HStack, Text, Avatar,
@@ -146,10 +146,13 @@ export default function SettingsModal({ isOpen, onClose }) {
     onClose();
   };
 
+  const contentRef = useRef(null);
+
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} size="md" isCentered scrollBehavior="inside">
+    <Modal isOpen={isOpen} onClose={handleClose} size="md" isCentered scrollBehavior="inside"
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
-      <ModalContent className="settings-tight" maxH="90vh">
+      <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }} className="settings-tight" maxH="90vh">
         <ModalHeader>
           Settings
         </ModalHeader>

@@ -163,7 +163,7 @@ export default function MapSearch({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="lg" isCentered scrollBehavior="inside">
+    <Modal isOpen={isOpen} onClose={onClose} size="lg" isCentered scrollBehavior="inside" returnFocusOnClose={false}>
       <ModalOverlay />
       <ModalContent className="map-search" mt="12vh" alignSelf="flex-start">
         <div className="map-search-field">

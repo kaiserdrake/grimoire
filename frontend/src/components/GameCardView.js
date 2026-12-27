@@ -1,11 +1,16 @@
 'use client';
 
 import { Box } from '@chakra-ui/react';
-import { TAG_CONFIG } from '@/constants/tags';
+import { TAG_CONFIG, TAG_STYLE } from '@/constants/tags';
+import { PT_STATUS_LABELS } from '@/constants/playthroughs';
+import { cardStatus } from '@/utils/libraryView.mjs';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 
 export default function GameCardView({ game, onClick }) {
   const tagCfg = game.tag ? TAG_CONFIG[game.tag] : null;
+  const status = cardStatus(game);
+  const statusLabel = PT_STATUS_LABELS[status] ?? TAG_CONFIG[status]?.label;
+  const statusStyle = TAG_STYLE[status];
 
   return (
     <Box
@@ -13,6 +18,7 @@ export default function GameCardView({ game, onClick }) {
       onClick={onClick}
       role="button"
       tabIndex={0}
+      aria-label={statusLabel ? `${game.title}, ${statusLabel}` : game.title}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClick?.(); }}
     >
       {/* Cover image */}
@@ -30,9 +36,15 @@ export default function GameCardView({ game, onClick }) {
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
 
-        {/* Title — visible on hover only */}
-        <div className="game-card-hover-title">
-          {game.title}
+        {statusLabel && (
+          <span className="game-card-status"
+            style={{ background: statusStyle.bg, color: statusStyle.color, borderColor: statusStyle.color }}>
+            {statusLabel}
+          </span>
+        )}
+
+        <div className="game-card-caption">
+          <span>{game.title}</span>
         </div>
       </div>
     </Box>

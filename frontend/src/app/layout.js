@@ -1,4 +1,5 @@
-// Japanese glyphs: split by unicode-range, so browsers fetch only the pieces a page uses.
+// Self-hosted variable fonts: split by unicode-range, so browsers fetch only the pieces a page uses.
+import '@fontsource-variable/oxanium/wght.css';
 import '@fontsource-variable/noto-sans-jp/wght.css';
 import './fonts.css';
 import './globals.css';

@@ -1,5 +1,6 @@
 import { SESSION_DDL } from '../src/sessionPolicy.js';
 import { FOREIGN_KEY_INDEX_DDL } from '../src/foreignKeyIndexes.js';
+import { BUILD_DDL } from '../src/builds.js';
 import { query } from '../src/db.js';
 import bcrypt from 'bcrypt';
 import dotenv from 'dotenv';
@@ -28,6 +29,7 @@ const createTables = async () => {
   console.log('INIT: Dropping existing tables...');
 
   await query('DROP TABLE IF EXISTS bulletin_posts CASCADE;');
+  await query('DROP TABLE IF EXISTS game_builds CASCADE;');
   await query('DROP TABLE IF EXISTS map_pins CASCADE;');
   await query('DROP TABLE IF EXISTS map_categories CASCADE;');
   await query('DROP TABLE IF EXISTS app_migrations;');
@@ -255,6 +257,9 @@ const createTables = async () => {
   `);
   await query('CREATE INDEX IF NOT EXISTS api_tokens_user_id_idx ON api_tokens(user_id);');
   for (const sql of FOREIGN_KEY_INDEX_DDL) await query(sql);
+
+  // ── Character builds (same DDL as the server's migrations) ─────────────────
+  for (const sql of BUILD_DDL) await query(sql);
 
   console.log('INIT: Schema created successfully.');
 };

@@ -1,6 +1,7 @@
 'use client';
 
 import { Box } from '@chakra-ui/react';
+import { FiClock } from 'react-icons/fi';
 import { PT_STATUS_LABELS, PT_STATUS_STYLE } from '@/constants/playthroughs';
 import { TAG_STYLE } from '@/constants/tags';
 import { ptDisplayLabel } from '@/utils/playthroughs';
@@ -41,7 +42,6 @@ export default function GameListRow({ game, onClick }) {
   const tagStyle  = game.tag ? TAG_STYLE[game.tag] : null;
   const playthroughs = [...(game.playthroughs ?? [])];
 
-  const yearLine  = [releaseYear, ttb ? `⏱ ${ttb}` : null].filter(Boolean).join(' · ');
   const infoLine  = [company, genre].filter(Boolean).join(' | ');
 
   return (
@@ -78,7 +78,18 @@ export default function GameListRow({ game, onClick }) {
         {/* Year + tag (left) | playthroughs (right) */}
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-            {yearLine && <span style={{ ...s.muted, ...oneLine }}>{yearLine}</span>}
+            {(releaseYear || ttb) && (
+              <span style={{ ...s.muted, ...oneLine }}>
+                {releaseYear}
+                {releaseYear && ttb ? ' · ' : null}
+                {ttb && (
+                  <>
+                    <FiClock size={11} aria-label="Time to beat" style={{ verticalAlign: '-1px', marginRight: '3px' }} />
+                    {ttb}
+                  </>
+                )}
+              </span>
+            )}
             {tagStyle && game.tag && (
               <span style={{
                 fontSize: '0.6rem', fontWeight: 700, lineHeight: '1',

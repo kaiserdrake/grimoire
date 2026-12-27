@@ -7,8 +7,9 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  HStack, VStack, Box, Text, Button, IconButton, Input, Select, Tooltip, Spinner, useToast,
+  HStack, VStack, Box, Text, Button, IconButton, Input, Select, Tooltip, Spinner, useToast, Flex,
 } from '@chakra-ui/react';
+import { useIsMobile } from '../useIsMobile';
 import { FiPlus, FiTrash2, FiCheck, FiArrowUp, FiArrowDown } from 'react-icons/fi';
 import CategoryIcon from '@/components/map/CategoryIcon';
 import CategoryIconPicker from '@/components/settings/CategoryIconPicker';
@@ -40,6 +41,7 @@ function ColorPicker({ value, onChange }) {
 
 export default function MapCategoriesEditor({ gameId, apiBase }) {
   const toast = useToast();
+  const isMobile = useIsMobile();
   const [cats, setCats]       = useState(null); // null until first load
   const [pins, setPins]       = useState([]);
   const [saveState, setSaveState] = useState('idle'); // 'idle' | 'saving' | 'saved'
@@ -191,10 +193,10 @@ export default function MapCategoriesEditor({ gameId, apiBase }) {
         <Text fontSize="xs" mb={2} style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>No pin types yet.</Text>
       ) : (
         <VStack spacing={1.5} align="stretch" mb={2} overflowX="auto">
-          <HStack spacing={2} px={1} minW="720px" style={{ color: 'var(--color-text-muted)' }}>
+          <HStack spacing={2} px={1} minW="720px" display={isMobile ? 'none' : 'flex'} style={{ color: 'var(--color-text-muted)' }}>
             <Text style={{ ...headStyle, width: '52px' }}>Order</Text>
             <Text style={{ ...headStyle, width: '150px' }}>Icon</Text>
-            <Text style={{ ...headStyle, width: '104px' }}>Color</Text>
+            <Text style={{ ...headStyle, width: '124px' }}>Color</Text>
             <Text style={headStyle} flex={1}>Label</Text>
             <Text style={{ ...headStyle, width: '110px' }}>Group</Text>
             <Text style={{ ...headStyle, width: '62px', textAlign: 'center' }}>From zoom</Text>
@@ -210,82 +212,122 @@ export default function MapCategoriesEditor({ gameId, apiBase }) {
           {cats.map((c, idx) => {
             const isImg = iconAttachmentId(c.icon) !== null;
             const missing = isImg && !c.icon_src;
+            const orderButtons = (
+            <HStack spacing={0} style={{ width: '52px' }}>
+              <IconButton icon={<FiArrowUp size={12} />} size="xs" variant="ghost" aria-label="Move up"
+                isDisabled={idx === 0} onClick={() => move(idx, -1)} style={{ minWidth: '24px', color: 'var(--color-text-muted)' }} />
+              <IconButton icon={<FiArrowDown size={12} />} size="xs" variant="ghost" aria-label="Move down"
+                isDisabled={idx === cats.length - 1} onClick={() => move(idx, 1)} style={{ minWidth: '24px', color: 'var(--color-text-muted)' }} />
+            </HStack>
+            );
+            const iconSelect = (
+            <HStack spacing={1} style={{ width: isMobile ? '100%' : '150px' }}>
+              <Tooltip label="Choose an image" hasArrow placement="top" openDelay={300}>
+                <Box as="button" type="button" onClick={() => setPickerFor(c.id)} style={{ cursor: 'pointer', display: 'flex' }} aria-label="Choose an image">
+                  <CategoryIcon color={c.color} icon={c.icon} iconSrc={c.icon_src} size={22} />
+                </Box>
+              </Tooltip>
+              <Select size="xs" value={isImg ? IMAGE_OPTION : c.icon}
+                onChange={e => (e.target.value === IMAGE_OPTION ? setPickerFor(c.id) : edit(c.id, { icon: e.target.value }, { immediate: true }))}
+                style={field}>
+                {PIN_TYPES.map(t => (
+                  <option key={t.id} value={t.id} style={{ background: 'var(--color-bg-surface)' }}>{t.label}</option>
+                ))}
+                <option value={IMAGE_OPTION} style={{ background: 'var(--color-bg-surface)' }}>Image…</option>
+              </Select>
+            </HStack>
+            );
+            const colorField = (
+            <Box style={{ width: isMobile ? 'auto' : '124px' }}>
+              <ColorPicker value={c.color} onChange={col => edit(c.id, { color: col }, { immediate: true })} />
+              {missing && (
+                <Text fontSize="9px" style={{ color: 'var(--color-danger)' }}>Image missing, pick another</Text>
+              )}
+            </Box>
+            );
+            const labelInput = (
+            <Input size="xs" flex={1} value={c.label} maxLength={80} placeholder="e.g. Rare Item A"
+              ref={el => { if (el) labelRefs.current.set(c.id, el); else labelRefs.current.delete(c.id); }}
+              onChange={e => edit(c.id, { label: e.target.value })}
+              onBlur={() => flush(c.id)}
+              isInvalid={!c.label.trim()} style={field} />
+            );
+            const groupInput = (
+            <Input size="xs" list="map-category-groups" value={c.group_name || ''} placeholder="e.g. Items"
+              onChange={e => edit(c.id, { group_name: e.target.value })}
+              onBlur={() => flush(c.id)}
+              style={{ ...field, width: isMobile ? '100%' : '110px' }} />
+            );
+            const zoomInput = (
+            <Tooltip label="Hide this type until the map is zoomed to at least this percentage. Blank or 0 always shows it."
+              hasArrow placement="top" openDelay={300}>
+              <Input size="xs" type="number" min={0} max={800} step={10} placeholder="any"
+                value={c.min_zoom || ''}
+                onChange={e => edit(c.id, { min_zoom: Number(e.target.value) || 0 })}
+                onBlur={() => flush(c.id)}
+                style={{ ...field, width: '62px', textAlign: 'center' }} />
+            </Tooltip>
+            );
+            const trackToggle = (
+            <Tooltip label={c.trackable ? 'Tracking found/total' : 'Track found/total progress'} hasArrow placement="top" openDelay={300}>
+              <Box as="button" type="button" aria-label="Toggle progress tracking"
+                onClick={() => edit(c.id, { trackable: !c.trackable }, { immediate: true })}
+                style={{
+                  width: '36px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                  borderRadius: '6px', cursor: 'pointer',
+                  border: c.trackable ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
+                  background: c.trackable ? 'var(--color-accent)' : 'var(--color-bg-subtle)',
+                  color: c.trackable ? 'var(--color-accent-text)' : 'var(--color-text-muted)',
+                }}>
+                <FiCheck size={13} />
+              </Box>
+            </Tooltip>
+            );
+            const removeButton = (
+            <Tooltip label={confirmDel === c.id ? `${c.pin_count} pins become Uncategorised. Click again` : 'Remove'}
+              hasArrow placement="top" openDelay={300}>
+              <IconButton icon={<FiTrash2 size={12} />} size="xs" variant="ghost" aria-label="Remove pin type"
+                onClick={() => remove(c)}
+                style={{ minWidth: '24px', color: confirmDel === c.id ? 'var(--color-danger)' : 'var(--color-text-muted)' }} />
+            </Tooltip>
+            );
+            if (isMobile) {
+              return (
+                <VStack key={c.id} align="stretch" spacing={2} p={2} borderWidth="1px" borderStyle="solid"
+                  borderColor="var(--color-border-subtle)" borderRadius="md">
+                  <HStack justify="space-between">
+                    {orderButtons}
+                    <Text fontSize="xs" flex={1} style={{ color: 'var(--color-text-muted)' }}>
+                      {c.pin_count || 0} pin{c.pin_count === 1 ? '' : 's'}
+                    </Text>
+                    {removeButton}
+                  </HStack>
+                  {iconSelect}
+                  <Flex gap={2}>{labelInput}</Flex>
+                  <Flex gap={2} align="flex-end">
+                    <Box flex={1} minW={0}><Text style={headStyle} mb="2px">Group</Text>{groupInput}</Box>
+                    <Box><Text style={headStyle} mb="2px">From zoom</Text>{zoomInput}</Box>
+                  </Flex>
+                  <HStack justify="space-between">
+                    {colorField}
+                    <HStack spacing={1.5}><Text style={headStyle}>Track</Text>{trackToggle}</HStack>
+                  </HStack>
+                </VStack>
+              );
+            }
             return (
               <HStack key={c.id} spacing={2} align="center" minW="720px">
-                <HStack spacing={0} style={{ width: '52px' }}>
-                  <IconButton icon={<FiArrowUp size={12} />} size="xs" variant="ghost" aria-label="Move up"
-                    isDisabled={idx === 0} onClick={() => move(idx, -1)} style={{ minWidth: '24px', color: 'var(--color-text-muted)' }} />
-                  <IconButton icon={<FiArrowDown size={12} />} size="xs" variant="ghost" aria-label="Move down"
-                    isDisabled={idx === cats.length - 1} onClick={() => move(idx, 1)} style={{ minWidth: '24px', color: 'var(--color-text-muted)' }} />
-                </HStack>
-
-                <HStack spacing={1} style={{ width: '150px' }}>
-                  <Tooltip label="Choose an image" hasArrow placement="top" openDelay={300}>
-                    <Box as="button" type="button" onClick={() => setPickerFor(c.id)} style={{ cursor: 'pointer', display: 'flex' }} aria-label="Choose an image">
-                      <CategoryIcon color={c.color} icon={c.icon} iconSrc={c.icon_src} size={22} />
-                    </Box>
-                  </Tooltip>
-                  <Select size="xs" value={isImg ? IMAGE_OPTION : c.icon}
-                    onChange={e => (e.target.value === IMAGE_OPTION ? setPickerFor(c.id) : edit(c.id, { icon: e.target.value }, { immediate: true }))}
-                    style={field}>
-                    {PIN_TYPES.map(t => (
-                      <option key={t.id} value={t.id} style={{ background: 'var(--color-bg-surface)' }}>{t.label}</option>
-                    ))}
-                    <option value={IMAGE_OPTION} style={{ background: 'var(--color-bg-surface)' }}>Image…</option>
-                  </Select>
-                </HStack>
-
-                <Box style={{ width: '104px' }}>
-                  <ColorPicker value={c.color} onChange={col => edit(c.id, { color: col }, { immediate: true })} />
-                  {missing && (
-                    <Text fontSize="9px" style={{ color: 'var(--color-danger)' }}>Image missing, pick another</Text>
-                  )}
-                </Box>
-
-                <Input size="xs" flex={1} value={c.label} maxLength={80} placeholder="e.g. Rare Item A"
-                  ref={el => { if (el) labelRefs.current.set(c.id, el); else labelRefs.current.delete(c.id); }}
-                  onChange={e => edit(c.id, { label: e.target.value })}
-                  onBlur={() => flush(c.id)}
-                  isInvalid={!c.label.trim()} style={field} />
-
-                <Input size="xs" list="map-category-groups" value={c.group_name || ''} placeholder="e.g. Items"
-                  onChange={e => edit(c.id, { group_name: e.target.value })}
-                  onBlur={() => flush(c.id)}
-                  style={{ ...field, width: '110px' }} />
-
-                <Tooltip label="Hide this type until the map is zoomed to at least this percentage. Blank or 0 always shows it."
-                  hasArrow placement="top" openDelay={300}>
-                  <Input size="xs" type="number" min={0} max={800} step={10} placeholder="any"
-                    value={c.min_zoom || ''}
-                    onChange={e => edit(c.id, { min_zoom: Number(e.target.value) || 0 })}
-                    onBlur={() => flush(c.id)}
-                    style={{ ...field, width: '62px', textAlign: 'center' }} />
-                </Tooltip>
-
-                <Tooltip label={c.trackable ? 'Tracking found/total' : 'Track found/total progress'} hasArrow placement="top" openDelay={300}>
-                  <Box as="button" type="button" aria-label="Toggle progress tracking"
-                    onClick={() => edit(c.id, { trackable: !c.trackable }, { immediate: true })}
-                    style={{
-                      width: '36px', height: '24px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                      borderRadius: '6px', cursor: 'pointer',
-                      border: c.trackable ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
-                      background: c.trackable ? 'var(--color-accent)' : 'var(--color-bg-subtle)',
-                      color: c.trackable ? 'white' : 'var(--color-text-muted)',
-                    }}>
-                    <FiCheck size={13} />
-                  </Box>
-                </Tooltip>
-
+                {orderButtons}
+                {iconSelect}
+                {colorField}
+                {labelInput}
+                {groupInput}
+                {zoomInput}
+                {trackToggle}
                 <Text fontSize="xs" style={{ width: '36px', textAlign: 'center', color: 'var(--color-text-muted)' }}>
                   {c.pin_count || 0}
                 </Text>
-
-                <Tooltip label={confirmDel === c.id ? `${c.pin_count} pins become Uncategorised. Click again` : 'Remove'}
-                  hasArrow placement="top" openDelay={300}>
-                  <IconButton icon={<FiTrash2 size={12} />} size="xs" variant="ghost" aria-label="Remove pin type"
-                    onClick={() => remove(c)}
-                    style={{ minWidth: '24px', color: confirmDel === c.id ? 'var(--color-danger)' : 'var(--color-text-muted)' }} />
-                </Tooltip>
+                {removeButton}
               </HStack>
             );
           })}

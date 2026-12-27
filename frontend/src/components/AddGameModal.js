@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, Button, Input, HStack, VStack, Text, Image, Box,
@@ -116,10 +116,13 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
     onClose();
   };
 
+  const contentRef = useRef(null);
+
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} size="xl" isCentered scrollBehavior="inside">
+    <Modal isOpen={isOpen} onClose={handleClose} size="xl" isCentered scrollBehavior="inside"
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
-      <ModalContent maxH="85vh">
+      <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }} maxH="85vh">
         <ModalHeader>
           Add Game
         </ModalHeader>

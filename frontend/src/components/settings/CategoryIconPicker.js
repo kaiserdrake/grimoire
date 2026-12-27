@@ -104,10 +104,13 @@ export default function CategoryIconPicker({ isOpen, onClose, gameId, apiBase, c
   const field = { background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' };
   const label = { fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-text-muted)' };
 
+  const contentRef = useRef(null);
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="lg" isCentered scrollBehavior="inside">
+    <Modal isOpen={isOpen} onClose={onClose} size="lg" isCentered scrollBehavior="inside"
+      initialFocusRef={contentRef} returnFocusOnClose={false}>
       <ModalOverlay />
-      <ModalContent className="settings-tight">
+      <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }} className="settings-tight">
         <ModalHeader fontSize="sm">Choose an icon</ModalHeader>
         <ModalCloseButton />
         <ModalBody pb={4}>

@@ -43,7 +43,7 @@ test('radius and z-index ladders are strictly ordered', () => {
   assert.equal(RADIUS_TOKENS['--radius-md'], '10px');
   assert.equal(RADIUS_TOKENS['--radius-lg'], '14px');
   assert.equal(RADIUS_TOKENS['--radius-pill'], '9999px');
-  assert.ok(FONT_TOKENS['--font-display'].includes('--font-fraunces'));
+  assert.ok(FONT_TOKENS['--font-display'].includes('--font-oxanium'));
   assert.ok(FONT_TOKENS['--font-sans'].includes('--font-jakarta'));
   assert.ok(FONT_TOKENS['--font-mono'].includes('--font-jetbrains-mono'));
 });

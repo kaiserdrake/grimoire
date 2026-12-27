@@ -45,6 +45,8 @@
  *                   is carried to this image with carryCamera (same part of the
  *                   image on screen); if the aspect ratios differ the map is
  *                   fitted instead and the stored camera is ignored.
+ *                   May be a function (viewport, size) => camera | null; a still
+ *                   embed asks it again when its box changes size.
  *   renderPopup(pin)            Desktop popup content for the open pin (React,
  *                               rendered with a portal, so page context such as
  *                               Chakra and toasts works). Omit it (e.g. on phones,
@@ -65,6 +67,12 @@
  *                       put the marker back.
  *   onClosePopup()      The user closed the pin popup (its close button, a click
  *                       on the map background, or opening a waypoint popup).
+ *   embed           A static, read-only picture inside a note: never editable, no
+ *                   pan or zoom (so the page scrolls over it), and the stored
+ *                   cameras are neither read nor written (initialCamera, else fit).
+ *                   Pin clicks still reach onPinClick. Fixed for the mount.
+ *   interactive     With `embed`: allow pan and zoom (the area picker's preview).
+ *                   Still read-only and nothing stored.
  *
  * ── Camera API ─────────────────────────────────────────────────────────
  *   zoomIn() / zoomOut()          one 1.25x step about the centre
@@ -155,9 +163,10 @@ const readJson = (key) => { try { return localStorage.getItem(key); } catch { re
 export default function MapCanvas(props) {
   const {
     gameId, mapId, imageUrl, pins, hiddenKeys, hideFound, minZoomByKey, markerPrefs,
-    openPinId = null, editable = false, toolMode = 'none', pendingPin = null,
-    pathWaypoints, renderPopup, renderWaypointPopup,
+    openPinId = null, toolMode = 'none', pendingPin = null,
+    pathWaypoints, renderPopup, renderWaypointPopup, embed = false,
   } = props;
+  const editable = !embed && !!props.editable;
 
   // Latest props for Leaflet listeners and the stable api.
   const propsRef = useRef(props);
@@ -199,6 +208,7 @@ export default function MapCanvas(props) {
   const storeRef = useRef({});
   const flushRef = useRef(null);
   const writeStore = (immediate) => {
+    if (propsRef.current.embed) return;
     clearTimeout(flushRef.current);
     const key = cameraKey(propsRef.current.gameId);
     const data = storeRef.current;
@@ -290,6 +300,11 @@ export default function MapCanvas(props) {
       maxBoundsViscosity: 0.9,
       maxZoom: MAX_ZOOM,
       doubleClickZoom: (propsRef.current.toolMode ?? 'none') === 'none',
+      // Embedded in a note: leave wheel, touch and drag to the page.
+      ...(propsRef.current.embed && !propsRef.current.interactive && {
+        dragging: false, scrollWheelZoom: false, touchZoom: false,
+        doubleClickZoom: false, tapHold: false,
+      }),
     });
     L.imageOverlay(imageUrl, bounds, { interactive: false, className: 'map-image-overlay' }).addTo(map);
 
@@ -344,10 +359,12 @@ export default function MapCanvas(props) {
 
     // Initial camera: the page's (deep link / pending fly-to), else stored, else fit.
     setLimits();
-    storeRef.current = parseCameraStore(readJson(cameraKey(propsRef.current.gameId)));
-    const initial = propsRef.current.initialCamera;
+    const isEmbed = !!propsRef.current.embed;
+    storeRef.current = isEmbed ? {} : parseCameraStore(readJson(cameraKey(propsRef.current.gameId)));
     const vp = map.getSize();
-    const stored = resolveStoredCamera({
+    const wanted = propsRef.current.initialCamera;
+    const initial = typeof wanted === 'function' ? wanted({ w: vp.x, h: vp.y }, size) : wanted;
+    const stored = isEmbed ? null : resolveStoredCamera({
       store: storeRef.current,
       legacyStore: parseLegacyCameraStore(readJson(legacyCameraKey(propsRef.current.gameId))),
       mapId, viewport: { w: vp.x, h: vp.y }, size,
@@ -380,6 +397,17 @@ export default function MapCanvas(props) {
         ctx.autoFitting = !ctx.hasCamera;
         map.invalidateSize({ animate: false });
         setLimits();
+        // A still embed's focus depends on its box, so work it out again.
+        const { embed: isStill, interactive, initialCamera: focus } = propsRef.current;
+        if (isStill && !interactive && typeof focus === 'function') {
+          const s = map.getSize();
+          const next = focus({ w: s.x, h: s.y }, size);
+          ctx.hasCamera = next?.scale > 0;
+          if (ctx.hasCamera) {
+            map.setView(percentToLatLng(next.x, next.y, size),
+              clampZoom(scaleToZoom(next.scale), map.getMinZoom(), MAX_ZOOM), { animate: false });
+          }
+        }
         if (!ctx.hasCamera) ctx.autoFit();
         ctx.autoFitting = false;
       });
@@ -395,7 +423,10 @@ export default function MapCanvas(props) {
       ro?.disconnect();
       clearTimeout(flushRef.current);
       // Flush a pending camera write for the map being left.
-      try { localStorage.setItem(cameraKey(propsRef.current.gameId), JSON.stringify(storeRef.current)); } catch {}
+      // An embed has an empty store: writing it would wipe the user's cameras.
+      if (!propsRef.current.embed) {
+        try { localStorage.setItem(cameraKey(propsRef.current.gameId), JSON.stringify(storeRef.current)); } catch {}
+      }
       ctxRef.current = null;
       setLmap(null);
       propsRef.current.onReady?.(null);
@@ -410,10 +441,10 @@ export default function MapCanvas(props) {
 
   // Tool modes: no double-click zoom while placing.
   useEffect(() => {
-    if (!lmap) return;
+    if (!lmap || embed) return;
     if (toolMode === 'none') lmap.doubleClickZoom.enable();
     else lmap.doubleClickZoom.disable();
-  }, [lmap, toolMode]);
+  }, [lmap, toolMode, embed]);
 
   // Right-click / long-press to add. Only listened for when editable, so a
   // locked view keeps the browser's own context menu (Leaflet calls

@@ -1,20 +1,22 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
-import { Box, HStack, VStack, Text, Button, useToast, Tooltip, Input } from '@chakra-ui/react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Box, HStack, VStack, Text, Button, useToast, useMediaQuery, Tooltip, Input } from '@chakra-ui/react';
 import {
   FiArrowLeft, FiArrowRight, FiChevronDown, FiChevronUp, FiAward, FiStar,
-  FiBarChart2, FiCalendar, FiBookOpen, FiX, FiRepeat, FiArrowUp, FiArrowDown,
+  FiBarChart2, FiCalendar, FiX,
 } from 'react-icons/fi';
-import useChartViewport, { LABEL_WIDTH } from './useChartViewport';
+import useChartViewport from './useChartViewport';
 import {
   buildHeaderTicks,
   computeCoverLayout,
   parseDate,
-  diffDays,
   startOfMonth,
   endOfMonth,
 } from './timeScale.mjs';
+import { TimelineHeader, YearGridlines, BreakColumns } from './TimelineParts';
+import TimelineWorkspace from './TimelineWorkspace';
+import './timeline.css';
 import EmptyState from '@/components/EmptyState';
 import Loading from '@/components/Loading';
 import { interactiveProps } from '@/utils/a11y.mjs';
@@ -26,419 +28,11 @@ import { useAuth } from '@/context/AuthContext';
 import { useTabState } from '@/context/TabStateContext';
 import { api } from '@/utils/api';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
-import { SATISFACTION_SCALE, GANTT_STATUS_COLORS } from '@/constants/playthroughs';
-
-// ── Color by playthrough status (unified tokens) ─────────────────────────────
-function statusColor(status) {
-  return GANTT_STATUS_COLORS[status] || GANTT_STATUS_COLORS.pend;
-}
+import { SATISFACTION_SCALE } from '@/constants/playthroughs';
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
-function addDays(date, n) {
-  const d = new Date(date);
-  d.setDate(d.getDate() + n);
-  return d;
-}
-
-function fmtMonthYear(date) {
-  return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-}
-
 function fmtDay(date) {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-// ── Build Gantt rows grouped by game ─────────────────────────────────────────
-function buildGanttRows(sessions, rangeStart, rangeEnd, timeScale, sortKey = 'date', sortDir = 'asc') {
-  const byGame = new Map();
-  for (const s of sessions) {
-    const start = parseDate(s.start_date);
-    const today = new Date();
-    const end   = s.end_date ? parseDate(s.end_date) : today;
-
-    if (end < rangeStart || start > rangeEnd) continue;
-
-    if (!byGame.has(s.game_id)) {
-      byGame.set(s.game_id, {
-        game_id:    s.game_id,
-        game_title: s.game_title,
-        cover_url:  s.cover_url,
-        releases:   s.game_releases,
-        bars:       [],
-      });
-    }
-
-    const clampedStart = start < rangeStart ? rangeStart : start;
-    const clampedEnd   = end   > rangeEnd   ? rangeEnd   : end;
-
-    const leftPx  = timeScale.dateToPx(clampedStart);
-    const rightPx = timeScale.dateEndToPx(clampedEnd);
-    const widthPx = Math.max(MIN_BAR_W, rightPx - leftPx);
-
-    byGame.get(s.game_id).bars.push({
-      leftPx,
-      widthPx,
-      startDate: start,
-      endDate:   s.end_date ? parseDate(s.end_date) : new Date(),
-      rawSession: s,
-    });
-  }
-
-  const rows = [...byGame.values()];
-  rows.sort((a, b) => {
-    let cmp = 0;
-    if (sortKey === 'date') {
-      const aDate = a.releases?.find(r => r.date)?.date ?? '';
-      const bDate = b.releases?.find(r => r.date)?.date ?? '';
-      cmp = aDate.localeCompare(bDate);
-    } else if (sortKey === 'playthrough') {
-      const aMin = Math.min(...a.bars.map(bar => bar.startDate.getTime()));
-      const bMin = Math.min(...b.bars.map(bar => bar.startDate.getTime()));
-      cmp = aMin - bMin;
-    }
-    return sortDir === 'asc' ? cmp : -cmp;
-  });
-
-  return rows;
-}
-
-// ── Shared Timeline Header + Gridlines + Break Columns ───────────────────────
-function TimelineHeader({ timeScale, ticks }) {
-  return (
-    <div style={{ display: 'flex', width: `${timeScale.innerWidth}px` }}>
-      {/* Sticky corner matching the frozen left label column */}
-      <div
-        style={{
-          width: `${LABEL_WIDTH}px`,
-          flexShrink: 0,
-          position: 'sticky',
-          left: 0,
-          zIndex: 20,
-          background: 'var(--color-bg-subtle)',
-          borderRight: '1px solid var(--color-border-subtle)',
-        }}
-      />
-      <div
-        style={{
-          width: `${timeScale.trackWidth}px`,
-          flexShrink: 0,
-          position: 'relative',
-          height: `${ticks.headerHeight + 10}px`,
-          padding: '6px 0 4px',
-        }}
-      >
-        {ticks.showYears && ticks.yearTicks.map((t, i) => (
-          <span
-            key={`y-${i}`}
-            style={{
-              position: 'absolute',
-              left: `${t.x}px`,
-              top: '6px',
-              fontSize: '0.65rem',
-              fontWeight: 700,
-              color: 'var(--color-text-muted)',
-              whiteSpace: 'nowrap',
-              userSelect: 'none',
-            }}
-          >
-            {t.label}
-          </span>
-        ))}
-        {ticks.showMonths && ticks.monthTicks.map((t, i) => (
-          <span
-            key={`m-${i}`}
-            style={{
-              position: 'absolute',
-              left: `${t.x}px`,
-              top: ticks.showYears ? '22px' : '6px',
-              fontSize: '0.65rem',
-              color: 'var(--color-text-muted)',
-              whiteSpace: 'nowrap',
-              userSelect: 'none',
-            }}
-          >
-            {t.label}
-          </span>
-        ))}
-        {timeScale.breaks.map((b, i) => (
-          <Tooltip
-            key={`brk-${i}`}
-            label={`${b.count} empty years (${b.fromYear}–${b.toYear})`}
-            hasArrow
-            placement="top"
-            openDelay={150}
-          >
-            <div
-              style={{
-                position: 'absolute',
-                left: `${b.x}px`,
-                width: `${b.width}px`,
-                top: 0,
-                bottom: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'var(--color-bg-page)',
-                borderLeft: '1px dashed var(--color-border)',
-                borderRight: '1px dashed var(--color-border)',
-                fontSize: '0.58rem',
-                fontWeight: 700,
-                lineHeight: 1.1,
-                color: 'var(--color-text-muted)',
-                userSelect: 'none',
-                cursor: 'default',
-                zIndex: 5,
-              }}
-            >
-              <span>//</span>
-              <span>{b.count}y</span>
-            </div>
-          </Tooltip>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function YearGridlines({ yearLines }) {
-  return yearLines.map((x, i) => (
-    <div
-      key={`yl-${i}`}
-      style={{
-        position: 'absolute',
-        left: `${x}px`,
-        top: 0,
-        bottom: 0,
-        width: '1px',
-        background: 'var(--color-border-subtle)',
-        pointerEvents: 'none',
-      }}
-    />
-  ));
-}
-
-function BreakColumns({ breaks }) {
-  return breaks.map((b, i) => (
-    <div
-      key={`bc-${i}`}
-      style={{
-        position: 'absolute',
-        left: `${b.x}px`,
-        width: `${b.width}px`,
-        top: 0,
-        bottom: 0,
-        backgroundColor: 'var(--color-bg-page)',
-        backgroundImage: `repeating-linear-gradient(
-          -45deg,
-          transparent,
-          transparent 5px,
-          var(--color-border-subtle) 5px,
-          var(--color-border-subtle) 6px
-        )`,
-        borderLeft: '1px dashed var(--color-border)',
-        borderRight: '1px dashed var(--color-border)',
-        pointerEvents: 'none',
-        zIndex: 2,
-      }}
-    />
-  ));
-}
-
-// ── Gantt Chart ───────────────────────────────────────────────────────────────
-const ROW_HEIGHT   = 40;
-const MIN_BAR_W    = 6;
-
-function GanttChart({ sessions, rangeStart, rangeEnd, onBarClick, onGameClick, sortKey, sortDir, viewport }) {
-  const { timeScale, innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft, gutter, setGutter } = viewport;
-  const rows   = useMemo(
-    () => (timeScale ? buildGanttRows(sessions, rangeStart, rangeEnd, timeScale, sortKey, sortDir) : []),
-    [sessions, rangeStart, rangeEnd, timeScale, sortKey, sortDir]
-  );
-  const ticks  = useMemo(() => (timeScale ? buildHeaderTicks(timeScale) : null), [timeScale]);
-  const todayX = timeScale ? timeScale.todayPx() : null;
-
-  const headerRef  = useRef(null);
-  const bodyRef    = useRef(null);
-  const outerRef   = useRef(null);
-
-  const dragRef = useRef({ dragging: false, startX: 0, startScrollLeft: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-
-  const handleMouseDown = useCallback((e) => {
-    if (e.button !== 0) return;
-    dragRef.current = { dragging: true, startX: e.clientX, startScrollLeft: bodyRef.current?.scrollLeft ?? 0 };
-    setIsDragging(true);
-  }, []);
-
-  useEffect(() => {
-    const onMove = (e) => {
-      if (!dragRef.current.dragging) return;
-      const dx = e.clientX - dragRef.current.startX;
-      setScrollLeft(dragRef.current.startScrollLeft - dx);
-    };
-    const onUp = () => {
-      if (!dragRef.current.dragging) return;
-      dragRef.current.dragging = false;
-      setIsDragging(false);
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-    return () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-    };
-  }, [setScrollLeft]);
-
-  const hasRows = rows.length > 0;
-
-  useLayoutEffect(() => {
-    const b = bodyRef.current;
-    setGutter(b ? b.offsetWidth - b.clientWidth : 0);
-  }, [rows.length, setGutter]);
-
-  // Register header + body with the shared viewport so scroll stays in sync.
-  useEffect(() => {
-    const h = headerRef.current, b = bodyRef.current;
-    if (h) registerScroller(h);
-    if (b) registerScroller(b);
-    return () => { if (h) unregisterScroller(h); if (b) unregisterScroller(b); };
-  }, [hasRows, registerScroller, unregisterScroller]);
-
-  const onScrollerScroll = (e) => setScrollLeft(e.currentTarget.scrollLeft, e.currentTarget);
-
-  useEffect(() => attachWheel(outerRef.current, bodyRef.current), [attachWheel, hasRows]);
-
-  if (!timeScale || !ticks || rows.length === 0) {
-    return (
-      <EmptyState
-        icon={<FiCalendar size={22} />}
-        title="No sessions in this period."
-      />
-    );
-  }
-
-  return (
-    <Box ref={outerRef} border="1px solid var(--color-border)" borderRadius="8px" overflow="hidden" bg="var(--color-bg-surface)">
-      {/* ── Header: sticky label spacer + tick area ── */}
-      <div
-        ref={headerRef}
-        onScroll={onScrollerScroll}
-        style={{
-          overflowX: 'auto',
-          overflowY: 'hidden',
-          scrollbarWidth: 'thin',
-          scrollbarColor: 'var(--color-border) transparent',
-          borderBottom: '1px solid var(--color-border-subtle)',
-          borderRight: `${gutter}px solid var(--color-bg-subtle)`,
-          background: 'var(--color-bg-subtle)',
-        }}
-      >
-        <TimelineHeader timeScale={timeScale} ticks={ticks} />
-      </div>
-
-      {/* ── Body: rows + bars ── */}
-      <div
-        ref={bodyRef}
-        onScroll={onScrollerScroll}
-        onMouseDown={handleMouseDown}
-        style={{
-          overflowX: 'auto',
-          overflowY: 'auto',
-          maxHeight: '480px',
-          overscrollBehaviorY: 'contain',
-          scrollbarWidth: 'thin',
-          scrollbarColor: 'var(--color-border) transparent',
-          cursor: isDragging ? 'grabbing' : 'grab',
-          userSelect: isDragging ? 'none' : 'auto',
-        }}
-      >
-        <div style={{ width: `${innerWidth}px` }}>
-          {rows.map((row) => (
-            <div key={row.game_id} style={{
-              display: 'flex', alignItems: 'center',
-              height: `${ROW_HEIGHT}px`,
-              borderBottom: '1px solid var(--color-border-subtle)',
-            }}>
-              {/* Frozen game label */}
-              <div
-                style={{
-                  width: `${LABEL_WIDTH}px`, flexShrink: 0, paddingLeft: '10px', paddingRight: '12px',
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-accent)',
-                  cursor: 'pointer', transition: 'opacity 0.12s',
-                  position: 'sticky', left: 0,
-                  background: 'var(--color-bg-surface)',
-                  borderRight: '1px solid var(--color-border-subtle)',
-                  height: '100%', display: 'flex', alignItems: 'center',
-                  zIndex: 10,
-                }}
-                {...interactiveProps(() => onGameClick(row), { label: `Open ${row.game_title}` })}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {row.game_title}
-                </span>
-              </div>
-
-              {/* Bar track */}
-              <div style={{
-                width: `${timeScale.trackWidth}px`, flexShrink: 0, position: 'relative',
-                height: `${ROW_HEIGHT - 12}px`,
-                background: 'var(--color-bg-subtle)',
-              }}>
-                <YearGridlines yearLines={ticks.yearLines} />
-                <BreakColumns breaks={timeScale.breaks} />
-
-                {todayX !== null && (
-                  <div style={{
-                    position: 'absolute', left: `${todayX}px`,
-                    top: '-4px', bottom: '-4px', width: '2px',
-                    background: 'var(--color-accent)', opacity: 0.7,
-                    zIndex: 8, pointerEvents: 'none',
-                  }} />
-                )}
-
-                {row.bars.map((bar, bi) => {
-                  const col       = statusColor(bar.rawSession.status);
-                  const isOngoing = !bar.rawSession.end_date;
-                  const label     = isOngoing
-                    ? `${fmtDay(bar.startDate)} → ongoing`
-                    : `${fmtDay(bar.startDate)} → ${fmtDay(bar.endDate)}`;
-
-                  return (
-                    <Tooltip key={bi} label={label} hasArrow placement="top" openDelay={200}>
-                      <div
-                        {...interactiveProps(() => onBarClick(bar.rawSession), { label: `${row.game_title}: ${label}` })}
-                        style={{
-                          position: 'absolute',
-                          left: `${bar.leftPx}px`,
-                          width: `${bar.widthPx}px`,
-                          top: '4px', bottom: '4px',
-                          background: col.border,
-                          border: `1px solid ${col.border}`,
-                          borderRadius: '3px',
-                          cursor: 'pointer',
-                          transition: 'opacity 0.12s',
-                          boxSizing: 'border-box',
-                          zIndex: 4,
-                          ...(isOngoing ? {
-                            backgroundImage: `repeating-linear-gradient(
-                              -45deg, transparent, transparent 4px,
-                              rgba(255,255,255,0.25) 4px, rgba(255,255,255,0.25) 8px
-                            )`,
-                          } : {}),
-                        }}
-                      />
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </Box>
-  );
 }
 
 // ── Stats Panel helpers ───────────────────────────────────────────────────────
@@ -953,8 +547,8 @@ function StatsPanel({ sessions, games, onOpenGame }) {
 }
 
 // ── Range Stats Panel ───────────────────────────────────────────────────────
-// Statistics that follow the time-range selected for the Gantt chart below.
-// A session is counted if it overlaps the selected range (same rule the Gantt uses).
+// Statistics that follow the time-range selected for the timeline below.
+// A session is counted if it overlaps the selected range (same rule the timeline uses).
 
 function sessionOverlapsRange(s, rangeStart, rangeEnd) {
   const start = parseDate(s.start_date);
@@ -1120,7 +714,7 @@ function getRangeForPreset(preset, refDate) {
 }
 
 // ── Personal Rating graph ──────────────────────────────────────────────────────
-// A scatter of playthroughs: X = time (shares the gantt's range), Y = personal
+// A scatter of playthroughs: X = time (shares the timeline's range), Y = personal
 // satisfaction (continuous 1–5). Each point is a circular game cover that can be
 // dragged vertically to set its rating; a click (no drag) opens the game.
 
@@ -1133,7 +727,7 @@ const RATING_MAX = SATISFACTION_SCALE[SATISFACTION_SCALE.length - 1].value; // 5
 const RATING_USABLE_TOP    = RATING_INSET;
 const RATING_USABLE_BOTTOM = RATING_PLOT_H - RATING_INSET;
 
-// Hides the horizontal scrollbar on the rating body (mirrors the gantt body)
+// Hides the horizontal scrollbar on the rating body
 const RATING_BODY_STYLE = (
   <style>{`.rating-body::-webkit-scrollbar { display: none; }`}</style>
 );
@@ -1169,7 +763,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
   const [draggingId, setDraggingId] = useState(null);
   const [hoveredId,  setHoveredId]  = useState(null);
 
-  const { timeScale, innerWidth, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
+  const { timeScale, attachWheel, registerScroller, unregisterScroller, setScrollLeft } = viewport;
 
   const ticks  = useMemo(() => (timeScale ? buildHeaderTicks(timeScale) : null), [timeScale]);
   const todayX = timeScale ? timeScale.todayPx() : null;
@@ -1285,7 +879,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
 
   const hasPoints = points.length > 0;
 
-  // Register header + body with the shared viewport (sync zoom/scroll with the gantt).
+  // Register header + body with the shared viewport (sync zoom/scroll with the timeline).
   useEffect(() => {
     const h = headerRef.current, b = bodyRef.current;
     if (h) registerScroller(h);
@@ -1298,7 +892,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
   useEffect(() => attachWheel(outerRef.current, bodyRef.current), [attachWheel, hasPoints, open]);
 
   return (
-    <Box mb={4} border="1px solid var(--color-border)" borderRadius="8px" overflow="hidden" bg="var(--color-bg-surface)">
+    <Box border="1px solid var(--color-border)" borderRadius="8px" overflow="hidden" bg="var(--color-bg-surface)">
       {/* ── Collapsible header ── */}
       <HStack
         px={3} py={1.5}
@@ -1332,7 +926,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
           <Box ref={outerRef} position="relative" bg="var(--color-bg-surface)">
             {RATING_BODY_STYLE}
 
-            {/* ── Tick header (sticky label corner + shared ticks) ── */}
+            {/* ── Tick header (shared ticks) ── */}
             <div
               ref={headerRef}
               onScroll={onScrollerScroll}
@@ -1349,7 +943,7 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
               <TimelineHeader timeScale={timeScale} ticks={ticks} />
             </div>
 
-            {/* ── Body: Y labels (sticky) + scatter area ── */}
+            {/* ── Body: Y labels (overlaid, sticky) + scatter area ── */}
             <div
               ref={bodyRef}
               onScroll={onScrollerScroll}
@@ -1359,22 +953,10 @@ function PersonalRatingPanel({ sessions, rangeStart, rangeEnd, onOpenGame, onRat
                 borderRight: `${viewport.gutter}px solid var(--color-bg-surface)`,
               }}
             >
-              <div style={{ display: 'flex', width: `${innerWidth}px` }}>
-                {/* Frozen Y-axis labels */}
-                <div style={{
-                  width: `${LABEL_WIDTH}px`, flexShrink: 0,
-                  position: 'sticky', left: 0, zIndex: 10,
-                  background: 'var(--color-bg-surface)',
-                  borderRight: '1px solid var(--color-border-subtle)',
-                  height: `${RATING_PLOT_H}px`,
-                }}>
+              <div style={{ display: 'flex', width: `${timeScale.trackWidth}px` }}>
+                <div className="tl-rating-axis">
                   {SATISFACTION_SCALE.map((lvl) => (
-                    <span key={lvl.value} style={{
-                      position: 'absolute', right: '10px', top: `${ratingToY(lvl.value)}px`,
-                      transform: 'translateY(-50%)', textAlign: 'right',
-                      fontSize: '0.64rem', fontWeight: 600, color: 'var(--color-text-muted)',
-                      whiteSpace: 'nowrap', userSelect: 'none',
-                    }}>{lvl.label}</span>
+                    <span key={lvl.value} style={{ top: `${ratingToY(lvl.value)}px` }}>{lvl.label}</span>
                   ))}
                 </div>
 
@@ -1516,13 +1098,12 @@ export default function CalendarPage() {
   const { calendarState, setCalendarState } = useTabState();
   const preset    = calendarState.preset;
   const setPreset = (val) => setCalendarState((s) => ({ ...s, preset: val }));
+  const setTimelineOptions = (patch) => setCalendarState((s) => ({ ...s, ...patch }));
+  const [phone] = useMediaQuery('(max-width: 639px)'); // false on the server
 
   // Selected year for the "Year by year" preset (defaults to the current year).
   const currentYear = today.getFullYear();
   const [statsYear, setStatsYear] = useState(currentYear);
-
-  const [ganttSortKey, setGanttSortKey] = useState('date');
-  const [ganttSortDir, setGanttSortDir] = useState('desc');
 
   const range = useMemo(() => {
     if (preset === 'all') {
@@ -1539,27 +1120,19 @@ export default function CalendarPage() {
     return getRangeForPreset(preset, today);
   }, [preset, statsYear, sessions, today]);
 
-  // Shared TimeScale + zoom/scroll for the Gantt + Personal Rating charts.
+  // Shared TimeScale + zoom/scroll for the swimlanes + Personal Rating graph.
   const chartViewport = useChartViewport({
     rangeStart: range.start,
     rangeEnd: range.end,
     sessions,
     collapseEmptyYears: preset === 'all',
     today,
+    minTrackW: phone ? 640 : 0,
   });
   // Reset zoom and scroll to Today when the visible time range changes or finishes loading.
   useEffect(() => {
     if (!loading) chartViewport.reset();
   }, [preset, statsYear, loading]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggleGanttSort = (key) => {
-    if (ganttSortKey === key) {
-      setGanttSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setGanttSortKey(key);
-      setGanttSortDir(key === 'date' ? 'desc' : 'asc');
-    }
-  };
 
   // `quiet` reloads without the spinner, so in-place edits (e.g. a rating change)
   // don't tear down the charts and lose their zoom/scroll state.
@@ -1597,9 +1170,6 @@ export default function CalendarPage() {
     }
   }, [loadingGame, toast]);
 
-  const handleBarClick  = useCallback((session) => openGame(session.game_id), [openGame]);
-  const handleGameClick = useCallback((row)     => openGame(row.game_id),     [openGame]);
-
   const PRESETS = [
     { key: '3m',   label: '3 months' },
     { key: '6m',   label: '6 months' },
@@ -1629,14 +1199,14 @@ export default function CalendarPage() {
                 <Text fontSize="lg" fontWeight="700" color="var(--color-text-primary)">
                   Playthroughs
                 </Text>
-                <HStack spacing={1}>
+                <HStack spacing={1} flexWrap="wrap">
                   {PRESETS.map((p) => (
                     <Button
                       key={p.key}
                       size="xs"
                       variant={preset === p.key ? 'solid' : 'outline'}
                       bg={preset === p.key ? 'var(--color-accent)' : 'transparent'}
-                      color={preset === p.key ? 'white' : 'var(--color-text-secondary)'}
+                      color={preset === p.key ? 'var(--color-accent-text)' : 'var(--color-text-secondary)'}
                       borderColor="var(--color-border)"
                       _hover={{
                         bg:          preset === p.key ? 'var(--color-accent)' : 'var(--color-bg-subtle)',
@@ -1675,36 +1245,6 @@ export default function CalendarPage() {
                       </Tooltip>
                     </HStack>
                   )}
-
-                  <Box w="1px" h="20px" bg="var(--color-border)" mx={1} flexShrink={0} />
-                  <Tooltip label={`Sort by game release date (${ganttSortKey === 'date' ? ganttSortDir : 'asc'})`} hasArrow placement="bottom" openDelay={400}>
-                    <Button
-                      size="xs" variant="secondary"
-                      aria-label="Sort by game release date"
-                      bg={ganttSortKey === 'date' ? 'var(--color-accent-subtle)' : undefined}
-                      color={ganttSortKey === 'date' ? 'var(--color-accent)' : 'var(--color-text-muted)'}
-                      borderColor={ganttSortKey === 'date' ? 'var(--color-accent)' : undefined}
-                      onClick={() => toggleGanttSort('date')}
-                      gap={1}
-                    >
-                      <FiCalendar size={12} />
-                      {ganttSortKey === 'date' && (ganttSortDir === 'asc' ? <FiArrowUp size={11} /> : <FiArrowDown size={11} />)}
-                    </Button>
-                  </Tooltip>
-                  <Tooltip label={`Sort by playthrough count (${ganttSortKey === 'playthrough' ? ganttSortDir : 'asc'})`} hasArrow placement="bottom" openDelay={400}>
-                    <Button
-                      size="xs" variant="secondary"
-                      aria-label="Sort by playthrough count"
-                      bg={ganttSortKey === 'playthrough' ? 'var(--color-accent-subtle)' : undefined}
-                      color={ganttSortKey === 'playthrough' ? 'var(--color-accent)' : 'var(--color-text-muted)'}
-                      borderColor={ganttSortKey === 'playthrough' ? 'var(--color-accent)' : undefined}
-                      onClick={() => toggleGanttSort('playthrough')}
-                      gap={1}
-                    >
-                      <FiRepeat size={12} />
-                      {ganttSortKey === 'playthrough' && (ganttSortDir === 'asc' ? <FiArrowUp size={11} /> : <FiArrowDown size={11} />)}
-                    </Button>
-                  </Tooltip>
                 </HStack>
               </HStack>
 
@@ -1717,43 +1257,28 @@ export default function CalendarPage() {
                 title={rangeStatsTitle(preset, statsYear)}
               />
 
-              {/* ── Status legend ── */}
-              <HStack mb={4} spacing={3} flexWrap="wrap">
-                {Object.entries(GANTT_STATUS_COLORS).map(([status, col]) => (
-                  <HStack key={status} spacing={1.5}>
-                    <Box w="10px" h="10px" borderRadius="2px" bg={col.border} border={`1px solid ${col.border}`} flexShrink={0} />
-                    <Text fontSize="xs" color="var(--color-text-muted)" textTransform="capitalize">
-                      {status === 'pend' ? 'Pended' : status.charAt(0).toUpperCase() + status.slice(1)}
-                    </Text>
-                  </HStack>
-                ))}
-              </HStack>
-
-              <Box ref={chartViewport.containerRef}>
-                <GanttChart
-                  key={preset === 'year' ? `year-${statsYear}` : preset}
+              <TimelineWorkspace
+                sessions={sessions}
+                rangeStart={range.start}
+                rangeEnd={range.end}
+                rangeKey={preset === 'year' ? `year-${statsYear}` : preset}
+                today={today}
+                viewport={chartViewport}
+                options={calendarState}
+                onOptions={setTimelineOptions}
+                phone={phone}
+                onOpenGame={openGame}
+              >
+                {/* ── Personal Rating graph (shares the timeline's range & TimeScale) ── */}
+                <PersonalRatingPanel
                   sessions={sessions}
                   rangeStart={range.start}
                   rangeEnd={range.end}
-                  onBarClick={handleBarClick}
-                  onGameClick={handleGameClick}
-                  sortKey={ganttSortKey}
-                  sortDir={ganttSortDir}
+                  onOpenGame={openGame}
+                  onRated={refreshQuietly}
                   viewport={chartViewport}
                 />
-
-                {/* ── Personal Rating graph (shares the gantt's range & TimeScale) ── */}
-                <Box mt={4}>
-                  <PersonalRatingPanel
-                    sessions={sessions}
-                    rangeStart={range.start}
-                    rangeEnd={range.end}
-                    onOpenGame={openGame}
-                    onRated={refreshQuietly}
-                    viewport={chartViewport}
-                  />
-                </Box>
-              </Box>
+              </TimelineWorkspace>
             </>
           )}
 

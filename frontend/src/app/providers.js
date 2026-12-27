@@ -1,5 +1,7 @@
 'use client';
 
+import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { ChakraProvider, extendTheme } from '@chakra-ui/react';
 import { AuthProvider } from '@/context/AuthContext';
 import { ThemeProvider } from '@/context/ThemeContext';
@@ -29,6 +31,22 @@ const chakraTheme = extendTheme({
   components: buildChakraComponents(),
 });
 
+// Clear non-keyboard focus left behind on route changes so tooltips on
+// newly-mounted controls never pop up without hover or deliberate Tab focus.
+function RouteFocusReset() {
+  const pathname = usePathname();
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLElement) || el === document.body) return;
+      if (el.matches('input, textarea, select, [contenteditable="true"], :focus-visible')) return;
+      el.blur();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [pathname]);
+  return null;
+}
+
 export function Providers({ children }) {
   return (
     <ChakraProvider theme={chakraTheme} resetCSS={false}>
@@ -37,6 +55,7 @@ export function Providers({ children }) {
           <LastVisitedProvider>
             <FocusProvider>
               <TabStateProvider>
+                <RouteFocusReset />
                 {children}
               </TabStateProvider>
             </FocusProvider>

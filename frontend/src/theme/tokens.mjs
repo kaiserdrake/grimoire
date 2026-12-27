@@ -237,7 +237,7 @@ export const Z_INDEX_TOKENS = {
 };
 
 export const FONT_TOKENS = {
-  '--font-display': "var(--font-fraunces), 'Noto Sans JP Variable', Georgia, 'Times New Roman', serif",
+  '--font-display': "var(--font-oxanium), 'Noto Sans JP Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
   '--font-sans': "var(--font-jakarta), 'Noto Sans JP Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
   '--font-mono': "var(--font-jetbrains-mono), 'Noto Sans JP Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
 };

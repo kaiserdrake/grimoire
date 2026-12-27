@@ -1,29 +1,31 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { createTimeScale, MAX_ZOOM } from './timeScale.mjs';
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
+import { createTimeScale, MAX_ZOOM, MIN_VIEWPORT_TRACK_W } from './timeScale.mjs';
 
-export const LABEL_WIDTH = 160;
+const ZOOM_STEP = 1.35;
 const DEFAULT_CONTAINER_WIDTH = 1098;
 
 // Shared ResizeObserver + TimeScale + zoom + horizontal-scroll controller so
-// the Gantt and the Personal Rating graph stay in exact pixel lock-step.
+// the swimlanes and the Personal Rating graph stay in exact pixel lock-step.
 export default function useChartViewport({
   rangeStart,
   rangeEnd,
   sessions,
   collapseEmptyYears = false,
   today,
+  minTrackW = 0,
 } = {}) {
   const [zoom, setZoomState] = useState(1);
   const [containerWidth, setContainerWidth] = useState(DEFAULT_CONTAINER_WIDTH);
-  // Width of the Gantt body's vertical scrollbar (0 with overlay scrollbars).
+  // Width of the swimlane body's vertical scrollbar (0 with overlay scrollbars).
   // The other scrollers reserve the same space so their scroll ranges match.
   const [gutter, setGutter] = useState(0);
 
   const scrollersRef  = useRef(new Set());
   const lastScrollRef = useRef(0);
   const observerRef   = useRef(null);
+  const zoomScrollRef = useRef(null); // scroll position to apply once a zoom has rendered
 
   // Measure the shared outer chart wrapper width so both charts fill 100% of
   // the available width with zero dead space.
@@ -35,7 +37,7 @@ export default function useChartViewport({
     if (!node) return;
     const measure = () => {
       // Subtract 2px for the 1px left + 1px right chart border.
-      const w = Math.max(480, Math.floor(node.clientWidth) - 2);
+      const w = Math.max(MIN_VIEWPORT_TRACK_W, Math.floor(node.clientWidth) - 2);
       setContainerWidth((prev) => (prev === w ? prev : w));
     };
     measure();
@@ -57,12 +59,13 @@ export default function useChartViewport({
       rangeEnd,
       sessions,
       containerWidth: containerWidth - gutter,
-      labelWidth: LABEL_WIDTH,
+      labelWidth: 0, // both charts use the full width; rating labels overlay the plot
+      minTrackW,
       zoom,
       collapseEmptyYears,
       today,
     });
-  }, [rangeStart, rangeEnd, sessions, containerWidth, gutter, zoom, collapseEmptyYears, today]);
+  }, [rangeStart, rangeEnd, sessions, containerWidth, gutter, zoom, collapseEmptyYears, today, minTrackW]);
 
   const timeScaleRef = useRef(timeScale);
   timeScaleRef.current = timeScale;
@@ -108,8 +111,40 @@ export default function useChartViewport({
     });
   }, []);
 
+  // Zoom around `cursor` (px from the left edge of the visible track) so the
+  // date under it stays put.
+  const zoomAt = useCallback((factor, cursor, scrollLeft) => {
+    const ts = timeScaleRef.current;
+    if (!ts) return;
+    const nextZoom = Math.max(ts.minZoom, Math.min(ts.maxZoom, ts.zoom * factor));
+    if (Math.abs(nextZoom - ts.zoom) < 1e-6) return;
+
+    const nextTrack = ts.baseActiveW * nextZoom + ts.breaksW;
+    const scale = ts.trackWidth > 0 ? nextTrack / ts.trackWidth : 1;
+    const left = (cursor + scrollLeft) * scale - cursor;
+
+    zoomScrollRef.current = left;
+    setZoomState(nextZoom);
+  }, []);
+
+  // After the commit, not on the next frame: a frame can arrive before the track
+  // has its new width, and the browser would clamp the scroll to the old one.
+  useLayoutEffect(() => {
+    if (zoomScrollRef.current === null) return;
+    setScrollLeft(zoomScrollRef.current);
+    zoomScrollRef.current = null;
+  }, [timeScale, setScrollLeft]);
+
+  // Toolbar buttons: zoom around the middle of the view.
+  const zoomBy = useCallback((direction) => {
+    const ts = timeScaleRef.current;
+    if (!ts) return;
+    const factor = direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
+    zoomAt(factor, ts.viewportTrackW / 2, lastScrollRef.current);
+  }, [zoomAt]);
+
   // Bare-wheel zooms, except over a vertically overflowing body, where it scrolls
-  // the rows (Ctrl/Cmd + wheel still zooms). Horizontal swipes pan natively.
+  // the lanes (Ctrl/Cmd + wheel still zooms). Horizontal swipes pan natively.
   const attachWheel = useCallback((outer, body) => {
     if (!outer || !body) return;
     const handleWheel = (event) => {
@@ -117,31 +152,18 @@ export default function useChartViewport({
       const zoomKey = event.ctrlKey || event.metaKey;
       if (!zoomKey && body.scrollHeight > body.clientHeight && body.contains(event.target)) return;
       event.preventDefault();
-      const ts = timeScaleRef.current;
-      if (!ts) return;
       const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
-      const prevZoom = ts.zoom;
-      const nextZoom = Math.max(ts.minZoom, Math.min(ts.maxZoom, prevZoom * factor));
-      if (Math.abs(nextZoom - prevZoom) < 1e-6) return;
-
-      const cursor = event.clientX - body.getBoundingClientRect().left - LABEL_WIDTH;
-      const prevTrack = ts.trackWidth;
-      const nextTrack = ts.baseActiveW * nextZoom + ts.breaksW;
-      const scale = prevTrack > 0 ? nextTrack / prevTrack : 1;
-      const left = (cursor + body.scrollLeft) * scale - cursor;
-
-      setZoomState(nextZoom);
-      requestAnimationFrame(() => setScrollLeft(left));
+      zoomAt(factor, event.clientX - body.getBoundingClientRect().left, body.scrollLeft);
     };
     outer.addEventListener('wheel', handleWheel, { passive: false });
     return () => outer.removeEventListener('wheel', handleWheel);
-  }, [setScrollLeft]);
+  }, [zoomAt]);
 
   return {
     containerRef,
     timeScale,
-    innerWidth: timeScale ? timeScale.innerWidth : DEFAULT_CONTAINER_WIDTH,
     attachWheel,
+    zoomBy,
     registerScroller,
     unregisterScroller,
     setScrollLeft,

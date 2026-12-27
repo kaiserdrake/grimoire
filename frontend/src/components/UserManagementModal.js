@@ -11,6 +11,7 @@ import {
 } from '@chakra-ui/react';
 import { FiKey, FiMail, FiDownload, FiPlus, FiTrash2 } from 'react-icons/fi';
 import { api } from '@/utils/api';
+import { useIsMobile } from './useIsMobile';
 
 const QUOTA_5GB = 5 * 1024 * 1024 * 1024;
 
@@ -24,6 +25,7 @@ const formatBytes = (bytes) => {
 
 export default function UserManagementModal({ isOpen, onClose }) {
   const toast = useToast();
+  const isMobile = useIsMobile();
   const [users, setUsers]             = useState([]);
   const [isLoading, setIsLoading]     = useState(false);
   const [showCreate, setShowCreate]   = useState(false);
@@ -123,11 +125,83 @@ export default function UserManagementModal({ isOpen, onClose }) {
     }
   };
 
+  const roleBadge = (u) => {
+    const isAdmin = u.role === 'Admin';
+    return (
+      <Badge fontSize="0.65rem"
+        style={{
+          background: isAdmin ? 'var(--color-accent-subtle)' : 'var(--color-bg-hover)',
+          color: isAdmin ? 'var(--color-accent)' : 'var(--color-text-muted)',
+        }}
+      >
+        {u.role}
+      </Badge>
+    );
+  };
+
+  const storageUse = (u) => {
+    const quota = Number(u.storage_quota) || QUOTA_5GB;
+    const used = Number(u.disk_usage) || 0;
+    const pct = Math.min(100, (used / quota) * 100);
+    const isNearLimit = pct >= 80;
+    if (u.role === 'Admin') {
+      return (
+        <Tooltip label={`${formatBytes(used)} used — admins have no storage limit`} placement="top">
+          <Text fontSize="xs" color="var(--color-text-secondary)">
+            {formatBytes(used)} <Text as="span" color="var(--color-text-muted)">· No limit</Text>
+          </Text>
+        </Tooltip>
+      );
+    }
+    return (
+      <Tooltip label={`${formatBytes(used)} of ${formatBytes(quota)} used`} placement="top">
+        <Box>
+          <Text fontSize="xs" color={isNearLimit ? 'var(--color-danger)' : 'var(--color-text-secondary)'} mb={1}>
+            {formatBytes(used)} / {formatBytes(quota)}
+          </Text>
+          <Progress
+            value={pct}
+            size="xs"
+            borderRadius="full"
+            colorScheme={pct >= 95 ? 'red' : pct >= 80 ? 'orange' : 'blue'}
+            bg="var(--color-bg-hover)"
+          />
+        </Box>
+      </Tooltip>
+    );
+  };
+
+  const iconSize = isMobile ? 'sm' : 'xs';
+  const userActions = (u) => (
+    <HStack spacing={1}>
+      <IconButton size={iconSize} variant="ghost" icon={<FiDownload />} aria-label="Export data"
+        onClick={() => handleExport(u)}
+      />
+      {u.id !== 1 && (
+        <>
+          <IconButton size={iconSize} variant="ghost" icon={<FiMail />} aria-label="Change email"
+            onClick={() => { setUserToEmail(u); setNewEmail(u.email); }}
+          />
+          <IconButton size={iconSize} variant="ghost" icon={<FiKey />} aria-label="Reset password"
+            onClick={() => setUserToReset(u)}
+          />
+          <IconButton size={iconSize} variant="ghost" icon={<FiTrash2 size={13} />}
+            aria-label="Delete user" onClick={() => setUserToDelete(u)}
+            style={{ color: 'var(--color-danger)' }}
+          />
+        </>
+      )}
+    </HStack>
+  );
+
+  const contentRef = useRef(null);
+
   return (
     <>
-      <Modal isOpen={isOpen} onClose={onClose} size="3xl" isCentered scrollBehavior="inside">
+      <Modal isOpen={isOpen} onClose={onClose} size="3xl" isCentered scrollBehavior="inside"
+        initialFocusRef={contentRef} returnFocusOnClose={false}>
         <ModalOverlay />
-        <ModalContent maxH="80vh">
+        <ModalContent ref={contentRef} tabIndex={-1} _focus={{ outline: 'none' }} className="settings-tight" maxH="80vh">
           <ModalHeader>
             <HStack justify="space-between" pr={8}>
               <Text>User Management</Text>
@@ -241,7 +315,25 @@ export default function UserManagementModal({ isOpen, onClose }) {
                 </Box>
               )}
 
-              <Table size="sm" variant="simple">
+              {isMobile ? (
+                // Phones: one card per user instead of the five-column table.
+                <VStack spacing={2} align="stretch">
+                  {users.map((u) => (
+                    <Box key={u.id} p={3} borderRadius="md" borderWidth="1px" borderStyle="solid" borderColor="var(--color-border-subtle)">
+                      <HStack justify="space-between" align="start" spacing={2}>
+                        <Box minW={0}>
+                          <Text fontSize="sm" fontWeight="600" color="var(--color-text-primary)" wordBreak="break-word">{u.name}</Text>
+                          <Text fontSize="xs" color="var(--color-text-secondary)" wordBreak="break-all">{u.email}</Text>
+                        </Box>
+                        <Box flexShrink={0}>{roleBadge(u)}</Box>
+                      </HStack>
+                      <Box mt={2}>{storageUse(u)}</Box>
+                      <Box mt={2}>{userActions(u)}</Box>
+                    </Box>
+                  ))}
+                </VStack>
+              ) : (
+              <Table size="sm" variant="simple" sx={{ 'th, td': { px: 2 } }}>
                 <Thead>
                   <Tr>
                     <Th color="var(--color-text-muted)">Name</Th>
@@ -252,76 +344,18 @@ export default function UserManagementModal({ isOpen, onClose }) {
                   </Tr>
                 </Thead>
                 <Tbody>
-                  {users.map((u) => {
-                    const quota = Number(u.storage_quota) || QUOTA_5GB;
-                    const used = Number(u.disk_usage) || 0;
-                    const pct = Math.min(100, (used / quota) * 100);
-                    const isNearLimit = pct >= 80;
-                    const isAdmin = u.role === 'Admin';
-                    return (
-                      <Tr key={u.id} _hover={{ bg: 'var(--color-bg-subtle)' }}>
-                        <Td color="var(--color-text-primary)" fontWeight="500">{u.name}</Td>
-                        <Td color="var(--color-text-secondary)" fontSize="sm">{u.email}</Td>
-                        <Td>
-                          <Badge fontSize="0.65rem"
-                            style={{
-                              background: isAdmin ? 'var(--color-accent-subtle)' : 'var(--color-bg-hover)',
-                              color: isAdmin ? 'var(--color-accent)' : 'var(--color-text-muted)',
-                            }}
-                          >
-                            {u.role}
-                          </Badge>
-                        </Td>
-                        <Td minW="140px">
-                          {isAdmin ? (
-                            <Tooltip label={`${formatBytes(used)} used — admins have no storage limit`} placement="top">
-                              <Text fontSize="xs" color="var(--color-text-secondary)">
-                                {formatBytes(used)} <Text as="span" color="var(--color-text-muted)">· No limit</Text>
-                              </Text>
-                            </Tooltip>
-                          ) : (
-                            <Tooltip label={`${formatBytes(used)} of ${formatBytes(quota)} used`} placement="top">
-                              <Box>
-                                <Text fontSize="xs" color={isNearLimit ? 'var(--color-danger)' : 'var(--color-text-secondary)'} mb={1}>
-                                  {formatBytes(used)} / {formatBytes(quota)}
-                                </Text>
-                                <Progress
-                                  value={pct}
-                                  size="xs"
-                                  borderRadius="full"
-                                  colorScheme={pct >= 95 ? 'red' : pct >= 80 ? 'orange' : 'blue'}
-                                  bg="var(--color-bg-hover)"
-                                />
-                              </Box>
-                            </Tooltip>
-                          )}
-                        </Td>
-                        <Td>
-                          <HStack spacing={1}>
-                            <IconButton size="xs" variant="ghost" icon={<FiDownload />} aria-label="Export data"
-                              onClick={() => handleExport(u)}
-                            />
-                            {u.id !== 1 && (
-                              <>
-                                <IconButton size="xs" variant="ghost" icon={<FiMail />} aria-label="Change email"
-                                  onClick={() => { setUserToEmail(u); setNewEmail(u.email); }}
-                                />
-                                <IconButton size="xs" variant="ghost" icon={<FiKey />} aria-label="Reset password"
-                                  onClick={() => setUserToReset(u)}
-                                />
-                                <IconButton size="xs" variant="ghost" icon={<FiTrash2 size={13} />}
-                                  aria-label="Delete user" onClick={() => setUserToDelete(u)}
-                                  style={{ color: 'var(--color-danger)' }}
-                                />
-                              </>
-                            )}
-                          </HStack>
-                        </Td>
-                      </Tr>
-                    );
-                  })}
+                  {users.map((u) => (
+                    <Tr key={u.id} _hover={{ bg: 'var(--color-bg-subtle)' }}>
+                      <Td color="var(--color-text-primary)" fontWeight="500" wordBreak="break-word">{u.name}</Td>
+                      <Td color="var(--color-text-secondary)" fontSize="sm" wordBreak="break-all">{u.email}</Td>
+                      <Td>{roleBadge(u)}</Td>
+                      <Td minW="140px">{storageUse(u)}</Td>
+                      <Td>{userActions(u)}</Td>
+                    </Tr>
+                  ))}
                 </Tbody>
               </Table>
+              )}
             </VStack>
           </ModalBody>
           <ModalFooter>

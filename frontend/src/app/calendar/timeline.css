@@ -1,0 +1,233 @@
+/* Timeline (/calendar): swimlanes, period list and the shared chart axis. */
+
+[data-status='playing']   { --st-bg: var(--color-gantt-playing-bg);   --st-fg: var(--color-gantt-playing-text);   --st-bd: var(--color-gantt-playing-border);   --st-line: solid; }
+[data-status='completed'] { --st-bg: var(--color-gantt-completed-bg); --st-fg: var(--color-gantt-completed-text); --st-bd: var(--color-gantt-completed-border); --st-line: solid; }
+[data-status='pend']      { --st-bg: var(--color-gantt-pend-bg);      --st-fg: var(--color-gantt-pend-text);      --st-bd: var(--color-gantt-pend-border);      --st-line: dashed; }
+[data-status='dropped']   { --st-bg: var(--color-gantt-dropped-bg);   --st-fg: var(--color-gantt-dropped-text);   --st-bd: var(--color-gantt-dropped-border);   --st-line: dotted; }
+
+/* ── Toolbar and layout ── */
+.tl-toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; margin-bottom: 10px;
+}
+.tl-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+.tl-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 26px; padding: 2px 10px;
+  border: 1.5px var(--st-line) var(--st-bd); border-radius: var(--radius-pill);
+  background: var(--st-bg); color: var(--st-fg);
+  font: inherit; font-size: 0.72rem; font-weight: 600; cursor: pointer;
+}
+.tl-chip[aria-pressed='false'] {
+  background: transparent; color: var(--color-text-muted); border-color: var(--color-border);
+  text-decoration: line-through;
+}
+
+.tl-workspace {
+  display: grid; gap: 12px; margin-bottom: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'main' 'panel' 'rating';
+}
+.tl-area-main   { grid-area: main; min-width: 0; }
+.tl-area-panel  { grid-area: panel; min-width: 0; align-self: start; }
+.tl-area-rating { grid-area: rating; min-width: 0; }
+
+@media (min-width: 900px) {
+  .tl-workspace.has-panel {
+    grid-template-columns: minmax(0, 1fr) 290px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: 'main panel' 'rating panel';
+  }
+}
+
+.tl-card {
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-bg-surface); overflow: hidden;
+}
+
+/* ── Chart axis (shared with Personal Rating) ── */
+.tl-scroll {
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: thin; scrollbar-color: var(--color-border) transparent;
+}
+.tl-header { background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border-subtle); }
+.tl-tick {
+  position: absolute; padding-left: 3px; font-size: 0.65rem; color: var(--color-text-muted);
+  white-space: nowrap; user-select: none; pointer-events: none;
+}
+.tl-tick-year { font-weight: 700; }
+.tl-break-label {
+  position: absolute; top: 0; bottom: 0; z-index: 5;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--color-bg-page);
+  border-left: 1px dashed var(--color-border); border-right: 1px dashed var(--color-border);
+  font-size: 0.58rem; font-weight: 700; line-height: 1.1; color: var(--color-text-muted);
+  user-select: none;
+}
+.tl-break-column {
+  position: absolute; top: 0; bottom: 0; z-index: 2; pointer-events: none;
+  background-color: var(--color-bg-page);
+  background-image: repeating-linear-gradient(-45deg, transparent, transparent 5px,
+    var(--color-border-subtle) 5px, var(--color-border-subtle) 6px);
+  border-left: 1px dashed var(--color-border); border-right: 1px dashed var(--color-border);
+}
+.tl-gridline {
+  position: absolute; top: 0; bottom: 0; width: 1px;
+  background: var(--color-border-subtle); pointer-events: none;
+}
+.tl-gridline-year { background: var(--color-border); }
+
+/* ── Swimlanes ── */
+.tl-months { position: absolute; left: 0; right: 0; bottom: 0; height: 24px; }
+.tl-month {
+  position: absolute; top: 0; bottom: 0; overflow: hidden;
+  padding: 0; border: 0; border-left: 1px solid var(--color-border-subtle);
+  background: transparent; color: var(--color-text-muted);
+  font: inherit; font-size: 0.65rem; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.tl-month:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.tl-month:focus-visible { outline-offset: -2px; }
+.tl-month[aria-pressed='true'] {
+  background: var(--color-accent-subtle); color: var(--color-accent); font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--color-accent);
+}
+
+.tl-body { overflow-y: auto; max-height: 480px; overscroll-behavior-y: contain; cursor: grab; }
+.tl-body.is-dragging { cursor: grabbing; user-select: none; }
+.tl-month-band {
+  position: absolute; top: 0; bottom: 0; pointer-events: none;
+  background: var(--color-accent-subtle);
+}
+.tl-today {
+  position: absolute; top: 0; bottom: 0; width: 2px; z-index: 3;
+  background: var(--color-accent); pointer-events: none;
+}
+.tl-today span {
+  position: absolute; top: 1px; left: 1px; transform: translateX(-50%);
+  padding: 0 4px; border-radius: var(--radius-xs);
+  background: var(--color-accent); color: var(--color-accent-text);
+  font-size: 0.58rem; font-weight: 700; line-height: 1.5; white-space: nowrap;
+}
+.tl-today span.is-end { left: auto; right: 0; transform: none; }
+
+.tl-pill {
+  position: absolute; z-index: 4; box-sizing: border-box; height: 36px;
+  display: flex; align-items: center; justify-content: flex-start;
+  padding: 0 0 0 2px; text-align: left;
+  border: 1.5px var(--st-line) var(--st-bd); border-radius: var(--radius-sm);
+  background-color: var(--st-bg); color: var(--st-fg);
+  font: inherit; cursor: pointer;
+  /* clip, not hidden: hidden would stop the inner label sticking while panning */
+  overflow: clip;
+  transition: opacity 0.12s, box-shadow 0.12s;
+}
+.tl-pill.is-ongoing {
+  border-right-style: dashed; border-right-width: 3px;
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+  background-image: repeating-linear-gradient(-45deg, transparent, transparent 7px,
+    color-mix(in srgb, var(--st-bd) 28%, transparent) 7px,
+    color-mix(in srgb, var(--st-bd) 28%, transparent) 14px);
+}
+.tl-pill:hover, .tl-pill:focus-visible, .tl-pill.is-related {
+  z-index: 6; box-shadow: 0 0 0 2px var(--color-accent), var(--shadow-sm);
+}
+.tl-pill.is-dimmed { opacity: 0.32; }
+
+.tl-pill-inner {
+  position: sticky; left: 4px;
+  display: flex; align-items: center; gap: 6px;
+  width: fit-content; max-width: 100%; min-width: 0; padding-right: 6px;
+}
+.tl-pill-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.tl-pill-title { display: flex; align-items: center; gap: 4px; font-size: 0.72rem; font-weight: 700; }
+.tl-pill-title span, .tl-pill-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-pill-sub { font-size: 0.62rem; font-variant-numeric: tabular-nums; }
+/* No room for the dates: give the title their line. */
+.tl-pill-title.is-wrapped { align-items: flex-start; gap: 3px; font-size: 0.65rem; line-height: 1.25; }
+.tl-pill-title.is-wrapped svg { margin-top: 1px; }
+.tl-pill-title.is-wrapped span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  white-space: normal; overflow-wrap: anywhere;
+}
+
+.tl-cover {
+  width: 22px; height: 30px; flex-shrink: 0;
+  object-fit: cover; border-radius: var(--radius-xs); pointer-events: none;
+}
+
+/* Cover pin for sessions too short for a label. */
+.tl-pill.is-short { justify-content: center; padding: 0; overflow: visible; }
+.tl-pin-status {
+  position: absolute; right: -1px; bottom: -1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 1px solid var(--st-bd); background: var(--st-bg); color: var(--st-fg);
+}
+.tl-pin-tick {
+  position: absolute; bottom: -6px; width: 2px; height: 5px;
+  background: var(--st-fg); pointer-events: none;
+}
+
+/* ── Period list ── */
+.tl-ledger.is-docked { display: flex; flex-direction: column; max-height: 600px; }
+.tl-ledger-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  padding: 7px 10px;
+  background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border-subtle);
+}
+.tl-ledger-body { padding: 10px; min-height: 0; }
+.tl-ledger.is-docked .tl-ledger-body { overflow-y: auto; }
+.tl-month-group + .tl-month-group { margin-top: 14px; }
+.tl-month-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding-bottom: 4px; margin-bottom: 6px; border-bottom: 1px solid var(--color-border-subtle);
+}
+.tl-month-head h4 { margin: 0; font-size: 0.78rem; color: var(--color-text-primary); }
+.tl-month-head span { font-size: 0.68rem; color: var(--color-text-muted); }
+.tl-entries {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+}
+.tl-entries li { min-width: 0; }
+.tl-entry {
+  display: flex; align-items: center; gap: 9px; width: 100%; height: 100%; min-height: 56px;
+  padding: 6px 9px; text-align: left; cursor: pointer; font: inherit;
+  border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm);
+  background: var(--color-bg-surface); color: var(--color-text-primary);
+  transition: opacity 0.12s, border-color 0.12s, background-color 0.12s;
+}
+.tl-entry:hover { border-color: var(--color-accent); background: var(--color-bg-subtle); }
+.tl-entry.is-related { border-color: var(--color-accent); background: var(--color-accent-subtle); }
+.tl-entry.is-dimmed { opacity: 0.45; }
+.tl-entry .tl-cover { width: 32px; height: 43px; }
+.tl-entry-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.tl-entry-title {
+  font-size: 0.78rem; font-weight: 700; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.tl-entry-dates { font-size: 0.68rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.tl-entry-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.tl-badge {
+  display: inline-flex; align-items: center; gap: 3px; padding: 0 6px;
+  border: 1.5px var(--st-line) var(--st-bd); border-radius: var(--radius-pill);
+  background: var(--st-bg); color: var(--st-fg); font-size: 0.62rem; font-weight: 700;
+}
+.tl-platform {
+  padding: 0 5px; border-radius: var(--radius-xs);
+  background: var(--color-bg-subtle); color: var(--color-text-muted); font-size: 0.62rem;
+}
+
+/* ── Personal Rating axis labels, overlaid so both charts share one x axis ── */
+.tl-rating-axis { position: sticky; left: 0; width: 0; flex-shrink: 0; z-index: 3; pointer-events: none; }
+.tl-rating-axis span {
+  position: absolute; left: 4px; transform: translateY(-50%);
+  padding: 0 4px; border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--color-bg-surface) 85%, transparent);
+  color: var(--color-text-muted); font-size: 0.62rem; font-weight: 600;
+  white-space: nowrap; user-select: none;
+}
+
+@media (pointer: coarse) {
+  .tl-touch { min-height: 44px !important; min-width: 44px !important; }
+}

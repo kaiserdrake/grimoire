@@ -49,6 +49,7 @@ export default function HoldToDelete({ onDelete, label = '', size = 'xs', icon, 
   const radius = bulletin ? 7 : size === 'xs' ? 10 : 12;
   const svgSize = radius * 2 + 4;
   const circumference = 2 * Math.PI * radius;
+  // Over a cover the reds stay fixed: they sit on a dark scrim in both themes.
   const overlay = bulletin && hasCover;
   return (
     <Tooltip label="Hold to delete" hasArrow placement="top" openDelay={400}>
@@ -64,7 +65,8 @@ export default function HoldToDelete({ onDelete, label = '', size = 'xs', icon, 
           aria-label={label || (bulletin ? 'Hold to delete bulletin post' : 'Hold to delete')}
           className={bulletin ? 'recent-drawer-action-btn' : undefined}
           display="inline-flex" alignItems="center" gap="6px" p="2px" borderRadius="md"
-          border={bulletin ? '1px solid rgba(220,38,38,0.5)' : 'none'}
+          border={!bulletin ? 'none' : overlay ? '1px solid rgba(220,38,38,0.5)'
+            : '1px solid color-mix(in srgb, var(--color-danger) 50%, transparent)'}
           bg={overlay ? 'rgba(220,38,38,0.55)' : 'transparent'}
           color={holding || bulletin ? color : 'var(--color-text-muted)'} _hover={{ color }}>
           <Box position="relative" display="inline-flex" alignItems="center" justifyContent="center"

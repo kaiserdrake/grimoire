@@ -1,8 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Button, HStack, IconButton, Tooltip, useToast } from '@chakra-ui/react';
-import { FiCopy } from 'react-icons/fi';
+import {
+  Button, HStack, IconButton, MenuItem, Popover, PopoverBody, PopoverContent, PopoverTrigger,
+  Portal, VStack, useToast,
+} from '@chakra-ui/react';
+import { FiCopy, FiRefreshCw, FiShare2 } from 'react-icons/fi';
 import { api } from '@/utils/api';
 import { copyText } from '@/utils/clipboard';
 
@@ -10,7 +13,7 @@ const getUrl = (fileId, reset) => fileId == null
   ? api.focusReadmeUrl(reset)
   : api.noteFiles.rawUrl(fileId, reset);
 
-export default function ShareLinkControls({ fileId }) {
+function useShareLink(fileId) {
   const toast = useToast();
   const [url, setUrl] = useState(null);
   const [busy, setBusy] = useState(true);
@@ -48,18 +51,51 @@ export default function ShareLinkControls({ fileId }) {
     }
   };
 
+  return { busy, url, copy, reset };
+}
+
+// The same two actions as rows of an overflow menu.
+export function ShareLinkMenuItems({ fileId }) {
+  const { busy, url, copy, reset } = useShareLink(fileId);
   return (
-    <HStack>
-      {fileId == null ? (
+    <>
+      <MenuItem icon={<FiCopy size={13} />} isDisabled={busy || !url} onClick={copy}>Copy raw markdown URL</MenuItem>
+      <MenuItem icon={<FiRefreshCw size={13} />} isDisabled={busy} onClick={reset}>Reset link</MenuItem>
+    </>
+  );
+}
+
+// Note files: a Share popover. Without a fileId (focus README): two inline buttons.
+export default function ShareLinkControls({ fileId }) {
+  const { busy, url, copy, reset } = useShareLink(fileId);
+
+  if (fileId == null) {
+    return (
+      <HStack>
         <Button size="xs" isDisabled={busy || !url} onClick={copy}>Copy focus README URL</Button>
-      ) : (
-        <Tooltip label="Copy raw markdown URL">
-          <IconButton icon={<FiCopy size={13} />} size="xs" aria-label="Copy raw markdown URL"
-            style={{ background: 'var(--color-bg-subtle)', color: 'var(--color-text-muted)', border: 'none' }}
-            isDisabled={busy || !url} onClick={copy} />
-        </Tooltip>
-      )}
-      <Button size="xs" variant="ghost" isDisabled={busy} onClick={reset}>Reset link</Button>
-    </HStack>
+        <Button size="xs" variant="ghost" isDisabled={busy} onClick={reset}>Reset link</Button>
+      </HStack>
+    );
+  }
+
+  return (
+    <Popover placement="bottom-end" returnFocusOnClose={false}>
+      <PopoverTrigger>
+        <IconButton icon={<FiShare2 size={13} />} size="xs" aria-label="Share"
+          style={{ background: 'var(--color-bg-subtle)', color: 'var(--color-text-muted)', border: 'none' }} />
+      </PopoverTrigger>
+      <Portal>
+        <PopoverContent width="auto">
+          <PopoverBody>
+            <VStack align="stretch" spacing={1}>
+              <Button size="xs" variant="ghost" justifyContent="flex-start" leftIcon={<FiCopy size={12} />}
+                isDisabled={busy || !url} onClick={copy}>Copy raw markdown URL</Button>
+              <Button size="xs" variant="ghost" justifyContent="flex-start" leftIcon={<FiRefreshCw size={12} />}
+                isDisabled={busy} onClick={reset}>Reset link</Button>
+            </VStack>
+          </PopoverBody>
+        </PopoverContent>
+      </Portal>
+    </Popover>
   );
 }

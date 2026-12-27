@@ -5,6 +5,7 @@ import { useToast } from '@chakra-ui/react';
 import { useAuth } from './AuthContext';
 import { api } from '@/utils/api';
 import { createNoteSession } from '@/utils/noteSession.mjs';
+import { DEFAULT_FILTERS } from '@/utils/libraryView.mjs';
 
 const emptyNotes = {
   activePtId: null, activeFileId: null, editorMode: 'edit',
@@ -27,7 +28,7 @@ function getInitialViewMode() {
 export const TabStateProvider = ({ children }) => {
   // ── List tab ──────────────────────────────────────────────────────────────
   const [listState, setListState] = useState({
-    activeFilters: ['playing', 'wishlist', 'favorite', 'completed', 'pend', 'other'],
+    activeFilters: DEFAULT_FILTERS,
     grouped:       false,
     search:        '',
     showSearch:    false,
