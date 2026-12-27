@@ -13,6 +13,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import LoginModal from './LoginModal';
 import { SettingsModal, UserManagementModal } from '@/components/LazyModals';
 import GamepadSprites from './GamepadSprites';
+import { setNavSlot } from '@/utils/navSlot';
 
 // Lightweight inline MD5 for Gravatar email hashing
 const md5 = (str) => {
@@ -133,12 +134,16 @@ export default function Navbar() {
                     fontSize="0.875rem"
                     bg={isActive ? activeBg : 'transparent'}
                     color={isActive ? activeFg : disabled ? 'var(--color-text-muted)' : 'var(--color-text-secondary)'}
+                    title={isFocusTab ? focusGame?.gameTitle : undefined}
                     _hover={isActive || disabled ? {} : {
                       bg: 'var(--color-bg-hover)',
                       color: 'var(--color-text-primary)',
                     }}
                   >
-                    {tab.label}
+                    <Box as="span" display="block" maxW={{ md: '140px', lg: '180px' }} overflow="hidden"
+                      textOverflow="ellipsis" whiteSpace="nowrap">
+                      {tab.label}
+                    </Box>
                   </Button>
                 );
                 return tab.tooltip ? (
@@ -154,6 +159,7 @@ export default function Navbar() {
 
           {/* Right side */}
           <HStack spacing={2}>
+            <span ref={setNavSlot} className="navbar-slot" />
             {user ? (
               <Menu placement="bottom-end" gutter={6}>
                 <MenuButton
@@ -175,33 +181,6 @@ export default function Navbar() {
                         <Text fontSize="0.7rem" color="var(--color-text-muted)">{user.role}</Text>
                       </Box>
                     </HStack>
-                  </Box>
-                  {/* Mobile nav — only shown when center tabs are hidden */}
-                  <Box display={{ base: 'block', md: 'none' }}>
-                    {NAV_TABS.map((tab) => {
-                      const Icon = tab.icon;
-                      const isActive = activeTab === tab.key;
-                      const disabled = !tab.enabled;
-                      return (
-                        <MenuItem
-                          key={tab.key}
-                          icon={<Icon size={13} />}
-                          onClick={() => !disabled && handleTabClick(tab)}
-                          borderRadius="6px"
-                          fontSize="0.82rem"
-                          fontWeight={isActive ? 600 : 500}
-                          color={isActive ? 'var(--color-accent)' : disabled ? 'var(--color-text-muted)' : 'var(--color-text-secondary)'}
-                          bg={isActive ? 'var(--color-accent-subtle)' : 'transparent'}
-                          opacity={disabled ? 0.5 : 1}
-                          cursor={disabled ? 'default' : 'pointer'}
-                          _hover={{ bg: disabled ? 'transparent' : 'var(--color-bg-hover)', color: disabled ? 'var(--color-text-muted)' : 'var(--color-text-primary)' }}
-                          px={2} py={1.5}
-                        >
-                          {tab.label}
-                        </MenuItem>
-                      );
-                    })}
-                    <Box mx={2} mb={1} borderTop="1px solid var(--color-border-subtle)" />
                   </Box>
                   <MenuItem icon={<FiSettings size={14} />} onClick={onSettingsOpen}
                     fontSize="0.85rem" borderRadius="6px"
@@ -245,6 +224,28 @@ export default function Navbar() {
 
         </Flex>
       </Box>
+
+      {/* Phones: the center tabs don't fit, so they sit along the bottom. */}
+      {user && (
+        <nav className="bottom-nav" aria-label="Main">
+          {NAV_TABS.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                className={`bottom-nav-btn${tab.key === 'focus' ? ' focus' : ''}`}
+                aria-current={activeTab === tab.key ? 'page' : undefined}
+                disabled={!tab.enabled}
+                onClick={() => handleTabClick(tab)}
+              >
+                <Icon size={18} aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       <LoginModal    isOpen={isLoginOpen}    onClose={onLoginClose} />
       {isSettingsOpen && <SettingsModal isOpen onClose={onSettingsClose} />}

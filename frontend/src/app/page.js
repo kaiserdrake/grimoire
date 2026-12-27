@@ -16,6 +16,7 @@ import EmptyState from '@/components/EmptyState';
 import LibrarySummary from '@/components/LibrarySummary';
 import { DEFAULT_FILTERS, gameCategories } from '@/utils/libraryView.mjs';
 import Loading from '@/components/Loading';
+import LoginModal from '@/components/LoginModal';
 import { useTabState } from '@/context/TabStateContext';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/utils/api';
@@ -148,6 +149,7 @@ function releaseDate(game) {
 export default function HomePage() {
   const { user, loading } = useAuth();
   const toast = useToast();
+  const { isOpen: isLoginOpen,   onOpen: onLoginOpen,   onClose: onLoginClose   } = useDisclosure();
   const { isOpen: isAddOpen,     onOpen: onAddOpen,     onClose: onAddClose     } = useDisclosure();
   const { isOpen: isBacklogOpen, onOpen: onBacklogOpen, onClose: onBacklogClose } = useDisclosure();
 
@@ -324,6 +326,9 @@ export default function HomePage() {
           <Text color="var(--color-text-muted)">
             Sign in to start tracking your video game backlog.
           </Text>
+          <Button variant="primary" mt={5} onClick={onLoginOpen}>Sign in</Button>
+          <LoginModal isOpen={isLoginOpen} onClose={onLoginClose} />
+          <br />
           <Box
             display="inline-flex"
             alignItems="center"

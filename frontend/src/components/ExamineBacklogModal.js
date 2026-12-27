@@ -4,9 +4,9 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
   Box, Flex, HStack, VStack, Text, SimpleGrid,
-  Badge, Tooltip, Button, Input, useToast,
+  Badge, Tooltip, Button, IconButton, Input, useToast,
 } from '@chakra-ui/react';
-import { FiClock, FiMonitor, FiMenu, FiRotateCcw, FiEdit2, FiList } from 'react-icons/fi';
+import { FiClock, FiMonitor, FiMenu, FiCompass, FiEdit2, FiList, FiChevronUp, FiChevronDown } from 'react-icons/fi';
 import EmptyState from '@/components/EmptyState';
 import Loading from '@/components/Loading';
 import { interactiveProps } from '@/utils/a11y.mjs';
@@ -22,7 +22,7 @@ import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 const ClockIcon      = () => <FiClock size={13} />;
 const ControllerIcon = () => <FiMonitor size={13} />;
 const DragIcon       = () => <FiMenu size={13} />;
-const ResetIcon      = () => <FiRotateCcw size={13} />;
+const SuggestIcon    = () => <FiCompass size={13} />;
 const EditIcon       = () => <FiEdit2 size={11} />;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -45,7 +45,7 @@ const StatCard = ({ label, value, sub, accent }) => (
 // Fixed height, cover-as-background (matching RecentDrawer style)
 const ROW_HEIGHT = '68px';
 
-const PriorityRow = ({ game, rank, isTop, onDragStart, onDragEnter, onDragEnd, onTimeUpdated, onOpen }) => {
+const PriorityRow = ({ game, rank, isTop, isLast, onMove, onDragStart, onDragEnter, onDragEnd, onTimeUpdated, onOpen }) => {
   const [editing, setEditing]   = useState(false);
   const [inputVal, setInputVal] = useState('');
   const [saving, setSaving]     = useState(false);
@@ -125,8 +125,17 @@ const PriorityRow = ({ game, rank, isTop, onDragStart, onDragEnter, onDragEnd, o
         position="relative" zIndex={1}
         align="center" h="100%" px={3} gap={2.5}
       >
-        {/* Drag handle */}
-        <Box color={textMuted} flexShrink={0} opacity={editing ? 0.3 : 1}><DragIcon /></Box>
+        {/* Drag handle (mouse), and up / down buttons for touch and keyboard */}
+        <Box color={textMuted} flexShrink={0} opacity={editing ? 0.3 : 1} display={{ base: 'none', md: 'block' }}><DragIcon /></Box>
+        <Flex direction="column" flexShrink={0} ml={-1} onClick={(e) => e.stopPropagation()}>
+          {[[-1, 'up', FiChevronUp, rank === 1], [1, 'down', FiChevronDown, isLast]].map(([delta, word, Chevron, atEnd]) => (
+            <IconButton key={word} size="xs" variant="ghost" minW="28px" h="28px"
+              icon={<Chevron size={14} />} aria-label={`Move ${game.title} ${word}`}
+              data-move={`${game.id}:${delta}`} isDisabled={atEnd || editing}
+              color={textMuted} _hover={{ bg: hasCover ? 'rgba(255,255,255,0.15)' : 'var(--color-bg-hover)' }}
+              onClick={() => onMove(delta)} />
+          ))}
+        </Flex>
 
         {/* Title + platforms (left, grows) */}
         <Box flex={1} minW={0}>
@@ -218,18 +227,9 @@ const PriorityRow = ({ game, rank, isTop, onDragStart, onDragEnter, onDragEnd, o
           )}
         </Box>
 
-        {/* Rank number — rightmost, large, white with black outline */}
-        <Box flexShrink={0} w="32px" textAlign="right">
-          <Text
-            fontSize="26px"
-            fontWeight="900"
-            lineHeight="1"
-            color="#fff"
-            style={{
-              textShadow: '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 6px rgba(0,0,0,0.5)',
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
+        <Box flexShrink={0} alignSelf="center" minW="30px" px={1.5} py={0.5} borderRadius="var(--radius-xs)" bg={chipBg} textAlign="center">
+          <Text m={0} fontSize="13px" fontWeight="700" lineHeight="1.4" fontFamily="mono" color={textPrimary}
+            sx={{ fontVariantNumeric: 'tabular-nums' }}>
             {rank}
           </Text>
         </Box>
@@ -347,19 +347,40 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
     });
   }, []);
 
-  // Auto-save on drop
-  const handleDragEnd = useCallback(async () => {
-    dragSrc.current = null;
-    const current = orderedRef.current;
+  // Saves are queued so quick moves can't land on the server out of order.
+  const saveQueue = useRef(Promise.resolve());
+  const pendingSaves = useRef(0);
+  const saveOrder = useCallback((list) => {
+    const ids = list.map((g) => g.id);
+    pendingSaves.current += 1;
     setSaving(true);
-    try {
-      await api.settings.set('backlog_priority', current.map((g) => g.id));
-    } catch {
-      toast({ title: 'Failed to save priority', status: 'error', duration: 3000, isClosable: true });
-    } finally {
-      setSaving(false);
-    }
+    saveQueue.current = saveQueue.current
+      .then(() => api.settings.set('backlog_priority', ids))
+      .catch(() => toast({ title: 'Failed to save priority', status: 'error', duration: 3000, isClosable: true }))
+      .finally(() => { pendingSaves.current -= 1; if (!pendingSaves.current) setSaving(false); });
   }, [toast]);
+
+  // Auto-save on drop
+  const handleDragEnd = useCallback(() => {
+    dragSrc.current = null;
+    saveOrder(orderedRef.current);
+  }, [saveOrder]);
+
+  const handleMove = useCallback((idx, delta) => {
+    const next = [...orderedRef.current];
+    const to = idx + delta;
+    if (to < 0 || to >= next.length) return;
+    const [item] = next.splice(idx, 1);
+    next.splice(to, 0, item);
+    orderedRef.current = next;
+    setOrdered(next);
+    saveOrder(next);
+    // Moving the row drops focus; put it back (on the other arrow at either end).
+    requestAnimationFrame(() => {
+      const find = (d) => contentRef.current?.querySelector(`[data-move="${item.id}:${d}"]:not([disabled])`);
+      (find(delta) ?? find(-delta))?.focus();
+    });
+  }, [saveOrder]);
 
   // ── Suggest (nothing is written until Apply) ─────────────────────────────────
   const options = useMemo(() => optionsFor(games), [games]);
@@ -436,7 +457,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
               <Button
                 size="xs"
                 variant="ghost"
-                leftIcon={<ResetIcon />}
+                leftIcon={<SuggestIcon />}
                 onClick={() => setMode('questionnaire')}
                 isDisabled={loading || games.length === 0 || mode !== 'list'}
                 color="var(--color-text-muted)"
@@ -622,7 +643,7 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                     Priority Order
                   </Text>
                   <Text fontSize="10px" color="var(--color-text-muted)">
-                    Drag rows to reorder — priority saves automatically. Click a row to open its details.
+                    Drag rows or use the arrows to reorder — priority saves automatically. Click a row to open its details.
                   </Text>
                 </Box>
                 {ordered.map((game, idx) => (
@@ -631,6 +652,8 @@ export default function ExamineBacklogModal({ isOpen, onClose, onOpenGame }) {
                     game={game}
                     rank={idx + 1}
                     isTop={idx === 0}
+                    isLast={idx === ordered.length - 1}
+                    onMove={(delta) => handleMove(idx, delta)}
                     onDragStart={() => handleDragStart(idx)}
                     onDragEnter={() => handleDragEnter(idx)}
                     onDragEnd={handleDragEnd}

@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, Children, cloneElement, isValidElement } from 'react';
 import { useHoldToConfirm } from './HoldToDelete';
 import { createPortal } from 'react-dom';
+import { Tooltip } from '@chakra-ui/react';
 import { FiSearch, FiChevronUp, FiChevronDown, FiPlus, FiCamera, FiTrash2, FiX, FiCopy, FiClipboard, FiCheck, FiEye, FiEyeOff } from 'react-icons/fi';
 import { priorityByRank, MAX_PRIORITY_RANK } from '@/utils/noteTables';
 
@@ -87,9 +88,10 @@ function sortHint(kind, dir) {
 // overflow don't clip it.
 function Lightbox({ src, alt, onClose }) {
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Capture, and stop there: Escape must not also close a modal underneath.
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
   return createPortal(
@@ -108,15 +110,16 @@ function Lightbox({ src, alt, onClose }) {
 // so a stray click can't wipe a snapshot. Same timing as the other hold-to-delete
 // buttons in the app.
 function HoldToClear({ onClear, disabled }) {
-  const { progress, handlers } = useHoldToConfirm(onClear);
+  const { progress, hint, handlers } = useHoldToConfirm(onClear);
   const holding = progress > 0;
   const radius = 7;
   const size = radius * 2 + 3;
   const circumference = 2 * Math.PI * radius;
 
   return (
+    <Tooltip label="Hold to remove image" hasArrow placement="top" openDelay={400} isOpen={hint || undefined}>
     <button type="button" className={cx('md-img-snap retake clear', holding && 'holding')}
-      disabled={disabled} title="Hold to remove image"
+      disabled={disabled} aria-label="Hold to remove image"
       {...handlers}>
       {holding ? (
         <svg width={size} height={size} style={{ display: 'block' }}>
@@ -129,6 +132,7 @@ function HoldToClear({ onClear, disabled }) {
         <FiTrash2 size={11} />
       )}
     </button>
+    </Tooltip>
   );
 }
 
@@ -443,13 +447,13 @@ export default function NoteTable({
           <span className="md-prio-label">{level.label}</span>
           {editable && (
             <span className="md-prio-ctl">
-              <button type="button" title="Raise priority"
+              <button type="button" title="Raise priority" aria-label="Raise priority"
                 disabled={rank >= MAX_PRIORITY_RANK} onClick={() => nudge(1)}>
-                <FiChevronUp size={9} />
+                <FiChevronUp size={12} />
               </button>
-              <button type="button" title="Lower priority"
+              <button type="button" title="Lower priority" aria-label="Lower priority"
                 disabled={rank <= 0} onClick={() => nudge(-1)}>
-                <FiChevronDown size={9} />
+                <FiChevronDown size={12} />
               </button>
             </span>
           )}
@@ -492,6 +496,7 @@ export default function NoteTable({
   const doneCount = doneCol >= 0 ? rows.filter(isDone).length : 0;
   if (doneCol >= 0 && doneView.hide) rows = rows.filter(row => !isDone(row));
 
+  const unfiltered = rows.length;
   if (query.trim() && searchCols.length) {
     const haystack = (row) => searchCols.map(c => sortText(row.cells[c])).join('   ').toLowerCase();
     rows = rows.filter(row => matchesQuery(haystack(row), query));
@@ -515,7 +520,9 @@ export default function NoteTable({
 
   const table = (
     <>
-      <table {...props}>{renderedHead}{renderedBody}</table>
+      <div className="md-table-scroll">
+        <table {...props}>{renderedHead}{renderedBody}</table>
+      </div>
       {lightbox && <Lightbox {...lightbox} onClose={() => setLightbox(null)} />}
     </>
   );
@@ -539,8 +546,18 @@ export default function NoteTable({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Filter rows…"
+                aria-label="Filter rows"
               />
+              {query && (
+                <button type="button" className="md-table-search-clear" aria-label="Clear filter"
+                  onClick={(e) => { e.currentTarget.parentElement.querySelector('input')?.focus(); setQuery(''); }}>
+                  <FiX size={13} />
+                </button>
+              )}
             </div>
+          )}
+          {searchCols.length > 0 && query.trim() && (
+            <span className="md-table-match-count" role="status">{rows.length} of {unfiltered}</span>
           )}
           {showDoneToggle && (
             <button type="button" className={cx('md-table-done-toggle', doneView.hide && 'active')}

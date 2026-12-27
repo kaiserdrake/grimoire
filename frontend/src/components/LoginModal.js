@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, ModalFooter, FormControl, FormLabel, Input, Button,
@@ -17,11 +17,21 @@ export default function LoginModal({ isOpen, onClose }) {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = async () => {
+  const [error, setError] = useState('');
+  const nameRef = useRef(null);
+
+  // Errors stay in the form; reopening starts clean.
+  const close = () => { setError(''); onClose(); };
+  const edit = (set) => (e) => { setError(''); set(e.target.value); };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isLoading) return;
     if (!usernameOrEmail || !password) {
-      toast({ title: 'Please fill in all fields', status: 'warning', duration: 3000 });
+      setError('Please fill in both fields.');
       return;
     }
+    setError('');
     setIsLoading(true);
     const result = await login(usernameOrEmail, password);
     setIsLoading(false);
@@ -31,16 +41,14 @@ export default function LoginModal({ isOpen, onClose }) {
       setPassword('');
       onClose();
     } else {
-      toast({ title: 'Login failed', description: result.message, status: 'error', duration: 4000 });
+      setError(result.message || 'Login failed.');
     }
   };
 
-  const handleKeyDown = (e) => { if (e.key === 'Enter') handleSubmit(); };
-
   return (
-    <Modal isOpen={isOpen} onClose={onClose} isCentered returnFocusOnClose={false}>
+    <Modal isOpen={isOpen} onClose={close} isCentered returnFocusOnClose={false} initialFocusRef={nameRef}>
       <ModalOverlay />
-      <ModalContent>
+      <ModalContent as="form" onSubmit={handleSubmit}>
         <ModalHeader>
           Sign in to Grimoire
         </ModalHeader>
@@ -50,9 +58,15 @@ export default function LoginModal({ isOpen, onClose }) {
             <FormControl>
               <FormLabel fontSize="sm" color="var(--color-text-secondary)">Username or Email</FormLabel>
               <Input
+                ref={nameRef}
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoFocus
                 value={usernameOrEmail}
-                onChange={(e) => setUsernameOrEmail(e.target.value)}
-                onKeyDown={handleKeyDown}
+                onChange={edit(setUsernameOrEmail)}
                 placeholder="Enter username or email"
                 bg="var(--color-bg-subtle)"
                 borderColor="var(--color-border)"
@@ -64,9 +78,10 @@ export default function LoginModal({ isOpen, onClose }) {
               <InputGroup>
                 <Input
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={handleKeyDown}
+                  onChange={edit(setPassword)}
                   placeholder="Enter password"
                   bg="var(--color-bg-subtle)"
                   borderColor="var(--color-border)"
@@ -83,13 +98,16 @@ export default function LoginModal({ isOpen, onClose }) {
                 </InputRightElement>
               </InputGroup>
             </FormControl>
+            {error && (
+              <Text role="alert" fontSize="sm" color="var(--color-danger)" alignSelf="stretch" m={0}>{error}</Text>
+            )}
           </VStack>
         </ModalBody>
         <ModalFooter gap={2}>
-          <Button variant="ghost" onClick={onClose} size="sm">Cancel</Button>
+          <Button variant="ghost" onClick={close} size="sm">Cancel</Button>
           <Button
+            type="submit"
             variant="primary"
-            onClick={handleSubmit}
             isLoading={isLoading}
             size="sm"
           >

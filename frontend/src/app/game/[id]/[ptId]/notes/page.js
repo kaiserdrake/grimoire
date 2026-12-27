@@ -3,21 +3,23 @@
 import dynamic from 'next/dynamic';
 import { cellIndexAt, lineOffset, tableColumnInsertion, tableRowInsertion, replacePreviewRange } from '@/utils/noteEdits.mjs';
 import { memo, useSyncExternalStore, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Flex, HStack, Text, Button, Spinner, useToast, IconButton, Box, Tooltip,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody,
-  Tabs, TabList, Tab, TabPanels, TabPanel, Input, FormControl, FormLabel,
-  ModalFooter, VStack,
+  FormControl, FormLabel,
+  ModalFooter,
   Popover, PopoverTrigger, PopoverContent, PopoverBody, Portal,
   Menu, MenuButton, MenuList, MenuItem, MenuItemOption, MenuOptionGroup, MenuDivider,
 } from '@chakra-ui/react';
 import {
   FiSave, FiPlus, FiFileText, FiFolder, FiHelpCircle, FiBold, FiItalic,
-  FiCode, FiList, FiMinus, FiImage, FiUpload, FiLink, FiGrid, FiEye, FiEdit3,
-  FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCamera, FiCheckSquare,
+  FiCode, FiList, FiMinus, FiImage, FiGrid, FiEye, FiEdit3,
+  FiMap, FiTag, FiSearch, FiLayers, FiLock, FiUnlock, FiCheckSquare,
   FiColumns, FiPlusSquare, FiSidebar, FiCheckCircle, FiChevronRight, FiChevronDown,
-  FiCpu, FiBookmark, FiSliders, FiMoreVertical,
+  FiCpu, FiBookmark, FiEdit2, FiSliders, FiMoreVertical,
 } from 'react-icons/fi';
+import ImagePickerTabs from '@/components/ImagePickerTabs';
 import Loading from '@/components/Loading';
 import { interactiveProps } from '@/utils/a11y.mjs';
 import ShareLinkControls, { ShareLinkMenuItems } from '@/components/ShareLinkControls';
@@ -27,7 +29,7 @@ import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
 import { loadGameFiles, prepareNoteRead } from '@/utils/gameFiles.mjs';
 import HoldToDelete from '@/components/HoldToDelete';
-import { GameDetailModal, CameraCapture } from '@/components/LazyModals';
+import { GameDetailModal } from '@/components/LazyModals';
 import RecentDrawer from '@/components/RecentDrawer';
 import SidebarSortControl, { useSidebarSort } from '@/components/SidebarSortControl';
 import GameTabBar from '@/components/GameTabBar';
@@ -104,23 +106,22 @@ function GpBtn({ canonical, platform }) {
   return <span className={btn.cls}>{btn.glyph}</span>;
 }
 
+// Shell for the two symbol pickers. Closing gives focus back to the editor.
+function PickerModal({ label, onClose, children }) {
+  return (
+    <Modal isOpen onClose={onClose} isCentered>
+      <ModalOverlay bg="blackAlpha.500" backdropFilter="blur(2px)" />
+      <ModalContent aria-label={label} w="auto" maxW="92vw" m={2} bg="transparent" boxShadow="none">
+        <div className="gp-picker gp-picker-modal">{children}</div>
+      </ModalContent>
+    </Modal>
+  );
+}
+
 // Toolbar picker popover
 function GamepadPicker({ platform, onInsert, onClose }) {
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 300,
-        background: 'rgba(0,0,0,0.4)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        backdropFilter: 'blur(2px)',
-      }}
-      onMouseDown={onClose}
-    >
-      <div
-        className="gp-picker"
-        style={{ position: 'static', boxShadow: '0 8px 32px rgba(0,0,0,0.3)' }}
-        onMouseDown={e => e.stopPropagation()}
-      >
+    <PickerModal label="Insert gamepad button" onClose={onClose}>
         {PICKER_SECTIONS.map(sec => (
           <div key={sec.label}>
             <div className="gp-picker-section">{sec.label}</div>
@@ -129,8 +130,8 @@ function GamepadPicker({ platform, onInsert, onClose }) {
                 const map = GAMEPAD_MAP[platform] || GAMEPAD_MAP.playstation;
                 const btn = map[canonical] || { html: `<span class="gp-btn-pill">${canonical}</span>` };
                 return (
-                  <button key={canonical} className="gp-picker-btn"
-                    onMouseDown={(e) => { e.preventDefault(); onInsert(canonical); }}>
+                  <button key={canonical} type="button" className="gp-picker-btn"
+                    onMouseDown={(e) => e.preventDefault()} onClick={() => onInsert(canonical)}>
                     <span dangerouslySetInnerHTML={{ __html: btn.html }} />
                     <span className="gp-picker-label">{canonical}</span>
                   </button>
@@ -139,8 +140,7 @@ function GamepadPicker({ platform, onInsert, onClose }) {
             </div>
           </div>
         ))}
-      </div>
-    </div>
+    </PickerModal>
   );
 }
 
@@ -148,20 +148,7 @@ function GamepadPicker({ platform, onInsert, onClose }) {
 function NoteIconPicker({ iconGroups, apiBase, onInsert, onClose }) {
   const groups = (iconGroups || []).filter(g => (g.icons || []).length > 0);
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 300,
-        background: 'rgba(0,0,0,0.4)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        backdropFilter: 'blur(2px)',
-      }}
-      onMouseDown={onClose}
-    >
-      <div
-        className="gp-picker"
-        style={{ position: 'static', boxShadow: '0 8px 32px rgba(0,0,0,0.3)' }}
-        onMouseDown={e => e.stopPropagation()}
-      >
+    <PickerModal label="Insert preset icon" onClose={onClose}>
         {groups.length === 0 ? (
           <div style={{ padding: '0.5rem 0.25rem', maxWidth: '240px' }}>
             <div style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
@@ -179,8 +166,8 @@ function NoteIconPicker({ iconGroups, apiBase, onInsert, onClose }) {
                 const { url, name, code } = normalizeIcon(icon, i);
                 const token = iconTokenFor(g.name, code);
                 return (
-                  <button key={token} className="gp-picker-btn" title={name || token}
-                    onMouseDown={(e) => { e.preventDefault(); onInsert(token); }}>
+                  <button key={token} type="button" className="gp-picker-btn" title={name || token}
+                    onMouseDown={(e) => e.preventDefault()} onClick={() => onInsert(token)}>
                     <img
                       className="note-icon"
                       src={url.startsWith('http') ? url : `${apiBase}${url}`}
@@ -195,8 +182,7 @@ function NoteIconPicker({ iconGroups, apiBase, onInsert, onClose }) {
             </div>
           </div>
         ))}
-      </div>
-    </div>
+    </PickerModal>
   );
 }
 
@@ -262,101 +248,14 @@ function ImageUploadModal({ isOpen, onClose, onInsert, gameId }) {
         </ModalHeader>
         <ModalCloseButton />
         <ModalBody py={4}>
-          <Tabs index={tabIndex} onChange={next => { setFile(null); setTabIndex(next); }} size="sm" variant="unstyled">
-            <TabList mb={3}>
-              <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                _hover={{ color: 'var(--color-text-primary)' }}>
-                <HStack spacing={1}><FiImage size={11} /><span>Existing</span></HStack>
-              </Tab>
-              <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                _hover={{ color: 'var(--color-text-primary)' }}>
-                <HStack spacing={1}><FiUpload size={11} /><span>Upload</span></HStack>
-              </Tab>
-              <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                _hover={{ color: 'var(--color-text-primary)' }}>
-                <HStack spacing={1}><FiLink size={11} /><span>From URL</span></HStack>
-              </Tab>
-              <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                _hover={{ color: 'var(--color-text-primary)' }}>
-                <HStack spacing={1}><FiCamera size={11} /><span>Camera</span></HStack>
-              </Tab>
-            </TabList>
-            <TabPanels>
-              <TabPanel p={0}>
-                {loadingExist ? (
-                  <Box display="flex" justifyContent="center" py={6}>
-                    <Spinner size="sm" style={{ color: 'var(--color-accent)' }} />
-                  </Box>
-                ) : existing && existing.length === 0 ? (
-                  <Box py={6} textAlign="center">
-                    <Text fontSize="sm" style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                      No images uploaded yet for this game&apos;s notes.
-                    </Text>
-                    <Text fontSize="xs" mt={1} style={{ color: 'var(--color-text-muted)' }}>
-                      Use the Upload or From URL tab to add one.
-                    </Text>
-                  </Box>
-                ) : (
-                  <Box maxH="260px" overflowY="auto" display="grid" gridTemplateColumns="repeat(3, 1fr)" gap={2}
-                    sx={{ '&::-webkit-scrollbar': { width: '4px' }, '&::-webkit-scrollbar-thumb': { background: 'var(--color-border)' } }}>
-                    {(existing || []).map(att => (
-                      <Box key={att.id} as="button" onClick={() => handlePickExisting(att)}
-                        borderRadius="md" overflow="hidden"
-                        style={{
-                          background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border-subtle)',
-                          cursor: 'pointer', padding: 0, display: 'flex', flexDirection: 'column',
-                          alignItems: 'stretch', transition: 'border-color 0.1s',
-                        }}
-                        _hover={{ borderColor: 'var(--color-accent)' }}>
-                        <Box h="72px" overflow="hidden" style={{ background: 'var(--color-bg-page)' }}>
-                          <img src={`${apiBase}${att.url}`}
-                            alt={att.original_name || att.filename}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        </Box>
-                        <Box px={1} py={0.5}>
-                          <Text fontSize="9px" noOfLines={1} style={{ color: 'var(--color-text-muted)', textAlign: 'left' }}>
-                            {att.original_name || att.filename}
-                          </Text>
-                        </Box>
-                      </Box>
-                    ))}
-                  </Box>
-                )}
-              </TabPanel>
-              <TabPanel p={0}>
-                <Box as="label" htmlFor="note-img-upload"
-                  display="flex" flexDirection="column" alignItems="center" justifyContent="center"
-                  py={6} cursor="pointer"
-                  style={{
-                    background: 'var(--color-bg-subtle)', border: '2px dashed var(--color-border)',
-                    borderRadius: 'var(--radius-md)', color: 'var(--color-text-muted)',
-                  }}>
-                  <FiUpload size={22} style={{ marginBottom: '0.4rem' }} />
-                  <Text fontSize="sm">{file ? file.name : 'Click to select an image'}</Text>
-                  <Text fontSize="xs" mt={0.5}>PNG, JPG, WebP, GIF</Text>
-                  <input id="note-img-upload" type="file" accept="image/png,image/jpeg,image/webp,image/gif"
-                    style={{ display: 'none' }} onChange={e => setFile(e.target.files[0] || null)} />
-                </Box>
-              </TabPanel>
-              <TabPanel p={0}>
-                <VStack spacing={2} align="stretch">
-                  <Input value={url} onChange={e => setUrl(e.target.value)}
-                    placeholder="https://example.com/image.png" size="sm"
-                    style={{ background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }} />
-                  <Text fontSize="xs" style={{ color: 'var(--color-text-muted)' }}>
-                    Image will be downloaded and hosted locally.
-                  </Text>
-                </VStack>
-              </TabPanel>
-              <TabPanel p={0}>
-                {isOpen && tabIndex === 3 && <CameraCapture active onCapture={setFile} />}
-              </TabPanel>
-            </TabPanels>
-          </Tabs>
+          <ImagePickerTabs
+            tab={tabIndex} onTabChange={next => { setFile(null); setTabIndex(next); }}
+            items={loadingExist ? null : existing ?? []} apiBase={apiBase}
+            emptyText="No images uploaded yet for this game's notes."
+            onPick={handlePickExisting}
+            inputId="note-img-upload" file={file} onFile={setFile}
+            url={url} onUrl={setUrl} cameraActive={isOpen}
+          />
         </ModalBody>
         {tabIndex > 0 && (
           <ModalFooter style={{ borderTop: '1px solid var(--color-border-subtle)' }}>
@@ -436,6 +335,77 @@ function extractHeadings(markdown) {
   }, []);
 }
 
+// ── Toolbar dropdown ──────────────────────────────────────────────────────────
+// Opening it with the pointer never moves focus, so the textarea keeps its
+// selection and an open preview editor doesn't commit. Opened from the keyboard,
+// focus goes into the list.
+function ToolbarMenu({ label, icon, items }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+  const listRef = useRef(null);
+  const entries = () => [...(listRef.current?.querySelectorAll('button') ?? [])];
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e) => {
+      if (!triggerRef.current?.contains(e.target) && !listRef.current?.contains(e.target)) setOpen(false);
+    };
+    // Capture, and stop there: Escape must not also cancel the block being edited.
+    const escape = (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (listRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('keydown', escape, true);
+    };
+  }, [open]);
+
+  const onKeyDown = (e) => {
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const list = entries();
+    list[(list.indexOf(document.activeElement) + step + list.length) % list.length]?.focus();
+  };
+
+  return (
+    <Popover isOpen={open} onClose={() => setOpen(false)} autoFocus={false} returnFocusOnClose={false}
+      closeOnBlur={false} closeOnEsc={false} placement="bottom-start" gutter={2} isLazy>
+      <PopoverTrigger>
+        <button ref={triggerRef} type="button" className="notes-toolbar-btn notes-toolbar-menu"
+          aria-haspopup="true" aria-expanded={open}
+          onClick={(e) => {
+            setOpen((o) => !o);
+            if (e.detail === 0 && !open) setTimeout(() => entries()[0]?.focus(), 50);
+          }}>
+          {icon}<span>{label}</span><FiChevronDown size={10} />
+        </button>
+      </PopoverTrigger>
+      <Portal>
+        <PopoverContent w="auto" bg="var(--color-bg-surface)" borderColor="var(--color-border)"
+          boxShadow="var(--shadow-md)" _focus={{ outline: 'none' }}>
+          <div ref={listRef} className="notes-toolbar-list" role="group" aria-label={label}
+            onMouseDown={(e) => e.preventDefault()} onKeyDown={onKeyDown}
+            onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+            {items.map((item) => (
+              <button key={item.label} type="button" className="notes-toolbar-list-item"
+                onClick={() => { setOpen(false); item.action(); }}>
+                {item.icon}<span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+        </PopoverContent>
+      </Portal>
+    </Popover>
+  );
+}
+
 // ── Markdown toolbar ──────────────────────────────────────────────────────────
 // `ensureTarget(fn, wrap)` runs fn once `textareaRef` points at a textarea
 // (render-edit opens a new block first when none is being edited, or applies an
@@ -465,22 +435,26 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
   };
 
   const openPicker = (setOpen) => ensureTarget(() => { onPopover?.(true); setOpen(true); });
-  const closePicker = (setOpen) => { setOpen(false); onPopover?.(false); };
+  const closePicker = (setOpen) => { flushSync(() => setOpen(false)); onPopover?.(false); };
 
   const insertBtn = (canonical) => {
+    // The picker's focus trap has to be gone before the editor can take focus.
+    flushSync(() => setPickerOpen(false));
     if (textareaRef.current) {
       insertAtCursor(textareaRef.current, `:btn[${canonical}]`);
       onChange(textareaRef.current.value);
     }
-    closePicker(setPickerOpen);
+    onPopover?.(false);
   };
 
   const insertIcon = (token) => {
+    // The picker's focus trap has to be gone before the editor can take focus.
+    flushSync(() => setIconPickerOpen(false));
     if (textareaRef.current) {
       insertAtCursor(textareaRef.current, `:icon[${token}]`);
       onChange(textareaRef.current.value);
     }
-    closePicker(setIconPickerOpen);
+    onPopover?.(false);
   };
 
   const insertMap = (choice) => {
@@ -500,18 +474,7 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
     if (openEditor) onOpenBuild?.(buildId);
   };
 
-  const ITEMS = [
-    { icon: <FiBold size={12} />,   label: 'Bold',        action: () => apply('**', '**', 'bold text') },
-    { icon: <FiItalic size={12} />, label: 'Italic',      action: () => apply('*', '*', 'italic text') },
-    { icon: <FiCode size={12} />,   label: 'Inline code', action: () => apply('`', '`', 'code') },
-    null,
-    { icon: <FiList size={12} />,   label: 'Bullet list', action: () => apply('- ', '', 'list item') },
-    { icon: <span style={{ fontSize: '0.65rem', fontWeight: 700 }}>H1</span>, label: 'Heading 1', action: () => apply('# ', '', 'Heading') },
-    { icon: <span style={{ fontSize: '0.65rem', fontWeight: 700 }}>H2</span>, label: 'Heading 2', action: () => apply('## ', '', 'Heading') },
-    { icon: <FiMinus size={12} />,  label: 'Divider',     action: () => apply('\n---\n') },
-    null,
-    { icon: <FiImage size={12} />,  label: 'Insert image', action: onOpenImageModal },
-    null,
+  const TABLE_ITEMS = [
     { icon: <FiGrid size={12} />,   label: 'Insert table', action: () => apply(
       '\n| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| ',
       ' | cell | cell |\n',
@@ -530,11 +493,28 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
     { icon: <FiPlusSquare size={12} />, label: 'Add table row below the current row', action: () => tableAction('row') },
     { icon: <FiSidebar size={12} style={{ transform: 'scaleX(-1)' }} />, label: 'Add table column right of the current column', action: () => tableAction('text') },
     { icon: <FiCheckCircle size={12} />, label: 'Add checkbox column (Done :check) right of the current column', action: () => tableAction('check') },
+  ];
+  const EMBED_ITEMS = [
     { icon: <FiLayers size={12} />, label: 'Insert tier list', action: () => apply(
       '\n```tier\nS: \nA: \nB: \nC: \nD: \nUnranked: \n```\n'
     )},
     { icon: <FiMap size={12} />, label: 'Insert map', action: () => openPicker(setMapPickerOpen) },
     { icon: <FiSliders size={12} />, label: 'Insert build', action: () => openPicker(setBuildPickerOpen) },
+  ];
+  const ITEMS = [
+    { icon: <FiBold size={12} />,   label: 'Bold',        action: () => apply('**', '**', 'bold text') },
+    { icon: <FiItalic size={12} />, label: 'Italic',      action: () => apply('*', '*', 'italic text') },
+    { icon: <FiCode size={12} />,   label: 'Inline code', action: () => apply('`', '`', 'code') },
+    null,
+    { icon: <FiList size={12} />,   label: 'Bullet list', action: () => apply('- ', '', 'list item') },
+    { icon: <span style={{ fontSize: '0.65rem', fontWeight: 700 }}>H1</span>, label: 'Heading 1', action: () => apply('# ', '', 'Heading') },
+    { icon: <span style={{ fontSize: '0.65rem', fontWeight: 700 }}>H2</span>, label: 'Heading 2', action: () => apply('## ', '', 'Heading') },
+    { icon: <FiMinus size={12} />,  label: 'Divider',     action: () => apply('\n---\n') },
+    null,
+    { icon: <FiImage size={12} />,  label: 'Insert image', action: onOpenImageModal },
+    null,
+    { menu: 'Table', icon: <FiGrid size={12} />, items: TABLE_ITEMS },
+    { menu: 'Insert', icon: <FiPlus size={12} />, items: EMBED_ITEMS },
     null,
     { icon: <FiCpu size={12} />, label: 'Insert gamepad button', action: () => openPicker(setPickerOpen) },
     { icon: <FiTag size={12} />, label: 'Insert preset icon', action: () => openPicker(setIconPickerOpen) },
@@ -548,9 +528,10 @@ const MarkdownToolbar = memo(function MarkdownToolbar({ textareaRef, onChange, o
       {ITEMS.map((item, i) =>
         item === null
           ? <div key={i} className="notes-toolbar-sep" />
+          : item.menu ? <ToolbarMenu key={item.menu} label={item.menu} icon={item.icon} items={item.items} />
           : (
             <Tooltip key={i} label={item.label} fontSize="xs" placement="bottom" openDelay={400} hasArrow>
-              <button className="notes-toolbar-btn" onClick={item.action} type="button">{item.icon}</button>
+              <button className="notes-toolbar-btn" onClick={item.action} type="button" aria-label={item.label}>{item.icon}</button>
             </Tooltip>
           )
       )}
@@ -585,7 +566,7 @@ function MarkdownHelpModal({ isOpen, onClose }) {
     { heading: 'Text formatting', rows: [['**bold**','Bold'],['*italic*','Italic'],['~~strikethrough~~','Strikethrough'],['`inline code`','Inline code']] },
     { heading: 'Headings',        rows: [['# H1','Heading 1'],['## H2','Heading 2'],['### H3','Heading 3']] },
     { heading: 'Lists',           rows: [['- item','Bullet list'],['1. item','Numbered list'],['- [ ] task','Task list']] },
-    { heading: 'Other',           rows: [['> quote','Blockquote'],['---','Horizontal rule'],['[text](url)','Link'],['![alt](url)','Image'],['| A | B |','Table'],[':btn[cross]', 'Gamepad button (canonical name)'],['```code```','Code block'],['```map```','Map embed (Insert map button)'],['```build```','Character build (Insert build button)']] },
+    { heading: 'Other',           rows: [['> quote','Blockquote'],['---','Horizontal rule'],['[text](url)','Link'],['![alt](url)','Image'],['| A | B |','Table'],[':btn[cross]', 'Gamepad button (canonical name)'],['```code```','Code block'],['```map```','Map embed (Insert menu)'],['```build```','Character build (Insert menu)']] },
     { heading: 'Table headers',   rows: [
       ['| Name :search |','Filter box for this column'],
       ['| Done :check |','Cells hold [ ] / [x] as checkboxes'],
@@ -645,7 +626,11 @@ function RenameInput({ value, onConfirm, onCancel }) {
   return (
     <input ref={ref} value={val}
       onChange={e => setVal(e.target.value)}
+      aria-label="File name"
+      // Keep clicks and keys here: the row would open the file, a drawer would close.
+      onClick={e => e.stopPropagation()}
       onKeyDown={e => {
+        e.stopPropagation();
         if (e.key === 'Enter') onConfirm(val.trim() || 'Untitled');
         if (e.key === 'Escape') onCancel();
       }}
@@ -731,6 +716,11 @@ const Sidebar = memo(function Sidebar({ game, playthroughs, filesByPt, activePtI
                           </Text>
                         )}
                       </div>
+                      {file.id === activeFileId && renamingFileId !== file.id && (
+                        <IconButton icon={<FiEdit2 size={11} />} size="xs" variant="ghost" aria-label="Rename file"
+                          onClick={e => { e.stopPropagation(); setRenamingFileId(file.id); }}
+                          style={{ color: 'var(--color-text-muted)', minWidth: '24px', height: '24px' }} />
+                      )}
                       {file.id === activeFileId && (
                         <HoldToDelete onDelete={() => onDeleteFile(pt.id, file.id)} />
                       )}

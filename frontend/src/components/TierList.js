@@ -75,15 +75,21 @@ export default function TierList({ raw, iconMap = {}, headings = [], position, o
     commit(next);
   };
 
-  const saveCard = (card) => {
+  // `toLabel` is the tier picked in the editor: the touch and keyboard way to do
+  // what dragging does.
+  const saveCard = (card, toLabel) => {
     const next = rows.map(r => ({ ...r, items: [...r.items] }));
     const clean = { ...card, text: sanitizeText(card.text) };
     if (editor?.mode === 'edit') {
       const row = next.find(r => r.label === editor.label);
-      if (row) row.items[editor.idx] = clean;
+      const target = next.find(r => r.label === toLabel);
+      if (row && target && target !== row) {
+        row.items.splice(editor.idx, 1);
+        target.items.push(clean);
+      } else if (row) row.items[editor.idx] = clean;
     } else {
-      const tray = next.find(r => r.label === TRAY_LABEL);
-      if (tray) tray.items.push(clean);
+      const target = next.find(r => r.label === toLabel) ?? next.find(r => r.label === TRAY_LABEL);
+      if (target) target.items.push(clean);
     }
     commit(next);
     setEditor(null);
@@ -112,6 +118,7 @@ export default function TierList({ raw, iconMap = {}, headings = [], position, o
       key={`${label}-${idx}`}
       className="tier-item"
       draggable={editable}
+      tabIndex={editable ? 0 : undefined}
       onDragStart={(e) => e.dataTransfer.setData('text/plain', JSON.stringify({ fromLabel: label, fromIdx: idx }))}
     >
       {item.icon && (iconMap[item.icon]
@@ -125,7 +132,7 @@ export default function TierList({ raw, iconMap = {}, headings = [], position, o
         ? <a className="tier-item-link" onClick={() => onNavigateSection?.(item.slug)}>{item.text}</a>
         : <span className="tier-item-text">{item.text}</span>)}
       {editable && (
-        <button className="tier-item-edit" title="Edit" onClick={() => setEditor({ mode: 'edit', label, idx })}>
+        <button className="tier-item-edit" title="Edit or move" aria-label={`Edit or move ${item.text || item.icon}`} onClick={() => setEditor({ mode: 'edit', label, idx })}>
           <FiEdit2 size={11} />
         </button>
       )}
@@ -173,6 +180,8 @@ export default function TierList({ raw, iconMap = {}, headings = [], position, o
         <CardEditor
           key={editor.mode === 'edit' ? `${editor.label}-${editor.idx}` : 'new'}
           initial={editor.mode === 'edit' ? rows.find(r => r.label === editor.label)?.items[editor.idx] : null}
+          initialTier={editor.mode === 'edit' ? editor.label : TRAY_LABEL}
+          tiers={rows.map(r => r.label)}
           iconMap={iconMap}
           headings={headings}
           onSave={saveCard}
@@ -185,7 +194,8 @@ export default function TierList({ raw, iconMap = {}, headings = [], position, o
 }
 
 // ── Card add/edit form ────────────────────────────────────────────────────────
-function CardEditor({ initial, iconMap, headings, onSave, onDelete, onClose }) {
+function CardEditor({ initial, initialTier, tiers, iconMap, headings, onSave, onDelete, onClose }) {
+  const [tier, setTier] = useState(initialTier);
   const [text, setText] = useState(initial?.text || '');
   const [icon, setIcon] = useState(initial?.icon || null);
   const [slug, setSlug] = useState(initial?.slug || '');
@@ -203,6 +213,11 @@ function CardEditor({ initial, iconMap, headings, onSave, onDelete, onClose }) {
         />
         <button className="tier-card-close" title="Cancel" onClick={onClose}><FiX size={13} /></button>
       </div>
+
+      <label className="tier-card-field-label">Tier</label>
+      <select className="tier-card-select" aria-label="Tier" value={tier} onChange={(e) => setTier(e.target.value)}>
+        {tiers.map((label, i) => <option key={label + i} value={label}>{label}</option>)}
+      </select>
 
       <label className="tier-card-field-label">Link to section</label>
       <select className="tier-card-select" value={slug} onChange={(e) => setSlug(e.target.value)}>
@@ -237,7 +252,7 @@ function CardEditor({ initial, iconMap, headings, onSave, onDelete, onClose }) {
         )}
         <button
           className="tier-card-save"
-          onClick={() => onSave({ text: text.trim(), icon, slug: slug || null })}
+          onClick={() => onSave({ text: text.trim(), icon, slug: slug || null }, tier)}
           disabled={!text.trim() && !icon}
         >
           Save

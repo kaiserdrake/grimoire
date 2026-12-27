@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Modal, ModalOverlay, ModalContent } from '@chakra-ui/react';
 import { FiLink, FiX } from 'react-icons/fi';
 import Loading from '@/components/Loading';
 import { detectGamepad, makeRemarkGamepadPlugin } from '@/utils/gamepad';
@@ -31,29 +32,11 @@ export default function BulletinReader({ post, loading, onClose }) {
   };
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 200,
-        background: 'rgba(0,0,0,0.6)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        backdropFilter: 'blur(4px)',
-
-      }}
-      onClick={onClose}
-    >
-      <div
-        style={{
-          background: 'var(--color-bg-surface)',
-          border: '1px solid var(--color-border)',
-          borderRadius: 'var(--radius-md)',
-          width: 'min(1100px, 95vw)',
-          maxHeight: '92vh',
-          display: 'flex', flexDirection: 'column',
-          overflow: 'hidden',
-          boxShadow: 'var(--shadow-lg)',
-        }}
-        onClick={e => e.stopPropagation()}
-      >
+    <Modal isOpen onClose={onClose} isCentered>
+      <ModalOverlay bg="blackAlpha.600" backdropFilter="blur(4px)" />
+      <ModalContent aria-label={post?.title || 'Note'} m={2} w="min(1100px, 95vw)" maxW="min(1100px, 95vw)"
+        maxH="92vh" overflow="hidden" bg="var(--color-bg-surface)" color="var(--color-text-primary)"
+        borderWidth="1px" borderStyle="solid" borderColor="var(--color-border)" borderRadius="var(--radius-md)">
         {/* Header */}
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -144,7 +127,7 @@ export default function BulletinReader({ post, loading, onClose }) {
           )}
           </div>
         </div>
-      </div>
-    </div>
+      </ModalContent>
+    </Modal>
   );
 }

@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { FiBook, FiTarget } from 'react-icons/fi';
+import { Drawer, DrawerOverlay, DrawerContent, DrawerHeader, DrawerCloseButton, IconButton, Tooltip } from '@chakra-ui/react';
+import { FiBook, FiBookOpen, FiClock, FiAlignLeft, FiTarget } from 'react-icons/fi';
 import EmptyState from '@/components/EmptyState';
 import dynamic from 'next/dynamic';
 import HoldToDelete from './HoldToDelete';
@@ -11,6 +13,8 @@ import { useLastVisited } from '@/context/LastVisitedContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFocus } from '@/context/FocusContext';
 import useBulletinReader from './useBulletinReader';
+import { useIsMobile } from './useIsMobile';
+import { useNavSlot } from '@/utils/navSlot';
 import { api } from '@/utils/api';
 
 const BulletinReader = dynamic(() => import('./BulletinReader'));
@@ -27,6 +31,26 @@ export default function RecentDrawer({ isOpen, onToggle, activeTab: tab, onTabCh
   const { readPost, readLoading, handleRead, handleCloseRead } = useBulletinReader();
 
   const navigate = (href) => { onToggle(); router.push(href); };
+
+  // Phones close the panel before jumping to a heading: it covers the text, and
+  // the editor can't take the caret while the panel holds focus.
+  const isMobile = useIsMobile();
+  const slot = useNavSlot();
+  const jumpTo = useRef(null);
+  const [jumping, setJumping] = useState(false);
+  useEffect(() => { if (isOpen) setJumping(false); }, [isOpen]);
+  const handleHeading = (h) => {
+    const editing = document.querySelector('.notes-block-editor');
+    if (!isMobile && !editing) { onHeadingClick(h); return; }
+    jumpTo.current = h;
+    setJumping(true);
+    onToggle();
+  };
+  const runJump = () => {
+    const h = jumpTo.current;
+    jumpTo.current = null;
+    if (h) onHeadingClick(h);
+  };
 
   const loadBulletin = useCallback(async () => {
     try {
@@ -46,18 +70,29 @@ export default function RecentDrawer({ isOpen, onToggle, activeTab: tab, onTabCh
     } catch {}
   };
 
-  const pullLabel = activeTab === 'contents' ? 'CONTENTS' : activeTab === 'bulletin' ? 'BULLETIN' : 'RECENT';
+  const [panelName, PanelIcon] = activeTab === 'contents' ? ['Contents', FiAlignLeft]
+    : activeTab === 'bulletin' ? ['Bulletin', FiBookOpen]
+    : ['Recent', FiClock];
 
   return (
     <>
-      <div className={`recent-drawer${isOpen ? ' recent-drawer--open' : ''}`}>
-        {/* Pull tab */}
-        <button className="recent-drawer-pull" onClick={onToggle}>
-          <span>{pullLabel}</span>
-        </button>
+      {slot && createPortal(
+        <Tooltip label={panelName} hasArrow placement="bottom" openDelay={300}>
+          <IconButton size="sm" variant="ghost" borderRadius="full" aria-label={`${panelName} panel`}
+            aria-haspopup="dialog" aria-expanded={!!isOpen} icon={<PanelIcon size={16} />} onClick={onToggle}
+            color="var(--color-text-secondary)" />
+        </Tooltip>,
+        slot
+      )}
 
-        {/* Panel */}
-        <div className="recent-drawer-inner">
+      <Drawer isOpen={!!isOpen} onClose={onToggle} placement="right"
+        returnFocusOnClose={!jumping} onCloseComplete={runJump}>
+        <DrawerOverlay bg="blackAlpha.400" />
+        <DrawerContent className="recent-drawer" maxW="min(320px, 85vw)" bg="var(--color-bg-surface)"
+          color="var(--color-text-primary)">
+          <DrawerHeader fontSize="sm" py={3} px={3}>{panelName}</DrawerHeader>
+          <DrawerCloseButton />
+
           {/* Tab bar */}
           {user && <div className="recent-drawer-tabs">
             <button
@@ -118,7 +153,7 @@ export default function RecentDrawer({ isOpen, onToggle, activeTab: tab, onTabCh
                     key={i}
                     className="recent-drawer-toc-item"
                     style={{ paddingLeft: `${(h.level - 1) * 0.75 + 0.75}rem` }}
-                    onClick={() => onHeadingClick(h)}
+                    onClick={() => handleHeading(h)}
                   >
                     {h.text}
                   </button>
@@ -126,8 +161,8 @@ export default function RecentDrawer({ isOpen, onToggle, activeTab: tab, onTabCh
               )
             )}
           </div>
-        </div>
-      </div>
+        </DrawerContent>
+      </Drawer>
 
       {/* Read modal */}
       {(readPost || readLoading) && (

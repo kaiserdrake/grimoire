@@ -15,12 +15,14 @@ import RecentDrawer from '@/components/RecentDrawer';
 import { SnapshotCameraSetting } from '@/components/SnapshotCameraSetting';
 import { useAuth } from '@/context/AuthContext';
 import { useIsMobile } from '@/components/useIsMobile';
+import ConfirmButton from '@/components/ConfirmButton';
+import Loading from '@/components/Loading';
 import { api, getApiBase } from '@/utils/api';
 import MapCategoriesEditor from '@/components/settings/MapCategoriesEditor';
 import { slugifyGroup, normalizeIcon, resolveGroupCodes } from '@/utils/noteIcons';
 
 // ── Section wrapper ────────────────────────────────────────────────────────────
-function Section({ id, icon: Icon, title, description, children }) {
+function Section({ id, icon: Icon, title, description, children, aside }) {
   return (
     <Box
       id={id}
@@ -35,6 +37,8 @@ function Section({ id, icon: Icon, title, description, children }) {
       <HStack spacing={2} mb={0.5}>
         <Icon size={13} style={{ color: 'var(--color-accent)' }} />
         <Heading size="xs" style={{ color: 'var(--color-text-primary)' }}>{title}</Heading>
+        <Box flex={1} />
+        {aside}
       </HStack>
       {description && (
         <Text fontSize="11px" mb={3} style={{ color: 'var(--color-text-muted)' }}>{description}</Text>
@@ -163,6 +167,12 @@ export default function GameSettingsPage({ params }) {
 
   // ── URL-based icon add ──────────────────────────────────────────────────────
   const [urlModalIdx, setUrlModalIdx] = useState(null); // group index awaiting a URL
+  const [armedGroup, setArmedGroup]   = useState(null); // icon group awaiting a second click
+  useEffect(() => {
+    if (armedGroup == null) return;
+    const timer = setTimeout(() => setArmedGroup(null), 6000);
+    return () => clearTimeout(timer);
+  }, [armedGroup]);
   const [urlInput,    setUrlInput]    = useState('');
   const [addingUrl,   setAddingUrl]   = useState(false);
 
@@ -238,8 +248,12 @@ export default function GameSettingsPage({ params }) {
     setIconGroups(prev => [...prev, { name: `group_${prev.length + 1}`, icons: [] }]);
   const updateGroupName = (idx, name) =>
     setIconGroups(prev => prev.map((g, i) => (i === idx ? { ...g, name } : g)));
-  const removeGroup = (idx) =>
+  // A group with icons takes a second, labelled click; an empty one goes at once.
+  const removeGroup = (idx) => {
+    if ((iconGroups[idx]?.icons || []).length && armedGroup !== idx) { setArmedGroup(idx); return; }
+    setArmedGroup(null);
     setIconGroups(prev => prev.filter((_, i) => i !== idx));
+  };
   const removeIcon = (gIdx, iIdx) =>
     setIconGroups(prev => prev.map((g, i) =>
       i === gIdx ? { ...g, icons: g.icons.filter((_, j) => j !== iIdx) } : g));
@@ -288,9 +302,7 @@ export default function GameSettingsPage({ params }) {
       <RecentDrawer isOpen={recentOpen} onToggle={() => setRecentOpen(o => !o)} />
 
       {loading ? (
-        <Flex justify="center" align="center" style={{ height: '60vh' }}>
-          <Spinner style={{ color: 'var(--color-accent)' }} />
-        </Flex>
+        <Loading fullHeight />
       ) : (
         <Box className="settings-tight" style={{ maxWidth: '960px', margin: '0 auto', padding: '1rem 1rem 3rem' }}>
           <Flex align="center" justify="space-between" mb={4} gap={3} wrap="wrap">
@@ -301,21 +313,22 @@ export default function GameSettingsPage({ params }) {
                 · {game?.title}
               </Text>
             </HStack>
-            {/* Auto-save status */}
-            <HStack spacing={1.5} flexShrink={0} style={{ color: 'var(--color-text-muted)' }}>
-              {saveState === 'saving' && (
-                <><Spinner size="xs" style={{ color: 'var(--color-accent)' }} /><Text fontSize="xs">Saving…</Text></>
-              )}
-              {saveState === 'saved' && (
-                <><FiCheck size={13} style={{ color: 'var(--color-success, #48bb78)' }} /><Text fontSize="xs">Saved</Text></>
-              )}
-            </HStack>
           </Flex>
 
           {/* ── Note Icons ── */}
           <Section
             icon={FiTag}
             title="Note Icons"
+            aside={(
+              <HStack role="status" spacing={1.5} flexShrink={0} minH="18px" style={{ color: 'var(--color-text-muted)' }}>
+                {saveState === 'saving' && (
+                  <><Spinner size="xs" style={{ color: 'var(--color-accent)' }} /><Text fontSize="xs">Saving…</Text></>
+                )}
+                {saveState === 'saved' && (
+                  <><FiCheck size={13} style={{ color: 'var(--color-success, #48bb78)' }} /><Text fontSize="xs">Saved</Text></>
+                )}
+              </HStack>
+            )}
             description="Create icon groups and add icons by URL. Give each icon a Name (shown as a tooltip on hover) and a Code (the suffix after the group name). Reference an icon in notes by typing :icon[group_code] or via the toolbar tag button."
           >
             {iconGroups.length === 0 ? (
@@ -341,17 +354,15 @@ export default function GameSettingsPage({ params }) {
                           → :icon[{slug}_&lt;code&gt;]
                         </Text>
                         <Box flex={1} />
-                        <Tooltip label="Remove group" hasArrow placement="top" openDelay={300}>
-                          <IconButton
-                            icon={<FiTrash2 size={12} />}
-                            size="xs"
-                            variant="ghost"
-                            aria-label="Remove group"
-                            onClick={() => removeGroup(gIdx)}
-                            style={{ color: 'var(--color-text-muted)', minWidth: '24px' }}
-                          />
-                        </Tooltip>
+                        <ConfirmButton armed={armedGroup === gIdx} label="Remove group"
+                          icon={<FiTrash2 size={12} />} onClick={() => removeGroup(gIdx)}
+                          onDisarm={() => setArmedGroup(null)} />
                       </HStack>
+                      {armedGroup === gIdx && (
+                        <Text role="alert" fontSize="xs" mb={2} textAlign="right" style={{ color: 'var(--color-danger)' }}>
+                          Removes {g.icons.length} icon{g.icons.length === 1 ? '' : 's'}. Notes using :icon[{slug}_…] will stop showing them.
+                        </Text>
+                      )}
 
                       {(g.icons || []).length > 0 && (
                         <VStack spacing={1.5} align="stretch" mb={2}>

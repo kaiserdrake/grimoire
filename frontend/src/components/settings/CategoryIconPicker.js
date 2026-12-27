@@ -9,11 +9,12 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Flex, HStack, Box, Text, Button, Input, Tooltip, IconButton, useToast,
+  Flex, HStack, Box, Text, Button, Input, useToast,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalCloseButton,
 } from '@chakra-ui/react';
 import { FiUpload, FiLink, FiTrash2 } from 'react-icons/fi';
 import Loading from '@/components/Loading';
+import ConfirmButton from '@/components/ConfirmButton';
 import CategoryIcon from '@/components/map/CategoryIcon';
 import { api } from '@/utils/api';
 import { PIN_TYPES } from '@/constants/pins';
@@ -144,16 +145,12 @@ export default function CategoryIconPicker({ isOpen, onClose, gameId, apiBase, c
                         {a.original_name || `#${a.id}`}
                       </span>
                     </button>
-                    <Tooltip label={confirmId === a.id ? 'Click again to delete' : 'Delete image'} hasArrow placement="top" openDelay={300}>
-                      <IconButton
-                        icon={<FiTrash2 size={10} />} size="xs" variant="ghost" aria-label="Delete image"
-                        onClick={() => removeImage(a.id)}
-                        style={{
-                          position: 'absolute', top: 0, right: 0, minWidth: '20px', height: '20px',
-                          color: confirmId === a.id ? 'var(--color-danger)' : 'var(--color-text-muted)',
-                        }}
-                      />
-                    </Tooltip>
+                    <ConfirmButton
+                      armed={confirmId === a.id} label="Delete image" icon={<FiTrash2 size={10} />}
+                      onClick={() => removeImage(a.id)} onDisarm={() => setConfirmId(null)}
+                      position="absolute" top={0} right={0} minW="20px" h="20px"
+                      bg={confirmId === a.id ? 'var(--color-bg-surface)' : 'transparent'}
+                    />
                   </Box>
                 );
               })}

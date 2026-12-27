@@ -1,14 +1,22 @@
 'use client';
 
 import Link from 'next/link';
-import { Heading, Text, VStack } from '@chakra-ui/react';
+import { Box, Button } from '@chakra-ui/react';
+import { FiCompass } from 'react-icons/fi';
+import Navbar from '@/components/Navbar';
+import EmptyState from '@/components/EmptyState';
 
 export default function NotFound() {
   return (
-    <VStack minH="60vh" justify="center" spacing={5} px={4} textAlign="center">
-      <Text color="var(--color-text-muted)">404</Text>
-      <Heading size="lg" color="var(--color-text-primary)">Page not found</Heading>
-      <Link href="/" style={{ color: 'var(--color-accent)' }}>Back to Home</Link>
-    </VStack>
+    <>
+      <Navbar />
+      <Box maxW="420px" mx="auto" mt={{ base: 8, md: 16 }} px={4}>
+        <Box borderWidth="1px" borderStyle="solid" borderColor="var(--color-border-subtle)"
+          borderRadius="var(--radius-md)" bg="var(--color-bg-surface)">
+          <EmptyState icon={<FiCompass size={22} />} title="Page not found" description="404"
+            action={<Button size="sm" variant="primary" as={Link} href="/" textDecoration="none">Back to Home</Button>} />
+        </Box>
+      </Box>
+    </>
   );
 }

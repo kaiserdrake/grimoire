@@ -12,6 +12,8 @@ import {
 import { FiKey, FiMail, FiDownload, FiPlus, FiTrash2 } from 'react-icons/fi';
 import { api } from '@/utils/api';
 import { useIsMobile } from './useIsMobile';
+import Loading from './Loading';
+import EmptyState from './EmptyState';
 
 const QUOTA_5GB = 5 * 1024 * 1024 * 1024;
 
@@ -48,11 +50,15 @@ export default function UserManagementModal({ isOpen, onClose }) {
     }
   };
 
+  const [listState, setListState] = useState('loading'); // 'loading' | 'ready' | 'failed'
+
   const fetchUsers = async () => {
     try {
       const data = await api.users.list();
       setUsers(data);
+      setListState('ready');
     } catch (err) {
+      setListState('failed');
       toast({ title: 'Error loading users', status: 'error', duration: 3000 });
     }
   };
@@ -315,7 +321,12 @@ export default function UserManagementModal({ isOpen, onClose }) {
                 </Box>
               )}
 
-              {isMobile ? (
+              {listState === 'loading' && users.length === 0 ? (
+                <Loading label="Loading users…" py={6} />
+              ) : listState === 'failed' && users.length === 0 ? (
+                <EmptyState compact title="Could not load users."
+                  action={<Button size="xs" variant="secondary" onClick={() => { setListState('loading'); fetchUsers(); }}>Try again</Button>} />
+              ) : isMobile ? (
                 // Phones: one card per user instead of the five-column table.
                 <VStack spacing={2} align="stretch">
                   {users.map((u) => (

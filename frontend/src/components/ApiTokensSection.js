@@ -6,6 +6,7 @@ import {
 } from '@chakra-ui/react';
 import { FiTrash2, FiCopy } from 'react-icons/fi';
 import { api } from '@/utils/api';
+import ConfirmButton from '@/components/ConfirmButton';
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
 
@@ -39,6 +40,13 @@ export default function ApiTokensSection({ isOpen }) {
   const [expiry,   setExpiry]   = useState('90');
   const [creating, setCreating] = useState(false);
   const [newToken, setNewToken] = useState(null); // plaintext, shown once
+  const [confirmRevoke, setConfirmRevoke] = useState(null); // token id awaiting a second click
+
+  useEffect(() => {
+    if (confirmRevoke == null) return;
+    const timer = setTimeout(() => setConfirmRevoke(null), 6000);
+    return () => clearTimeout(timer);
+  }, [confirmRevoke]);
 
   const load = () =>
     api.tokens.list().then((rows) => setTokens(Array.isArray(rows) ? rows : [])).catch(() => {});
@@ -46,7 +54,7 @@ export default function ApiTokensSection({ isOpen }) {
   // Load on open; drop any plaintext when the modal closes
   useEffect(() => {
     if (isOpen) load();
-    else { setNewToken(null); setName(''); setScope('read'); setExpiry('90'); }
+    else { setNewToken(null); setConfirmRevoke(null); setName(''); setScope('read'); setExpiry('90'); }
   }, [isOpen]);
 
   const handleCreate = async () => {
@@ -70,7 +78,8 @@ export default function ApiTokensSection({ isOpen }) {
   };
 
   const handleRevoke = async (t) => {
-    if (!window.confirm(`Revoke token "${t.name}"? Anything using it will stop working.`)) return;
+    if (confirmRevoke !== t.id) { setConfirmRevoke(t.id); return; }
+    setConfirmRevoke(null);
     try {
       await api.tokens.revoke(t.id);
       setTokens((prev) => prev.filter((x) => x.id !== t.id));
@@ -147,13 +156,19 @@ export default function ApiTokensSection({ isOpen }) {
                     : <>Expires {t.expires_at ? fmtDate(t.expires_at) : 'never'}</>}
                 </Text>
               </VStack>
-              <IconButton size="xs" variant="ghost" aria-label={`Revoke ${t.name}`} icon={<FiTrash2 size={13} />}
-                color="var(--color-text-muted)" _hover={{ color: 'var(--color-danger)' }}
-                onClick={() => handleRevoke(t)} />
+              <ConfirmButton armed={confirmRevoke === t.id} label={`Revoke ${t.name}`} confirmLabel="Revoke?"
+                icon={<FiTrash2 size={13} />} _hover={{ color: 'var(--color-danger)' }}
+                onClick={() => handleRevoke(t)} onDisarm={() => setConfirmRevoke(null)} />
             </HStack>
           );
         })}
       </VStack>
+
+      {confirmRevoke != null && (
+        <Text role="alert" fontSize="xs" color="var(--color-danger)" mb={2}>
+          Anything using this token will stop working.
+        </Text>
+      )}
 
       <VStack spacing={2} align="stretch">
         <Input size="sm" placeholder="Token name (e.g. home-server)" maxLength={100}

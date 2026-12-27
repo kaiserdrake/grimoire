@@ -10,6 +10,8 @@ import {
   HStack, VStack, Box, Text, Button, IconButton, Input, Select, Tooltip, Spinner, useToast, Flex,
 } from '@chakra-ui/react';
 import { useIsMobile } from '../useIsMobile';
+import ConfirmButton from '../ConfirmButton';
+import Loading from '../Loading';
 import { FiPlus, FiTrash2, FiCheck, FiArrowUp, FiArrowDown } from 'react-icons/fi';
 import CategoryIcon from '@/components/map/CategoryIcon';
 import CategoryIconPicker from '@/components/settings/CategoryIconPicker';
@@ -176,7 +178,7 @@ export default function MapCategoriesEditor({ gameId, apiBase }) {
     finally { setBusyKey(null); }
   };
 
-  if (cats === null) return <Spinner size="sm" style={{ color: 'var(--color-accent)' }} />;
+  if (cats === null) return <Loading compact />;
 
   const groups = [...new Set(cats.map(c => (c.group_name || '').trim()).filter(Boolean))];
   const unc = uncategorisedStyles(pins, cats);
@@ -283,13 +285,15 @@ export default function MapCategoriesEditor({ gameId, apiBase }) {
               </Box>
             </Tooltip>
             );
+            const armed = confirmDel === c.id;
             const removeButton = (
-            <Tooltip label={confirmDel === c.id ? `${c.pin_count} pins become Uncategorised. Click again` : 'Remove'}
-              hasArrow placement="top" openDelay={300}>
-              <IconButton icon={<FiTrash2 size={12} />} size="xs" variant="ghost" aria-label="Remove pin type"
-                onClick={() => remove(c)}
-                style={{ minWidth: '24px', color: confirmDel === c.id ? 'var(--color-danger)' : 'var(--color-text-muted)' }} />
-            </Tooltip>
+              <ConfirmButton armed={armed} label="Remove pin type" confirmLabel="Remove?"
+                icon={<FiTrash2 size={12} />} onClick={() => remove(c)} onDisarm={() => setConfirmDel(null)} />
+            );
+            const removeWarning = armed && (
+              <Text role="alert" fontSize="xs" textAlign="right" style={{ color: 'var(--color-danger)' }}>
+                {c.pin_count} pin{c.pin_count === 1 ? '' : 's'} will become Uncategorised.
+              </Text>
             );
             if (isMobile) {
               return (
@@ -302,6 +306,7 @@ export default function MapCategoriesEditor({ gameId, apiBase }) {
                     </Text>
                     {removeButton}
                   </HStack>
+                  {removeWarning}
                   {iconSelect}
                   <Flex gap={2}>{labelInput}</Flex>
                   <Flex gap={2} align="flex-end">
@@ -316,7 +321,8 @@ export default function MapCategoriesEditor({ gameId, apiBase }) {
               );
             }
             return (
-              <HStack key={c.id} spacing={2} align="center" minW="720px">
+              <Box key={c.id} minW="720px">
+              <HStack spacing={2} align="center">
                 {orderButtons}
                 {iconSelect}
                 {colorField}
@@ -329,6 +335,8 @@ export default function MapCategoriesEditor({ gameId, apiBase }) {
                 </Text>
                 {removeButton}
               </HStack>
+              {removeWarning}
+              </Box>
             );
           })}
         </VStack>

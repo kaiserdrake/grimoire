@@ -148,6 +148,14 @@ export default function MapSearch({
     el?.scrollIntoView({ block: 'nearest' });
   }, [cursor, results]);
 
+  // The chip writes the same `is:unfound` token a keyboard user would type.
+  const unfoundOnly = filters.found === false;
+  const toggleUnfound = () => setQuery((q) => {
+    const rest = q.split(/\s+/).filter((w) => w && !/^is:(un)?found$/i.test(w));
+    if (unfoundOnly) return rest.join(' ');
+    return rest.length ? `is:unfound ${rest.join(' ')}` : 'is:unfound ';
+  });
+
   const choose = (entry) => {
     if (!entry) return;
     onClose();
@@ -180,6 +188,13 @@ export default function MapSearch({
           <Text fontSize="10px" style={{ color: 'var(--color-text-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>
             {results.length === 0 ? 'no matches' : `${Math.min(results.length, total)} of ${total}`}
           </Text>
+        </div>
+
+        <div className="map-search-filters">
+          <button type="button" className="map-search-chip" aria-pressed={unfoundOnly}
+            onMouseDown={(e) => e.preventDefault()} onClick={toggleUnfound}>
+            Unfound
+          </button>
         </div>
 
         <div className="map-search-results" ref={listRef}>
@@ -222,10 +237,10 @@ export default function MapSearch({
         </div>
 
         <div className="map-search-footer">
-          <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
-          <span><kbd>↵</kbd> jump</span>
-          <span><kbd>esc</kbd> close</span>
-          <span className="map-search-hint">is:unfound · type:chest</span>
+          <span className="map-search-keys"><kbd>↑</kbd><kbd>↓</kbd> move</span>
+          <span className="map-search-keys"><kbd>↵</kbd> jump</span>
+          <span className="map-search-keys"><kbd>esc</kbd> close</span>
+          <span className="map-search-hint">Filters: is:unfound · type:chest</span>
         </div>
       </ModalContent>
     </Modal>

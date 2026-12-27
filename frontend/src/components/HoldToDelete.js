@@ -6,27 +6,46 @@ import { FiTrash2 } from 'react-icons/fi';
 
 const HOLD_DURATION = 1800;
 
+const HINT_DURATION = 1600;
+
+// Press and hold to confirm, with a pointer or with Enter / Space. Letting go too
+// early deletes nothing and raises `hint`, so a tap doesn't look broken.
 export function useHoldToConfirm(onConfirm) {
   const [progress, setProgress] = useState(0);
+  const [hint, setHint] = useState(false);
   const frame = useRef(null);
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const hintTimer = useRef(null);
+  useEffect(() => () => { cancelAnimationFrame(frame.current); clearTimeout(hintTimer.current); }, []);
 
-  function stop(event) {
-    event?.stopPropagation();
+  function cancel() {
     cancelAnimationFrame(frame.current);
     frame.current = null;
     setProgress(0);
   }
 
-  function start(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.currentTarget.disabled || event.button > 0 || frame.current != null) return;
+  // The press was taken away (pointer left, focus moved): no hint.
+  function abort(event) {
+    event?.stopPropagation();
+    cancel();
+  }
+
+  function release(event) {
+    event?.stopPropagation();
+    if (frame.current == null) return;
+    cancel();
+    setHint(true);
+    clearTimeout(hintTimer.current);
+    hintTimer.current = setTimeout(() => setHint(false), HINT_DURATION);
+  }
+
+  function begin(target) {
+    if (target.disabled || frame.current != null) return;
+    setHint(false);
     const startTime = performance.now();
     function tick() {
       const fraction = (performance.now() - startTime) / HOLD_DURATION;
       if (fraction >= 1) {
-        stop();
+        cancel();
         onConfirm();
       } else {
         setProgress(fraction);
@@ -36,14 +55,33 @@ export function useHoldToConfirm(onConfirm) {
     frame.current = requestAnimationFrame(tick);
   }
 
-  return { progress, handlers: {
-    onPointerDown: start, onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
+  const isHoldKey = (event) => event.key === 'Enter' || event.key === ' ';
+
+  return { progress, hint, handlers: {
+    onPointerDown: (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!(event.button > 0)) begin(event.currentTarget);
+    },
+    onPointerUp: release, onPointerLeave: abort, onPointerCancel: abort,
+    onKeyDown: (event) => {
+      if (!isHoldKey(event)) return;
+      event.preventDefault(); // no synthetic click, no page scroll
+      event.stopPropagation();
+      if (!event.repeat) begin(event.currentTarget);
+    },
+    onKeyUp: (event) => {
+      if (!isHoldKey(event)) return;
+      event.preventDefault();
+      release(event);
+    },
+    onBlur: abort,
     onClick: e => e.stopPropagation(), onContextMenu: e => e.preventDefault(),
   } };
 }
 
 export default function HoldToDelete({ onDelete, label = '', size = 'xs', icon, pin, bulletin, hasCover }) {
-  const { progress, handlers } = useHoldToConfirm(onDelete);
+  const { progress, hint, handlers } = useHoldToConfirm(onDelete);
   const holding = progress > 0;
   const color = bulletin && hasCover ? '#fca5a5' : 'var(--color-danger)';
   const radius = bulletin ? 7 : size === 'xs' ? 10 : 12;
@@ -52,7 +90,7 @@ export default function HoldToDelete({ onDelete, label = '', size = 'xs', icon, 
   // Over a cover the reds stay fixed: they sit on a dark scrim in both themes.
   const overlay = bulletin && hasCover;
   return (
-    <Tooltip label="Hold to delete" hasArrow placement="top" openDelay={400}>
+    <Tooltip label="Hold to delete" hasArrow placement="top" openDelay={400} isOpen={hint || undefined}>
       {pin ? (
         <Button size="sm" variant="ghost" flex="1" position="relative" overflow="hidden"
           aria-label="Hold to delete pin" {...handlers}

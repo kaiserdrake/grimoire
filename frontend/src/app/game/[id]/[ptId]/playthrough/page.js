@@ -1,112 +1,36 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Flex, HStack, Text, Button, useToast, Box, Tooltip,
 } from '@chakra-ui/react';
-import { FiTarget, FiChevronDown, FiChevronRight, FiBookOpen } from 'react-icons/fi';
+import { FiTarget, FiChevronRight, FiBookOpen, FiPlus } from 'react-icons/fi';
 import EmptyState from '@/components/EmptyState';
 import Loading from '@/components/Loading';
-import { interactiveProps } from '@/utils/a11y.mjs';
 import SignInPrompt from '@/components/SignInPrompt';
 import Navbar from '@/components/Navbar';
 import GameTabBar from '@/components/GameTabBar';
 import RecentDrawer from '@/components/RecentDrawer';
 import { GameDetailModal } from '@/components/LazyModals';
-import RatingPopover from '@/components/RatingPopover';
+import PlaythroughCard from '@/components/PlaythroughCard';
+import AddPlaythroughForm from '@/components/AddPlaythroughForm';
+import RemarkField, { WISHLIST_REMARKS_TEMPLATE } from '@/components/RemarkField';
 import { useAuth } from '@/context/AuthContext';
 import { useFocus } from '@/context/FocusContext';
 import { useLastVisited } from '@/context/LastVisitedContext';
 import { api } from '@/utils/api';
 import { useRouter } from 'next/navigation';
-import { ptDisplayLabel } from '@/utils/playthroughs';
+import { DEFAULT_PLATFORMS } from '@/constants/platforms';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
-import { syncDraft } from '@/utils/drafts.mjs';
 import { FavoriteIcon } from '@/constants/tags';
 
-import { RatingBadge, StatusBadge, SessionRow, AddSessionRow } from '@/components/SessionRows';
-import { derivePlaythroughStatus, ptSummaryLine } from '@/utils/sessions.mjs';
-
-// ── Playthrough card (collapsible) ────────────────────────────────────────────
-function PlaythroughCard({ pt, allPlaythroughs, defaultOpen, onUpdated }) {
-  const [open, setOpen] = useState(defaultOpen);
-  const [adding, setAdding] = useState(false);
-  const sessions = pt.sessions || [];
-  const status = derivePlaythroughStatus(sessions, pt.status);
-  const summary = ptSummaryLine(pt);
-
-  return (
-    <Box borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="md" overflow="hidden" mb={2}>
-      {/* Header */}
-      <HStack
-        px={3} py={1.5} justify="space-between" align="center" cursor="pointer"
-        bg="var(--color-bg-subtle)" _hover={{ bg: 'var(--color-bg-hover)' }}
-        aria-expanded={open}
-        {...interactiveProps(() => setOpen(v => !v))}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
-          <span style={{ color: 'var(--color-text-muted)', flexShrink: 0, lineHeight: 1, display: 'inline-flex' }}>
-            {open ? <FiChevronDown size={14} /> : <FiChevronRight size={14} />}
-          </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', lineHeight: 1.2 }}>
-              <span style={{
-                fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-text-primary)',
-                overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
-              }}>
-                {ptDisplayLabel(pt, allPlaythroughs)}
-              </span>
-              <StatusBadge status={status} />
-            </div>
-            {(pt.platform || summary) && (
-              <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', lineHeight: 1.2, marginTop: '2px' }}>
-                {[pt.platform, summary].filter(Boolean).join(' · ')}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <HStack spacing={1} flexShrink={0} onClick={(e) => e.stopPropagation()}>
-          <RatingPopover pt={pt} onUpdated={onUpdated} />
-        </HStack>
-      </HStack>
-
-      {/* Sessions table */}
-      {open && (
-        <Box borderTopWidth="1px" borderColor="var(--color-border-subtle)" overflowX="auto">
-          <table className="session-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ background: 'var(--color-bg-page)' }}>
-                {['#', 'Start', 'End', 'Status', 'Days', ''].map((h, i) => (
-                  <th key={i} style={{
-                    padding: '5px 10px', textAlign: i === 4 ? 'right' : 'left',
-                    fontSize: '0.7rem', fontWeight: 600, color: 'var(--color-text-muted)',
-                    borderBottom: '1px solid var(--color-border-subtle)',
-                    width: i === 0 ? '32px' : i === 5 ? '80px' : 'auto',
-                  }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s, i) => (
-                <SessionRow
-                  key={s.id} session={s} index={i} ptId={pt.id}
-                  onUpdated={onUpdated}
-                  onDeleted={onUpdated}
-                />
-              ))}
-              {adding && <AddSessionRow ptId={pt.id} onAdded={onUpdated} onClose={() => setAdding(false)} />}
-            </tbody>
-          </table>
-          {!adding && <Button size="xs" variant="ghost" m={2} onClick={() => setAdding(true)}>+ Add session</Button>}
-        </Box>
-      )}
-    </Box>
-  );
-}
+import { RatingBadge } from '@/components/SessionRows';
 
 // Below the navbar and game tab bar; dvh excludes mobile browser toolbars.
-const VIEWPORT_HEIGHT = { height: 'calc(100vh - 94px)', '@supports (height: 100dvh)': { height: 'calc(100dvh - 94px)' } };
+const VIEWPORT_HEIGHT = {
+  height: 'calc(100vh - 94px - var(--bottom-nav-h, 0px))',
+  '@supports (height: 100dvh)': { height: 'calc(100dvh - 94px - var(--bottom-nav-h, 0px))' },
+};
 
 // ── Game info card ────────────────────────────────────────────────────────────
 function GameInfoCard({ game, onOpenModal, focusGame, isFocused, setFocus, clearFocus, playthroughs, onTagUpdate }) {
@@ -272,26 +196,13 @@ export default function PlaythroughPage({ params }) {
   const [loading,               setLoading]               = useState(true);
   const [recentOpen,            setRecentOpen]            = useState(false);
   const [gameModalOpen,         setGameModalOpen]         = useState(false);
-  const [remarksDraft,          setRemarksDraft]          = useState('');
-  const [wishlistRemarksDraft,  setWishlistRemarksDraft]  = useState('');
-  const [savingRemarks,         setSavingRemarks]         = useState(false);
-
-  // Last remarks seen on the server, so a reload doesn't overwrite unsaved typing.
-  const savedRemarksRef = useRef({});
-
-  const applyGame = useCallback((g) => {
-    const prev = savedRemarksRef.current;
-    const next = { gameId: g.id, remarks: g.remarks || '', wishlist: g.wishlist_remarks || '' };
-    savedRemarksRef.current = next;
-    const sameGame = prev.gameId === next.gameId;
-    setGame(g);
-    setRemarksDraft(draft => syncDraft(draft, sameGame ? prev.remarks : undefined, next.remarks));
-    setWishlistRemarksDraft(draft => syncDraft(draft, sameGame ? prev.wishlist : undefined, next.wishlist));
-  }, []);
+  const [showAddPT,             setShowAddPT]             = useState(false);
+  const [addedPtId,             setAddedPtId]             = useState(null);
+  const [platforms,             setPlatforms]             = useState(DEFAULT_PLATFORMS);
 
   const refreshGame = useCallback(async () => {
     try {
-      applyGame(await api.games.get(id));
+      setGame(await api.games.get(id));
     } catch (err) {
       toast({ title: 'Failed to load', description: err.message, status: 'error', duration: 4000 });
     }
@@ -300,7 +211,33 @@ export default function PlaythroughPage({ params }) {
   useEffect(() => {
     if (!user) return;
     refreshGame().finally(() => setLoading(false));
+    api.settings.get('platforms').then((val) => {
+      if (Array.isArray(val) && val.length > 0) setPlatforms(val);
+    }).catch(() => {});
   }, [user, refreshGame]);
+
+  // After an add or delete here, the tabs must not keep pointing at a playthrough
+  // that isn't there.
+  const changePlaythroughs = (next) => {
+    setGame((g) => ({ ...g, playthroughs: next }));
+    if (next.length && !next.some((p) => String(p.id) === String(ptId))) {
+      router.replace(`/game/${id}/${next[0].id}/playthrough`);
+    } else refreshGame();
+  };
+
+  const saveRemarks = async (changes) => {
+    const next = { remarks: game.remarks || '', wishlist_remarks: game.wishlist_remarks || '', ...changes };
+    const payload = { remarks: next.remarks || null, wishlist_remarks: next.wishlist_remarks || null };
+    try {
+      await api.games.updateRemarks(game.id, payload);
+    } catch (err) {
+      toast({ title: 'Failed to save remarks', description: err.message, status: 'error', duration: 3000 });
+      return false;
+    }
+    setGame((g) => ({ ...g, ...payload }));
+    refreshGame();
+    return true;
+  };
 
   if (!user) return (
     <>
@@ -336,19 +273,47 @@ export default function PlaythroughPage({ params }) {
               playthroughs={playthroughs}
               onTagUpdate={async (tag) => {
                 await api.games.updateTag(game.id, tag);
-                applyGame(await api.games.get(id));
+                await refreshGame();
               }}
             />
 
             {/* Section header */}
-            <Text fontSize="0.72rem" fontWeight={700} textTransform="uppercase" letterSpacing="0.08em"
-              mb={2} style={{ color: 'var(--color-text-muted)' }}>
-              Playthroughs
-            </Text>
+            <HStack justify="space-between" mb={2}>
+              <Text fontSize="0.72rem" fontWeight={700} textTransform="uppercase" letterSpacing="0.08em"
+                m={0} style={{ color: 'var(--color-text-muted)' }}>
+                Playthroughs
+              </Text>
+              {playthroughs.length > 0 && (
+                <Button size="xs" variant="ghost" leftIcon={<FiPlus size={12} />} aria-expanded={showAddPT}
+                  onClick={() => setShowAddPT((v) => !v)}>
+                  Add playthrough
+                </Button>
+              )}
+            </HStack>
 
-            {playthroughs.length === 0 ? (
-              <Box borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="var(--radius-md)">
-                <EmptyState compact title="No playthroughs yet. Open the game detail to add one." />
+            {showAddPT && (
+              <Box mb={2}>
+                <AddPlaythroughForm
+                  gameId={game.id}
+                  platforms={platforms}
+                  onAdded={(pt) => {
+                    setShowAddPT(false);
+                    setAddedPtId(pt.id);
+                    changePlaythroughs([...playthroughs, pt]);
+                  }}
+                  onCancel={() => setShowAddPT(false)}
+                />
+              </Box>
+            )}
+
+            {playthroughs.length === 0 ? !showAddPT && (
+              <Box borderWidth="1px" borderStyle="solid" borderColor="var(--color-border-subtle)" borderRadius="var(--radius-md)">
+                <EmptyState compact title="No playthroughs yet."
+                  action={(
+                    <Button size="sm" variant="primary" leftIcon={<FiPlus size={13} />} onClick={() => setShowAddPT(true)}>
+                      Add playthrough
+                    </Button>
+                  )} />
               </Box>
             ) : (
               playthroughs.map(pt => (
@@ -356,78 +321,38 @@ export default function PlaythroughPage({ params }) {
                   key={pt.id}
                   pt={pt}
                   allPlaythroughs={playthroughs}
-                  defaultOpen={String(pt.id) === String(ptId)}
+                  gameId={game.id}
+                  defaultOpen={String(pt.id) === String(ptId) || pt.id === addedPtId}
+                  updateSessions={(change) => setGame((g) => ({
+                    ...g,
+                    playthroughs: g.playthroughs.map((row) => (row.id === pt.id ? { ...row, sessions: change(row.sessions || []) } : row)),
+                  }))}
                   onUpdated={refreshGame}
+                  onDeleted={(deletedId) => changePlaythroughs(playthroughs.filter((row) => row.id !== deletedId))}
                 />
               ))
             )}
 
             {/* Remarks */}
             <Box mt={4}>
-              <Text fontSize="0.72rem" fontWeight={700} textTransform="uppercase" letterSpacing="0.08em"
-                mb={2} style={{ color: 'var(--color-text-muted)' }}>
-                Remarks
-              </Text>
-              <textarea
-                value={remarksDraft}
-                onChange={(e) => setRemarksDraft(e.target.value)}
+              <RemarkField
+                label="Remarks"
+                value={game.remarks || ''}
                 placeholder="Add your notes or thoughts about this game…"
-                rows={3}
-                style={{
-                  width: '100%', resize: 'vertical', padding: '8px 10px',
-                  fontSize: '0.8rem', lineHeight: 1.6,
-                  background: 'var(--color-bg-subtle)',
-                  border: '1px solid var(--color-border-subtle)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--color-text-primary)',
-                }}
+                emptyText="No remarks yet."
+                onSave={(v) => saveRemarks({ remarks: v })}
               />
               {game.tag === 'wishlist' && (
-                <>
-                  <Text fontSize="0.72rem" fontWeight={700} textTransform="uppercase" letterSpacing="0.08em"
-                    mt={3} mb={2} style={{ color: 'var(--color-text-muted)' }}>
-                    Wishlist Remarks
-                  </Text>
-                  <textarea
-                    value={wishlistRemarksDraft}
-                    onChange={(e) => setWishlistRemarksDraft(e.target.value)}
-                    placeholder="On which platform you want to play this game? Does the JP version supports English?"
-                    rows={3}
-                    style={{
-                      width: '100%', resize: 'vertical', padding: '8px 10px',
-                      fontSize: '0.8rem', lineHeight: 1.6,
-                      background: 'var(--color-bg-subtle)',
-                      border: '1px solid var(--color-border-subtle)',
-                      borderRadius: 'var(--radius-sm)',
-                      color: 'var(--color-text-primary)',
-                    }}
-                  />
-                </>
+                <RemarkField
+                  mt={3}
+                  label="Wishlist Remarks"
+                  value={game.wishlist_remarks || ''}
+                  placeholder="On which platform you want to play this game? Does the JP version supports English?"
+                  template={WISHLIST_REMARKS_TEMPLATE}
+                  emptyText="No wishlist remarks yet."
+                  onSave={(v) => saveRemarks({ wishlist_remarks: v })}
+                />
               )}
-              <HStack justify="flex-end" mt={2}>
-                <Button
-                  size="xs"
-                  variant="primary"
-                  isLoading={savingRemarks}
-                  onClick={async () => {
-                    setSavingRemarks(true);
-                    try {
-                      await api.games.updateRemarks(game.id, {
-                        remarks:          remarksDraft         || null,
-                        wishlist_remarks: wishlistRemarksDraft || null,
-                      });
-                      applyGame(await api.games.get(id));
-                      toast({ title: 'Remarks saved', status: 'success', duration: 2000 });
-                    } catch (err) {
-                      toast({ title: 'Failed to save remarks', description: err.message, status: 'error', duration: 3000 });
-                    } finally {
-                      setSavingRemarks(false);
-                    }
-                  }}
-                >
-                  Save
-                </Button>
-              </HStack>
             </Box>
           </>
         )}

@@ -6,15 +6,16 @@ import {
   Box, Input, Popover, PopoverTrigger, PopoverContent,
   PopoverBody, FormControl, FormLabel, Textarea,
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
-  ModalBody, ModalFooter, Tabs, TabList, Tab, TabPanels, TabPanel,
+  ModalBody, ModalFooter,
   Tooltip, Menu, MenuButton, MenuList, MenuItem, MenuGroup, MenuDivider, Portal,
 } from '@chakra-ui/react';
 import {
-  FiMap, FiUpload, FiX, FiPlus, FiFolder, FiTrash2, FiImage, FiList, FiMaximize,
+  FiMap, FiX, FiPlus, FiFolder, FiTrash2, FiImage, FiList, FiMaximize,
   FiSearch, FiZoomIn, FiZoomOut, FiCrosshair, FiTarget, FiSliders, FiSidebar,
   FiLock, FiUnlock, FiFilter, FiHelpCircle, FiLayers, FiMoreHorizontal,
   FiChevronDown, FiChevronRight, FiMapPin, FiNavigation, FiMoreVertical,
 } from 'react-icons/fi';
+import ImagePickerTabs from '@/components/ImagePickerTabs';
 import Loading from '@/components/Loading';
 import { interactiveProps } from '@/utils/a11y.mjs';
 import SignInPrompt from '@/components/SignInPrompt';
@@ -26,7 +27,7 @@ import { loadMapData } from '@/utils/gameFiles.mjs';
 import HoldToDelete from '@/components/HoldToDelete';
 import SidebarDrawer from '@/components/SidebarDrawer';
 import { useIsMobile } from '@/components/useIsMobile';
-import { GameDetailModal, CameraCapture } from '@/components/LazyModals';
+import { GameDetailModal } from '@/components/LazyModals';
 import RecentDrawer from '@/components/RecentDrawer';
 import GameTabBar from '@/components/GameTabBar';
 import SidebarSortControl, { useSidebarSort } from '@/components/SidebarSortControl';
@@ -639,14 +640,14 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
   const [tab,        setTab]        = useState(0);
   const [file,       setFile]       = useState(null);
   const [urlInput,   setUrlInput]   = useState('');
-  const [attachments, setAttachments] = useState([]);
+  const [attachments, setAttachments] = useState(null);
   const [selectedAtt, setSelectedAtt] = useState(null);
   const toast = useToast();
 
   useEffect(() => {
     if (!isOpen) return;
-    setName(''); setFile(null); setUrlInput(''); setSelectedAtt(null); setTab(0);
-    api.attachments.list(gameId, 'maps').then(setAttachments).catch(() => {});
+    setName(''); setFile(null); setUrlInput(''); setSelectedAtt(null); setTab(0); setAttachments(null);
+    api.attachments.list(gameId, 'maps').then(setAttachments).catch(() => setAttachments([]));
   }, [isOpen, gameId]);
 
   const hasImage  = tab === 0 ? selectedAtt : tab === 2 ? urlInput.trim() : file;
@@ -677,100 +678,13 @@ function NewMapModal({ isOpen, onClose, onConfirm, uploading, gameId, apiBase, m
               </FormControl>
             )}
 
-            <Tabs index={tab} onChange={next => { setFile(null); setTab(next); }} size="sm" variant="enclosed">
-              <TabList mb={3}>
-                <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                  _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                  _hover={{ color: 'var(--color-text-primary)' }}>Existing</Tab>
-                <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                  _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                  _hover={{ color: 'var(--color-text-primary)' }}>Upload</Tab>
-                <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                  _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                  _hover={{ color: 'var(--color-text-primary)' }}>URL</Tab>
-                <Tab fontSize="xs" color="var(--color-text-muted)" bg="transparent" borderRadius="md"
-                  _selected={{ bg: 'var(--color-accent-subtle)', color: 'var(--color-accent)', fontWeight: 600 }}
-                  _hover={{ color: 'var(--color-text-primary)' }}>Camera</Tab>
-              </TabList>
-              <TabPanels>
-                {/* Existing attachments tab */}
-                <TabPanel p={0} pt={3}>
-                  {attachments.length === 0 ? (
-                    <Text fontSize="xs" style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                      No existing map images
-                    </Text>
-                  ) : (
-                    <Box display="grid" gridTemplateColumns="repeat(3, 1fr)" gap={2}>
-                      {attachments.map(att => (
-                        <Box
-                          key={att.id}
-                          as="button"
-                          borderRadius="md"
-                          overflow="hidden"
-                          onClick={() => setSelectedAtt(att)}
-                          style={{
-                            border: selectedAtt?.id === att.id
-                              ? '2px solid var(--color-accent)'
-                              : '1px solid var(--color-border-subtle)',
-                            cursor: 'pointer', padding: 0,
-                            display: 'flex', flexDirection: 'column', alignItems: 'stretch',
-                            transition: 'border-color 0.1s',
-                          }}>
-                          <Box h="72px" overflow="hidden" style={{ background: 'var(--color-bg-page)' }}>
-                            <img
-                              src={`${apiBase}${att.url}`}
-                              alt={att.original_name || att.filename}
-                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                            />
-                          </Box>
-                          <Box px={1} py={0.5}>
-                            <Text fontSize="9px" noOfLines={1} style={{ color: 'var(--color-text-muted)', textAlign: 'left' }}>
-                              {att.original_name || att.filename}
-                            </Text>
-                          </Box>
-                        </Box>
-                      ))}
-                    </Box>
-                  )}
-                </TabPanel>
-
-                {/* Upload tab */}
-                <TabPanel p={0}>
-                  <Box
-                    as="label" htmlFor="map-upload"
-                    display="flex" flexDirection="column" alignItems="center" justifyContent="center"
-                    py={6} cursor="pointer"
-                    style={{
-                      background: 'var(--color-bg-subtle)',
-                      border: '2px dashed var(--color-border)',
-                      borderRadius: 'var(--radius-md)',
-                      color: 'var(--color-text-muted)',
-                    }}
-                  >
-                    <FiUpload size={24} style={{ marginBottom: '0.5rem' }} />
-                    <Text fontSize="sm">{file ? file.name : 'Click to upload image'}</Text>
-                    <input id="map-upload" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style={{ display: 'none' }}
-                      onChange={e => setFile(e.target.files[0] || null)} />
-                  </Box>
-                </TabPanel>
-
-                {/* URL tab */}
-                <TabPanel p={0} pt={3}>
-                  <FormControl>
-                    <FormLabel fontSize="xs" style={{ color: 'var(--color-text-secondary)' }}>Image URL</FormLabel>
-                    <Input size="sm" value={urlInput} onChange={e => setUrlInput(e.target.value)}
-                      placeholder="https://..."
-                      style={{ background: 'var(--color-bg-subtle)', borderColor: 'var(--color-border)', color: 'var(--color-text-primary)' }}
-                    />
-                  </FormControl>
-                </TabPanel>
-
-                {/* Camera tab */}
-                <TabPanel p={0} pt={3}>
-                  {isOpen && tab === 3 && <CameraCapture active onCapture={setFile} />}
-                </TabPanel>
-              </TabPanels>
-            </Tabs>
+            <ImagePickerTabs
+              tab={tab} onTabChange={next => { setFile(null); setTab(next); }}
+              items={attachments} apiBase={apiBase} emptyText="No existing map images."
+              selectedId={selectedAtt?.id ?? null} onPick={setSelectedAtt}
+              inputId={`map-upload-${mode}`} file={file} onFile={setFile}
+              url={urlInput} onUrl={setUrlInput} cameraActive={isOpen}
+            />
           </VStack>
         </ModalBody>
         <ModalFooter>
@@ -1785,6 +1699,7 @@ export default function MapPage({ params }) {
   );
 
   const allTypeKeys = legendEntries.map(e => e.key);
+  const filtersOn = hideFound || allTypeKeys.some(k => hiddenTypes.has(k));
 
   const showAllTypes = () => { soloRef.current = null; applyHiddenTypes(new Set()); };
   const hideAllTypes = () => { soloRef.current = null; applyHiddenTypes(new Set(allTypeKeys)); };
@@ -1924,7 +1839,7 @@ export default function MapPage({ params }) {
 
   // Live handler behind the one keydown listener registered above.
   const otherModalOpen = showPinModal || editingPin !== null || !!newMapPtId
-    || updatingImage || gameModalOpen || searchOpen
+    || updatingImage || gameModalOpen || searchOpen || recentOpen
     || (isMobile && (filtersOpen || markerModalOpen || (drawerSidebarOpen && !!activeMap)))
     || parentModal !== null || renaming !== null;
   const anyModalOpen = otherModalOpen || helpOpen;
@@ -2349,8 +2264,15 @@ export default function MapPage({ params }) {
                       )}
                       <IconButton className="ws-tap" size="sm" variant="ghost" aria-label="Find a pin"
                         icon={<FiSearch size={16} />} onClick={() => setSearchOpen(true)} />
-                      <IconButton className="ws-tap" size="sm" variant="ghost" aria-label="Filters"
-                        icon={<FiFilter size={16} />} onClick={() => setFiltersOpen(true)} />
+                      <Box position="relative" display="inline-flex">
+                        <IconButton className="ws-tap" size="sm" variant="ghost"
+                          aria-label={filtersOn ? 'Filters (some pins hidden)' : 'Filters'}
+                          icon={<FiFilter size={16} />} onClick={() => setFiltersOpen(true)} />
+                        {filtersOn && (
+                          <Box aria-hidden="true" data-filter-dot position="absolute" top="4px" right="4px" boxSize="8px"
+                            borderRadius="full" bg="var(--color-accent)" pointerEvents="none" />
+                        )}
+                      </Box>
                       {viewFirst && lockButton('sm')}
                       <Menu placement="bottom-end">
                         <MenuButton as={IconButton} className="ws-tap" size="sm" variant="ghost"

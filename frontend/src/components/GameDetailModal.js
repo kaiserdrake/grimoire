@@ -4,225 +4,33 @@ import { useState, useEffect, useRef } from 'react';
 import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, ModalFooter, Button, HStack, VStack, Text, Image,
-  Box, Divider, useToast, IconButton, Tooltip, Flex, useBreakpointValue,
+  Box, Divider, useToast, IconButton, Tooltip, Flex,
 } from '@chakra-ui/react';
 import {
-  FiFileText, FiMap, FiTrash2, FiEdit2, FiRefreshCw, FiPaperclip, FiTarget,
+  FiTrash2, FiEdit2, FiRefreshCw, FiPaperclip, FiTarget,
   FiPlus, FiChevronRight, FiChevronDown, FiX, FiClock,
 } from 'react-icons/fi';
 import Loading from '@/components/Loading';
 import { interactiveProps } from '@/utils/a11y.mjs';
 
 import { useRouter } from 'next/navigation';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { api, getApiBase } from '@/utils/api';
 import { useFocus } from '@/context/FocusContext';
 
 import { DEFAULT_PLATFORMS } from '@/constants/platforms';
 import { PT_STATUS_STYLE } from '@/constants/playthroughs';
-import RatingPopover from '@/components/RatingPopover';
 import { TAG_CONFIG, BacklogIcon, WishlistIcon, FavoriteIcon } from '@/constants/tags';
-import { ptDisplayLabel } from '@/utils/playthroughs';
 import { coverSrc, fallbackToGenericCover } from '@/utils/cover';
 
-import { RatingBadge, StatusBadge, SessionRow, AddSessionRow } from '@/components/SessionRows';
-import { derivePlaythroughStatus, ptSummaryLine } from '@/utils/sessions.mjs';
+import { RatingBadge } from '@/components/SessionRows';
+import PlaythroughCard from '@/components/PlaythroughCard';
+import AddPlaythroughForm from '@/components/AddPlaythroughForm';
+import RemarkField, { WISHLIST_REMARKS_TEMPLATE } from '@/components/RemarkField';
 import HoldToDelete from './HoldToDelete';
 
 const info = (color = 'var(--color-text-muted)') => ({
   margin: 0, fontSize: '0.75rem', lineHeight: '1.4', color,
 });
-
-// ── Playthrough row (collapsible) ─────────────────────────────────────────────
-function PlaythroughRow({ pt, allPlaythroughs, gameId, onUpdated, onDeleted, updateSessions }) {
-  const toast  = useToast();
-  const router = useRouter();
-  // Bigger touch targets on phones, kept on the same row as the label.
-  const isMobile = useBreakpointValue({ base: true, md: false }, { ssr: false });
-  const [open, setOpen] = useState(pt.status === 'playing' || pt.status === 'pend');
-  const [addingSession, setAddingSession] = useState(false);
-  const sessions = pt.sessions || [];
-  const [editingLabel, setEditingLabel] = useState(false);
-  const [labelDraft, setLabelDraft]     = useState(pt.label || '');
-  const [savingLabel, setSavingLabel]   = useState(false);
-
-  const handleDeletePT = async () => {
-    try {
-      await api.playthroughs.delete(pt.id);
-      onDeleted(pt.id);
-    } catch (err) {
-      toast({ title: 'Error deleting playthrough', description: err.message, status: 'error', duration: 3000 });
-    }
-  };
-
-  const handleSessionUpdated = (updated) => {
-    updateSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    onUpdated();
-  };
-
-  const handleSessionDeleted = (sessionId) => {
-    updateSessions((prev) => prev.filter((s) => s.id !== sessionId));
-    onUpdated();
-  };
-
-  const handleSessionAdded = (session) => {
-    updateSessions((prev) => [...prev, session]);
-    onUpdated();
-  };
-
-  const handleLabelSave = async () => {
-    const trimmed = labelDraft.trim().slice(0, 24);
-    setSavingLabel(true);
-    try {
-      await api.playthroughs.update(pt.id, { label: trimmed || null });
-      pt.label = trimmed || null; // optimistic update in-place
-      onUpdated();
-    } catch (err) {
-      toast({ title: 'Error saving label', description: err.message, status: 'error', duration: 3000 });
-    } finally {
-      setSavingLabel(false);
-      setEditingLabel(false);
-    }
-  };
-
-  const currentStatus  = derivePlaythroughStatus(sessions, pt.status);
-  const ptWithSessions = { ...pt, sessions, status: currentStatus };
-  const summary        = ptSummaryLine(ptWithSessions);
-
-  return (
-    <Box borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="md" overflow="hidden" mb={2}>
-      {/* Header */}
-      <HStack
-        px={3} py={1} justify="space-between" align={isMobile ? 'center' : 'flex-start'} cursor="pointer"
-        bg="var(--color-bg-subtle)" _hover={{ bg: 'var(--color-bg-hover)' }}
-        aria-expanded={open}
-        {...interactiveProps(() => { if (open) setAddingSession(false); setOpen(!open); })}
-      >
-        <HStack spacing={2} flex={1} minW={0}>
-          <Box color="var(--color-text-muted)" flexShrink={0} display="inline-flex">
-            {open ? <FiChevronDown size={13} /> : <FiChevronRight size={13} />}
-          </Box>
-          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0px' }} onClick={(e) => editingLabel && e.stopPropagation()}>
-            {editingLabel ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <input
-                  autoFocus
-                  value={labelDraft}
-                  maxLength={24}
-                  onChange={(e) => setLabelDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleLabelSave();
-                    if (e.key === 'Escape') { setEditingLabel(false); setLabelDraft(pt.label || ''); }
-                  }}
-                  style={{
-                    fontSize: '0.875rem', fontWeight: 600, background: 'var(--color-bg-page)',
-                    border: '1px solid var(--color-accent)', borderRadius: 'var(--radius-xs)',
-                    padding: '1px 6px', color: 'var(--color-text-primary)', width: '140px',
-                  }}
-                />
-                <Button size="xs" variant="primary"
-                  isLoading={savingLabel} onClick={handleLabelSave}>Save</Button>
-                <Button size="xs" variant="ghost"
-                  onClick={(e) => { e.stopPropagation(); setEditingLabel(false); setLabelDraft(pt.label || ''); }}>
-                  Cancel
-                </Button>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <span style={{ fontSize: '0.875rem', fontWeight: 600, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', color: 'var(--color-text-primary)' }}>
-                  {ptDisplayLabel(pt, allPlaythroughs)}
-                </span>
-                <Tooltip label="Edit label" hasArrow placement="top" openDelay={400}>
-                  <IconButton size="xs" variant="ghost" aria-label="Edit label"
-                    icon={<FiEdit2 size={10} />}
-                    color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
-                    minWidth="16px" height="16px"
-                    onClick={(e) => { e.stopPropagation(); setEditingLabel(true); }}
-                  />
-                </Tooltip>
-              </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0, overflow: 'hidden' }}>
-              {pt.platform && <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}>{pt.platform}</span>}
-              {summary && <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{pt.platform ? `· ${summary}` : summary}</span>}
-            </div>
-          </div>
-        </HStack>
-
-        <HStack spacing={1} flexShrink={0} onClick={(e) => e.stopPropagation()}>
-          <Tooltip label="Notes" hasArrow placement="top" openDelay={400}>
-            <IconButton size={isMobile ? 'sm' : 'xs'} variant="ghost" aria-label="Notes" icon={<FiFileText size={isMobile ? 18 : 11} />}
-              color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
-              onClick={() => router.push(`/game/${gameId}/${pt.id}/notes`)} />
-          </Tooltip>
-          <Tooltip label="Maps" hasArrow placement="top" openDelay={400}>
-            <IconButton size={isMobile ? 'sm' : 'xs'} variant="ghost" aria-label="Maps" icon={<FiMap size={isMobile ? 18 : 11} />}
-              color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
-              onClick={() => router.push(`/game/${gameId}/${pt.id}/map`)} />
-          </Tooltip>
-        </HStack>
-      </HStack>
-
-      {/* Sessions table */}
-      {open && (
-        <Box borderTopWidth="1px" borderColor="var(--color-border-subtle)" overflowX="auto">
-          <table className="session-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ background: 'var(--color-bg-page)' }}>
-                <th style={{ ...info(), padding: '5px 8px', textAlign: 'left', fontWeight: 600, width: '28px' }}>#</th>
-                <th style={{ ...info(), padding: '5px 8px', textAlign: 'left' }}>Start</th>
-
-                <th style={{ ...info(), padding: '5px 8px', textAlign: 'left' }}>End</th>
-                <th style={{ ...info(), padding: '5px 8px', textAlign: 'left' }}>Status</th>
-                <th style={{ ...info(), padding: '5px 8px', textAlign: 'right' }}>Days</th>
-                <th style={{ width: '72px' }} />
-              </tr>
-
-            </thead>
-            <tbody>
-              {sessions.map((s, i) => (
-                <SessionRow
-                  key={s.id} session={s} index={i} ptId={pt.id}
-                  onUpdated={handleSessionUpdated}
-                  onDeleted={handleSessionDeleted}
-                />
-              ))}
-              {addingSession && (
-                <AddSessionRow ptId={pt.id} onAdded={handleSessionAdded} onClose={() => setAddingSession(false)} />
-              )}
-            </tbody>
-          </table>
-        </Box>
-      )}
-
-      {/* Footer: status + rating left, add session + delete right; shown collapsed or expanded */}
-      <HStack px={3} py={1.5} justify="space-between"
-        borderTopWidth="1px" borderColor="var(--color-border-subtle)" bg="var(--color-bg-subtle)">
-        <HStack spacing={2}>
-          <StatusBadge status={currentStatus} />
-          <RatingPopover pt={pt} onUpdated={onUpdated} />
-        </HStack>
-        <HStack spacing={1}>
-          {!addingSession && (
-            <button
-              // Expands the card too, since the form lives in the sessions table
-              onClick={() => { setOpen(true); setAddingSession(true); }}
-              style={{
-                fontSize: '0.7rem', color: 'var(--color-accent)', background: 'none',
-                border: '1px dashed var(--color-accent)', borderRadius: '4px',
-                padding: isMobile ? '5px 10px' : '3px 10px', cursor: 'pointer', whiteSpace: 'nowrap',
-              }}
-            >
-              + Add session
-            </button>
-          )}
-          <HoldToDelete onDelete={handleDeletePT} label="" size={isMobile ? 'sm' : 'xs'} icon={<FiTrash2 size={isMobile ? 14 : 11} />} />
-        </HStack>
-      </HStack>
-    </Box>
-  );
-}
 
 // ── Inline Sync Panel ─────────────────────────────────────────────────────────
 
@@ -441,170 +249,7 @@ function AttachmentRow({ att, apiBase, onDeleted }) {
   );
 }
 
-// ── Add playthrough form ──────────────────────────────────────────────────────
-
-function AddPlaythroughForm({ gameId, platforms, onAdded, onCancel }) {
-  const toast = useToast();
-  const [platform,       setPlatform]       = useState('');
-  const [customPlatform, setCustomPlatform] = useState('');
-  const [saving,         setSaving]         = useState(false);
-
-  const handleAdd = async () => {
-    const plat = platform === '__custom__' ? customPlatform.trim() : platform;
-    if (!plat) {
-      toast({ title: 'Platform is required', status: 'warning', duration: 2500 });
-      return;
-    }
-    setSaving(true);
-    try {
-      const pt = await api.playthroughs.create(gameId, { platform: plat });
-      onAdded(pt);
-
-    } catch (err) {
-      toast({ title: 'Error', description: err.message, status: 'error', duration: 3000 });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const selectStyle = {
-    fontSize: '0.875rem', padding: '0.375rem 0.75rem',
-    background: 'var(--color-bg-page)', border: '1px solid var(--color-border)',
-    borderRadius: '6px', color: 'var(--color-text-primary)', width: '100%',
-  };
-
-  return (
-    <Box p={3} borderWidth="1px" borderColor="var(--color-border-subtle)" borderRadius="md" bg="var(--color-bg-subtle)">
-      <VStack spacing={2} align="stretch">
-        <select value={platform} onChange={(e) => setPlatform(e.target.value)} style={selectStyle}>
-          <option value="">Select platform…</option>
-          {platforms.map((p) => <option key={p} value={p}>{p}</option>)}
-          <option value="__custom__">Other…</option>
-        </select>
-
-        {platform === '__custom__' && (
-          <input
-            placeholder="Enter platform name"
-            value={customPlatform}
-            onChange={(e) => setCustomPlatform(e.target.value)}
-            style={selectStyle}
-          />
-        )}
-
-        <HStack justify="flex-end">
-          <Button size="xs" variant="ghost" onClick={onCancel}>Cancel</Button>
-          <Button size="xs" variant="primary" isLoading={saving} onClick={handleAdd}>
-            Save
-          </Button>
-        </HStack>
-      </VStack>
-    </Box>
-
-  );
-
-}
-
 // ── Main modal ────────────────────────────────────────────────────────────────
-
-// ── Remark field ─────────────────────────────────────────────────────────────
-// Markdown-rendered text with an edit icon on hover; click the icon to edit inline.
-// `template` prefills the editor when the field is empty; saving it untouched keeps the field empty.
-const WISHLIST_REMARKS_TEMPLATE = '- Platform: \n- JP version supports EN: ';
-
-const remarkTextareaStyle = {
-  width: '100%', resize: 'vertical', padding: '8px 10px',
-  fontSize: '0.8rem', lineHeight: 1.6,
-  background: 'var(--color-bg-page)',
-  border: '1px solid var(--color-border)',
-  borderRadius: 'var(--radius-sm)',
-  color: 'var(--color-text-primary)',
-};
-
-const remarkMarkdownComponents = {
-  a: ({ node, ...props }) => <a target="_blank" rel="noopener noreferrer" {...props} />,
-};
-
-function RemarkField({ label, value, placeholder, emptyText, template, onSave, mt }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft]     = useState(value);
-  const [saving, setSaving]   = useState(false);
-
-  const startEdit = () => { setDraft(value || template || ''); setEditing(true); };
-  const cancel    = () => { setDraft(value); setEditing(false); };
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      const unchangedTemplate = template && draft.trim() === template.trim();
-      if (await onSave(unchangedTemplate ? '' : draft)) setEditing(false);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); cancel(); }
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
-  };
-
-  return (
-    <Box mt={mt} role="group">
-      <HStack spacing={1} mb={2}>
-        <Text fontSize="sm" fontWeight="600" color="var(--color-text-secondary)">
-          {label}
-        </Text>
-        {!editing && (
-          <Tooltip label={`Edit ${label.toLowerCase()}`} hasArrow placement="top" openDelay={400}>
-            <IconButton size="xs" variant="ghost" aria-label={`Edit ${label.toLowerCase()}`}
-              icon={<FiEdit2 size={11} />}
-              color="var(--color-text-muted)" _hover={{ color: 'var(--color-text-primary)' }}
-              minWidth="18px" height="18px"
-              opacity={0} _groupHover={{ opacity: 1 }} _focusVisible={{ opacity: 1 }}
-              sx={{ '@media (hover: none)': { opacity: 1 } }}
-              onClick={startEdit}
-            />
-          </Tooltip>
-        )}
-      </HStack>
-      {editing ? (
-        <>
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            rows={3}
-            autoFocus
-            onFocus={(e) => {
-              // With a fresh template, put the caret after the first label
-              if (template && draft === template) {
-                const pos = template.indexOf('\n');
-                e.target.setSelectionRange(pos, pos);
-              }
-            }}
-            style={remarkTextareaStyle}
-          />
-          <HStack justify="flex-end" mt={2} spacing={1}>
-            <Button size="xs" variant="ghost" onClick={cancel}>
-              Cancel
-            </Button>
-            <Button size="xs" variant="primary" isLoading={saving} onClick={save}>
-              Save
-            </Button>
-          </HStack>
-        </>
-      ) : value ? (
-        <Box className="notes-preview-content remark-md" fontSize="0.8rem" lineHeight={1.6} color="var(--color-text-primary)" wordBreak="break-word">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={remarkMarkdownComponents}>{value}</ReactMarkdown>
-        </Box>
-      ) : (
-        <Text fontSize="0.8rem" color="var(--color-text-muted)" fontStyle="italic">
-          {emptyText}
-        </Text>
-      )}
-    </Box>
-  );
-}
 
 export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDeleted }) {
   const toast  = useToast();
@@ -777,8 +422,7 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
       >
         {/* Header */}
         <ModalHeader pr={12}>
-        <Flex align={{ base: 'stretch', md: 'center' }} direction={{ base: 'column', md: 'row' }}
-          gap={2} minW={0}>
+        <Flex align="center" gap={2} minW={0}>
           {editingTitle ? (
             <HStack flex={1} minW={0} spacing={1}>
               <input
@@ -846,33 +490,39 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
               </Tooltip>
             </HStack>
           )}
-          {!editingTitle && (
-            <div style={{ display: 'flex', gap: '4px', flexShrink: 0, alignItems: 'center' }}>
-              {Object.entries(TAG_CONFIG).filter(([key]) => key !== 'playing').map(([key, cfg]) => (
-                <Tooltip key={key} label={listStatus === key ? `Remove ${cfg.label}` : cfg.label} hasArrow placement="bottom" openDelay={300}>
-                  <button
-                    type="button"
-                    aria-label={listStatus === key ? `Remove ${cfg.label}` : cfg.label}
-                    aria-pressed={listStatus === key}
-                    onClick={() => handleTagChange(key)}
-                    style={{
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      width: '28px', height: '28px', borderRadius: 'var(--radius-sm)',
-                      border: `1px solid ${listStatus === key ? cfg.border : 'var(--color-border)'}`,
-                      background: listStatus === key ? cfg.bg : 'transparent',
-                      color: listStatus === key ? cfg.color : 'var(--color-text-muted)',
-                      cursor: 'pointer', transition: 'all 0.15s',
-                    }}
-                  >
-                    <cfg.Icon />
-                  </button>
-                </Tooltip>
-              ))}
+        </Flex>
+        </ModalHeader>
+        <ModalCloseButton />
+
+        <ModalBody py={4} overflowY="auto">
+          <VStack spacing={4} align="stretch">
+            <div className="tag-bar" role="group" aria-label="Tags and focus">
+              {Object.entries(TAG_CONFIG).filter(([key]) => key !== 'playing').map(([key, cfg]) => {
+                const on = listStatus === key;
+                return (
+                  <Tooltip key={key} label={on ? `Remove ${cfg.label}` : `Mark as ${cfg.label}`} hasArrow placement="bottom" openDelay={500}>
+                    <button
+                      type="button"
+                      className="tag-pill"
+                      aria-pressed={on}
+                      onClick={() => handleTagChange(key)}
+                      style={{
+                        borderColor: on ? cfg.border : 'var(--color-border)',
+                        background: on ? cfg.bg : 'transparent',
+                        color: on ? cfg.color : 'var(--color-text-muted)',
+                      }}
+                    >
+                      <cfg.Icon size={13} />
+                      {cfg.label}
+                    </button>
+                  </Tooltip>
+                );
+              })}
               {/* In Focus toggle */}
               {(() => {
                 const focused = isFocused(game.id);
                 const hasPts  = playthroughs.length > 0;
-                const label   = focused ? 'Remove from Focus' : hasPts ? 'Set In Focus' : 'Add a playthrough to set In Focus';
+                const hint    = focused ? 'Remove from Focus' : hasPts ? 'Set In Focus' : 'Add a playthrough to set In Focus';
                 const handleFocusClick = async () => {
                   if (focused) { await clearFocus(); return; }
                   if (!hasPts) return;
@@ -882,38 +532,28 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
                   await setFocus({ gameId: String(game.id), ptId: String(pt.id), gameTitle: localTitle, coverUrl: game.cover_url ?? null });
                 };
                 return (
-                  <Tooltip label={label} hasArrow placement="bottom" openDelay={0}>
+                  <Tooltip label={hint} hasArrow placement="bottom" openDelay={300} shouldWrapChildren={!hasPts && !focused}>
                     <button
                       type="button"
+                      className="tag-pill"
                       ref={focusBtnRef}
-                      aria-label={label}
                       aria-pressed={focused}
                       onClick={handleFocusClick}
                       disabled={!hasPts && !focused}
                       style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        width: '28px', height: '28px', borderRadius: 'var(--radius-sm)',
-                        border: `1px solid ${focused ? 'var(--color-gold)' : 'var(--color-border)'}`,
+                        borderColor: focused ? 'var(--color-gold)' : 'var(--color-border)',
                         background: focused ? 'var(--color-gold-subtle)' : 'transparent',
                         color: focused ? 'var(--color-gold)' : 'var(--color-text-muted)',
-                        cursor: (!hasPts && !focused) ? 'default' : 'pointer',
-                        opacity: (!hasPts && !focused) ? 0.4 : 1,
-                        transition: 'all 0.15s',
                       }}
                     >
                       <FiTarget size={13} />
+                      In Focus
                     </button>
                   </Tooltip>
                 );
               })()}
             </div>
-          )}
-        </Flex>
-        </ModalHeader>
-        <ModalCloseButton />
 
-        <ModalBody py={4} overflowY="auto">
-          <VStack spacing={4} align="stretch">
             {/* Cover + core info + synopsis */}
             <Flex gap={4} align="stretch" direction={{ base: 'column', sm: 'row' }}>
               <Image loading="lazy" decoding="async" src={coverSrc(game.cover_url)} alt={game.title} onError={fallbackToGenericCover} borderRadius="md"
@@ -1024,7 +664,7 @@ export default function GameDetailModal({ game, isOpen, onClose, onUpdated, onDe
               )}
 
               {playthroughs.map((pt, i) => (
-                <PlaythroughRow
+                <PlaythroughCard
                   key={pt.id} pt={pt} allPlaythroughs={playthroughs} gameId={game.id}
                   updateSessions={change => setPlaythroughs(prev => prev.map(row =>
                     row.id === pt.id ? { ...row, sessions: change(row.sessions || []) } : row

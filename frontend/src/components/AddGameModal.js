@@ -5,8 +5,9 @@ import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton,
   ModalBody, Button, Input, HStack, VStack, Text, Image, Box,
   useToast, Tabs, TabList, Tab, TabPanels, TabPanel,
-  Badge,
+  Badge, FormControl, FormLabel,
 } from '@chakra-ui/react';
+import EmptyState from '@/components/EmptyState';
 import { FiSearch, FiAlertTriangle } from 'react-icons/fi';
 import Loading from '@/components/Loading';
 import { api } from '@/utils/api';
@@ -22,6 +23,8 @@ function TagToggle({ value, onChange }) {
         <Box
           key={key}
           as="button"
+          type="button"
+          aria-pressed={value === key}
           onClick={() => onChange(value === key ? null : key)}
           title={value === key ? `${cfg.label} (click to remove)` : `Mark as ${cfg.label}`}
           px={2} py={1} borderRadius="md" borderWidth="1px"
@@ -50,6 +53,8 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
   const [results,   setResults]   = useState([]);
 
   const [searching, setSearching] = useState(false);
+  const [emptyQuery, setEmptyQuery] = useState(null); // last search that found nothing
+  const [tabIndex,  setTabIndex]  = useState(0);
   const [manual,    setManual]    = useState({ title: '', tag: null, cover_url: '' });
   const [adding,    setAdding]    = useState(false);
 
@@ -66,10 +71,11 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
     if (!query.trim()) return;
     setSearching(true);
     setResults([]);
+    setEmptyQuery(null);
     try {
       const data = await api.igdb.search(query);
       setResults(data);
-      if (data.length === 0) toast({ title: 'No results found', status: 'info', duration: 2500 });
+      if (data.length === 0) setEmptyQuery(query.trim());
     } catch (err) {
       toast({ title: 'Search failed', description: err.message, status: 'error', duration: 4000 });
     } finally {
@@ -91,7 +97,14 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
     }
   };
 
-  const handleAddManual = async () => {
+  const addManuallyInstead = () => {
+    if (!emptyQuery.startsWith('id:')) setManual((m) => ({ ...m, title: m.title || emptyQuery }));
+    setTabIndex(1);
+  };
+
+  const handleAddManual = async (e) => {
+    e.preventDefault();
+    if (adding) return;
     if (!manual.title.trim()) {
       toast({ title: 'Title is required', status: 'warning', duration: 3000 });
       return;
@@ -112,6 +125,8 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
   const handleClose = () => {
     setQuery('');
     setResults([]);
+    setEmptyQuery(null);
+    setTabIndex(0);
     setManual({ title: '', tag: null, cover_url: '' });
     onClose();
   };
@@ -129,7 +144,7 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
 
         <ModalCloseButton />
         <ModalBody py={4}>
-          <Tabs variant="unstyled" size="sm">
+          <Tabs variant="unstyled" size="sm" index={tabIndex} onChange={setTabIndex}>
             <TabList mb={4}>
               <Tab
                 color="var(--color-text-muted)" bg="transparent" borderRadius="md"
@@ -196,6 +211,13 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
 
                      {searching && <Loading compact label="Searching IGDB…" py={6} />}
 
+                     {!searching && emptyQuery && (
+                       <EmptyState compact role="status" icon={<FiSearch size={16} />}
+                         title={`No games found for “${emptyQuery}”`}
+                         description="Check the spelling, or add it by hand."
+                         action={<Button size="xs" variant="secondary" onClick={addManuallyInstead}>Add manually</Button>} />
+                     )}
+
                      {results.map((game) => (
                        <IGDBResultCard
                          key={game.igdb_id}
@@ -211,30 +233,29 @@ export default function AddGameModal({ isOpen, onClose, onAdded }) {
 
               {/* ── Manual Tab ── */}
               <TabPanel p={0}>
-                <VStack spacing={3} align="stretch">
-                  <Input
-
-                    placeholder="Title *"
-                    value={manual.title}
-                    onChange={(e) => setManual({ ...manual, title: e.target.value })}
-                    bg="var(--color-bg-subtle)"
-                    borderColor="var(--color-border)"
-                    _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
-                  />
-                  <Input
-                    placeholder="Cover URL (optional)"
-                    value={manual.cover_url}
-                    onChange={(e) => setManual({ ...manual, cover_url: e.target.value })}
-                    bg="var(--color-bg-subtle)"
-                    borderColor="var(--color-border)"
-                    _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
-                  />
+                <VStack as="form" onSubmit={handleAddManual} spacing={3} align="stretch">
+                  <FormControl isRequired>
+                    <FormLabel fontSize="sm" color="var(--color-text-secondary)" mb={1}>Title</FormLabel>
+                    <Input
+                      value={manual.title}
+                      onChange={(e) => setManual({ ...manual, title: e.target.value })}
+                      bg="var(--color-bg-subtle)"
+                      borderColor="var(--color-border)"
+                      _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
+                    />
+                  </FormControl>
+                  <FormControl>
+                    <FormLabel fontSize="sm" color="var(--color-text-secondary)" mb={1}>Cover URL (optional)</FormLabel>
+                    <Input
+                      value={manual.cover_url}
+                      onChange={(e) => setManual({ ...manual, cover_url: e.target.value })}
+                      bg="var(--color-bg-subtle)"
+                      borderColor="var(--color-border)"
+                      _focus={{ borderColor: 'var(--color-accent)', boxShadow: '0 0 0 1px var(--color-accent)' }}
+                    />
+                  </FormControl>
                   <TagToggle value={manual.tag} onChange={(t) => setManual({ ...manual, tag: t })} />
-                  <Button
-                    variant="primary"
-                    onClick={handleAddManual}
-                    isLoading={adding}
-                  >
+                  <Button type="submit" variant="primary" isLoading={adding}>
                     Add Game
                   </Button>
                 </VStack>
