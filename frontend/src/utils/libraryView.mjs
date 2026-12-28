@@ -25,19 +25,7 @@ export function isDefaultFilters(active) {
   return active.length === DEFAULT_FILTERS.length && DEFAULT_FILTERS.every((k) => active.includes(k));
 }
 
-// Chips for the summary strip. With most filters on, name what is hidden
-// (and how many games each would bring back); with few on, name what is shown.
-export function filterChips({ keys, active, games, shown }) {
-  const off = keys.filter((k) => !active.includes(k));
-  if (off.length > keys.length - off.length) {
-    return { mode: 'only', chips: keys.filter((k) => active.includes(k)) };
-  }
-  const shownIds = new Set(shown.map((g) => g.id));
-  const hidden = games.filter((g) => !shownIds.has(g.id)).map(gameCategories);
-  return {
-    mode: 'hidden',
-    chips: off
-      .map((key) => ({ key, count: hidden.filter((cats) => cats.includes(key)).length }))
-      .filter((c) => c.count > 0),
-  };
+// Chips for the summary strip: the categories being shown, in menu order.
+export function filterChips({ keys, active }) {
+  return keys.filter((k) => active.includes(k));
 }

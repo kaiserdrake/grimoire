@@ -16,6 +16,7 @@ import path from 'path';
 import { FOREIGN_KEY_INDEX_DDL } from './foreignKeyIndexes.js';
 import { query, withTransaction } from './db.js';
 import { canReadNote, matchesShareKey } from './noteSharing.js';
+import { updateNoteFile } from './noteFiles.js';
 import { safeFetch, SafeFetchError } from './safeFetch.js';
 import { UNUSED_ATTACHMENT_WHERE, deleteUnusedImages, deleteWithAttachments, noteImageUrls } from './attachmentCleanup.js';
 import { finalizeUploadedFile } from './uploadSniff.js';
@@ -1358,31 +1359,15 @@ app.get('/api/focus/readme/raw', optionalBearer, async (req, res) => {
   }
 });
 
-// Update a note file (title and/or content)
+// Update a note file (title and/or content; see noteFiles.js for `expected`)
 app.put('/api/note-files/:fileId', isAuthenticated, async (req, res) => {
-  const { fileId } = req.params;
-  const { title, content } = req.body;
-  const userId = req.user.id;
+  const { title, content, expected } = req.body;
   try {
-    const existing = await query(
-      'SELECT id, title, content FROM note_files WHERE id=$1 AND user_id=$2',
-      [fileId, userId]
-    );
-    if (existing.rows.length === 0) return res.status(404).json({ message: 'Note file not found.' });
-    const cur = existing.rows[0];
-
-    const result = await query(
-      `UPDATE note_files SET title=$1, content=$2, updated_at=NOW()
-       WHERE id=$3 AND user_id=$4
-       RETURNING id, title, content, updated_at`,
-      [
-        title !== undefined ? title : cur.title,
-        content !== undefined ? content : cur.content,
-        fileId,
-        userId,
-      ]
-    );
-    res.json(result.rows[0]);
+    const out = await updateNoteFile(query, {
+      fileId: req.params.fileId, userId: req.user.id, title, content, expected,
+    });
+    if (out.status !== 200) return res.status(out.status).json({ message: out.message });
+    res.json(out.note);
   } catch (err) {
     console.error('Error updating note file:', err);
     res.status(500).json({ message: 'Server error.' });

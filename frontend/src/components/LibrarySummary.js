@@ -22,9 +22,7 @@ export default function LibrarySummary({
   const changed = !defaultFilters || !!sortLabel || !!search;
   if (!changed && shown.length === games.length) return null;
 
-  const { mode, chips } = filterChips({
-    keys: filters.map((f) => f.key), active: activeFilters, games, shown,
-  });
+  const chips = filterChips({ keys: filters.map((f) => f.key), active: activeFilters });
   const labelOf = (key) => filters.find((f) => f.key === key)?.label ?? key;
 
   return (
@@ -33,17 +31,12 @@ export default function LibrarySummary({
         sx={{ fontVariantNumeric: 'tabular-nums' }}>
         {shown.length} of {games.length} games
       </Text>
-      {chips.length > 0 && <Text as="span">{mode === 'hidden' ? 'Hidden:' : 'Only:'}</Text>}
-      {mode === 'hidden'
-        ? chips.map(({ key, count }) => (
-          <Chip key={key} label={`${labelOf(key)} ${count}`} removeLabel={`Show ${labelOf(key)} games (${count} hidden)`}
-            onRemove={() => onFiltersChange([...activeFilters, key])} />
-        ))
-        : chips.map((key) => (
-          <Chip key={key} label={labelOf(key)} removeLabel={`Remove ${labelOf(key)} filter`}
-            // Removing the last one would list nothing, so it restores the defaults.
-            onRemove={() => onFiltersChange(chips.length > 1 ? activeFilters.filter((f) => f !== key) : null)} />
-        ))}
+      {chips.length > 0 && <Text as="span">Showing:</Text>}
+      {chips.map((key) => (
+        <Chip key={key} label={labelOf(key)} removeLabel={`Stop showing ${labelOf(key)} games`}
+          // Removing the last one would list nothing, so it restores the defaults.
+          onRemove={() => onFiltersChange(chips.length > 1 ? activeFilters.filter((f) => f !== key) : null)} />
+      ))}
       {sortLabel && <Chip label={`Sort: ${sortLabel}`} removeLabel="Reset sort order" onRemove={onClearSort} />}
       {search && <Chip label={`Search: “${search}”`} removeLabel="Clear search" onRemove={onClearSearch} />}
       {changed && (

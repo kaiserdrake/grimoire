@@ -1,27 +1,29 @@
 'use client';
 
-// A grid of equipment slots. The items a slot can hold come from the build's data
-// note, under the heading named like the slot's type.
+// A grid of equipment slots. Slot types are the headings under the data note's
+// "# Items" (or typed in), and the items a slot can hold are listed under its own.
 //   canPlay    gear can be swapped
 //   canDefine  slots can be added (drag a chip, or tap an empty cell), moved
-//              (drag, or Move and tap a cell) and removed
-// Columns with no slot in them only show while slots can be placed.
+//              (drag, or Move and tap a cell) and removed, and the grid sized
+// A slot shows an icon for its type, then the equipped item. Columns with no slot
+// in them only show while slots can be placed; one column spans the section.
 
 import { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, IconButton, Input, Select, Tooltip } from '@chakra-ui/react';
-import { FiAlertTriangle, FiCheck, FiExternalLink, FiMove, FiPlus, FiX } from 'react-icons/fi';
+import { IconButton, Input, Select, Tooltip } from '@chakra-ui/react';
+import { FiAlertTriangle, FiCheck, FiExternalLink, FiList, FiMove, FiPlus, FiX } from 'react-icons/fi';
 import HoldToDelete from '@/components/HoldToDelete';
 import BuildField from '@/components/builds/BuildField';
 import ModList from '@/components/builds/ModList';
+import SlotIcon from '@/components/builds/SlotIcon';
 import { problemText } from '@/components/builds/problemText';
 import { useBuildNote } from '@/components/builds/useBuild';
 import { useAuth } from '@/context/AuthContext';
 import useGridDrag from '@/components/builds/useGridDrag';
 import { useApiBase } from '@/components/builds/useBuild';
 import {
-  LIMITS, MISSING, addSlot, equipItem, firstFreeCell, gridRows, moveSlot, nameKey, removeSlot, resolveSlot,
-  setColumns, setSlotType, slotAt, slotTypes,
+  LIMITS, MISSING, addSlot, equipItem, firstFreeCell, formatModifier, gridRows, moveSlot, nameKey, removeSlot, resolveSlot,
+  setColumns, setRows, setSlotType, slotAt, slotTypes,
 } from '@/utils/buildCalc.mjs';
 
 function ItemIcon({ item, apiBase }) {
@@ -30,15 +32,64 @@ function ItemIcon({ item, apiBase }) {
   return <img className="note-icon build-item-icon" src={src} alt="" draggable={false} referrerPolicy="no-referrer" />;
 }
 
-function SlotPanel({ section, slot, noteId, note, totals, apiBase, canPlay, canDefine, moving, onMove, onChange, notesApi }) {
+const CUSTOM = '\u0000custom'; // no slot type can be this
+// The headings under "# Items" in the data note.
+const noteTypes = (note) => [...note?.catalog?.types.values() ?? []].map((t) => t.name);
+
+// A slot type: one the note has a heading for, or any typed in. `input` is what
+// types it, when there are no headings or "Custom type" is chosen.
+function TypeSelect({ value, types, input, onPick, autoFocus }) {
+  const [custom, setCustom] = useState(false);
+  const known = types.find((t) => nameKey(t) === nameKey(value));
+  if (!types.length) return input();
+  if (custom) {
+    return (
+      <>
+        {input()}
+        <Tooltip label="Back to the note’s types" hasArrow placement="top" openDelay={300}>
+          <IconButton size="xs" variant="ghost" flexShrink={0} icon={<FiList size={13} />}
+            aria-label="Back to the note’s types" title="Back to the note’s types" onClick={() => setCustom(false)} />
+        </Tooltip>
+      </>
+    );
+  }
+  return (
+    <Select size="xs" w="auto" className="build-field build-picker" aria-label="Slot type" autoFocus={autoFocus}
+      value={known ?? value} onChange={(e) => (e.target.value === CUSTOM ? setCustom(true) : onPick(e.target.value))}>
+      {!value && <option value="" disabled>Slot type…</option>}
+      {value && !known && <option value={value}>{value}</option>}
+      {types.map((t) => <option key={t} value={t}>{t}</option>)}
+      <option value={CUSTOM}>Custom type…</option>
+    </Select>
+  );
+}
+
+// The items listed for the slot's type. A missing one stays chosen until changed.
+function ItemSelect({ slot, items, status, onPick }) {
+  const found = items?.find((i) => nameKey(i.name) === nameKey(slot.item));
+  const label = (item) => [item.name, item.mods.map(formatModifier).join(', ')].filter(Boolean).join(' · ');
+  return (
+    <Select size="xs" className="build-field" aria-label={`Item in ${slot.type}`}
+      value={found?.name ?? slot.item} onChange={(e) => onPick(e.target.value)}>
+      <option value="">— empty —</option>
+      {slot.item && !found && (
+        <option value={slot.item}>{slot.item}{MISSING.includes(status) ? ' (missing)' : ''}</option>
+      )}
+      {(items ?? []).map((item) => <option key={item.name} value={item.name}>{label(item)}</option>)}
+    </Select>
+  );
+}
+
+function SlotPanel({ section, slot, noteId, note, totals, canPlay, canDefine, moving, onMove, onChange, notesApi }) {
   const { status, item, items } = resolveSlot(noteId, slot, note);
-  const equip = (name) => onChange((d) => equipItem(d, section.id, slot.id, name));
+  const setType = (type) => onChange((d) => setSlotType(d, section.id, slot.id, type.trim()));
   return (
     <div className="build-slot-panel">
+      {!canDefine && <div className="build-muted">{slot.type}</div>}
       {canDefine && (
-        <div className="build-row">
-          <BuildField lazy label="Slot type" value={slot.type} maxLength={LIMITS.slotType}
-            onCommit={(type) => onChange((d) => setSlotType(d, section.id, slot.id, type.trim()))} />
+        <div className="build-row build-wrap">
+          <TypeSelect value={slot.type} types={noteTypes(note)} onPick={setType}
+            input={() => <BuildField lazy label="Slot type" value={slot.type} maxLength={LIMITS.slotType} onCommit={setType} />} />
           <Tooltip label={moving ? 'Cancel move (or tap a cell)' : 'Move slot to another cell'} hasArrow placement="top" openDelay={300}>
             <IconButton size="xs" variant={moving ? 'primary' : 'secondary'} flexShrink={0} aria-pressed={moving}
               icon={<FiMove size={12} />} aria-label={moving ? 'Cancel move' : 'Move slot'}
@@ -55,28 +106,9 @@ function SlotPanel({ section, slot, noteId, note, totals, apiBase, canPlay, canD
           {problemText(status, slot.item, `“${slot.type}”`)}
         </div>
       )}
-      {canPlay && (
-        <div className="build-picks">
-          {items?.map((choice) => {
-            const on = nameKey(choice.name) === nameKey(slot.item);
-            return (
-              <Button key={choice.name} size="xs" variant="secondary" height="auto" py={1} whiteSpace="normal"
-                className={on ? 'build-pick-on' : undefined} aria-pressed={on} onClick={() => equip(choice.name)}>
-                <span className="build-pick-label">
-                  <ItemIcon item={choice} apiBase={apiBase} />
-                  <span>{choice.name}</span>
-                  <ModList mods={choice.mods} stats={totals.stats} />
-                </span>
-              </Button>
-            );
-          })}
-          {slot.item && (
-            <Tooltip label="Unequip item" hasArrow placement="top" openDelay={300}>
-              <IconButton size="xs" variant="ghost" icon={<FiX size={13} />}
-                aria-label="Unequip" title="Unequip item" onClick={() => equip('')} />
-            </Tooltip>
-          )}
-        </div>
+      {canPlay && (slot.item || items?.length > 0) && (
+        <ItemSelect slot={slot} items={items} status={status}
+          onPick={(name) => onChange((d) => equipItem(d, section.id, slot.id, name))} />
       )}
       {!slot.item && !noteId && <div className="build-muted">Choose a build data note to equip items.</div>}
       {!slot.item && note?.status === 'ok' && !items && (
@@ -101,16 +133,22 @@ function SlotPanel({ section, slot, noteId, note, totals, apiBase, canPlay, canD
   );
 }
 
-// The type of a new slot, for the cell that was tapped or dropped on.
-function NewSlotForm({ types, onAdd, onCancel }) {
+// The type of a new slot, for the cell that was tapped or dropped on. `types` are
+// the note's headings; `used` are those the section already has.
+function NewSlotForm({ types, used, onAdd, onCancel }) {
   const [type, setType] = useState('');
   const listId = useId();
   return (
-    <form className="build-add" onSubmit={(e) => { e.preventDefault(); if (type.trim()) onAdd(type.trim()); }}>
-      <Input size="xs" className="build-field" autoFocus value={type} maxLength={LIMITS.slotType} list={listId}
-        placeholder="Slot type, e.g. Ring" aria-label="Slot type" onChange={(e) => setType(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); } }} />
-      <datalist id={listId}>{types.map((t) => <option key={t} value={t} />)}</datalist>
+    <form className="build-add" onSubmit={(e) => { e.preventDefault(); if (type.trim()) onAdd(type.trim()); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
+      <TypeSelect value={type} types={types} onPick={setType} autoFocus
+        input={() => (
+          <>
+            <Input size="xs" className="build-field" autoFocus value={type} maxLength={LIMITS.slotType} list={listId}
+              placeholder="Slot type, e.g. Ring" aria-label="Slot type" onChange={(e) => setType(e.target.value)} />
+            <datalist id={listId}>{used.map((t) => <option key={t} value={t} />)}</datalist>
+          </>
+        )} />
       <Tooltip label="Add slot" hasArrow placement="top" openDelay={300}>
         <IconButton type="submit" size="xs" variant="primary" icon={<FiCheck size={13} />}
           aria-label="Add slot" title="Add slot" isDisabled={!type.trim()} />
@@ -152,7 +190,9 @@ export default function EquipmentSection({
   const [moveWaiting, setMoving] = useState(false); // the selected slot waits for a destination
   const moving = canDefine && moveWaiting;
   const selected = section.slots.find((s) => s.id === selectedId);
-  const full = section.slots.length >= LIMITS.slots;
+  const atLimit = section.slots.length >= LIMITS.slots;
+  const full = atLimit || !firstFreeCell(section);
+  const [notice, setNotice] = useState(''); // what the last resize had to do
 
   // Slot types in use, then the headings of the note.
   const types = slotTypes(section);
@@ -162,7 +202,7 @@ export default function EquipmentSection({
   }
 
   const used = gridRows(section);
-  const rows = canDefine ? Math.min(LIMITS.rows, Math.max(2, used + 1)) : used;
+  const rows = canDefine ? section.rows ?? Math.min(LIMITS.rows, Math.max(2, used + 1)) : used;
   // Every column while editing the layout; otherwise only those holding a slot.
   const columns = canDefine
     ? Array.from({ length: section.columns }, (_, i) => i)
@@ -172,6 +212,17 @@ export default function EquipmentSection({
     if (!canDefine) return;
     onChange((d) => addSlot(d, section.id, { type, ...cell }));
     setAdding(null);
+  };
+  // Resizing never removes a slot; say what it moved.
+  const resize = (change) => {
+    const next = change(data).sections.find((s) => s.id === section.id);
+    const places = new Map(section.slots.map((s) => [s.id, `${s.col},${s.row}`]));
+    const moved = next.slots.filter((s) => places.get(s.id) !== `${s.col},${s.row}`).length;
+    setNotice([
+      moved > 0 && `Moved ${moved} ${moved === 1 ? 'slot' : 'slots'} to fit.`,
+      section.rows && next.rows > section.rows && `Rows raised to ${next.rows} so every slot has a cell.`,
+    ].filter(Boolean).join(' '));
+    onChange(change);
   };
   const move = (slotId, col, row) => {
     if (!canDefine) return;
@@ -195,6 +246,7 @@ export default function EquipmentSection({
     if (canDefine) return;
     setMoving(false);
     setAdding(null);
+    setNotice('');
     cancel();
   }, [canDefine]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -208,20 +260,26 @@ export default function EquipmentSection({
       if (slot) {
         const { status, item } = resolveSlot(noteId, slot, note);
         const problem = MISSING.includes(status);
+        const label = `${slot.type}: ${slot.item || 'empty'}${problem ? ' (missing)' : ''}`;
         cells.push(
           <button type="button" key={slot.id} aria-pressed={slot.id === selectedId}
             className={`build-slot${slot.item ? '' : ' empty'}${slot.id === selectedId ? ' selected' : ''}${problem ? ' problem' : ''}${canDefine ? ' movable' : ''}${source}${target}`}
             data-cell={key}
-            title={`${slot.type}: ${slot.item || 'empty'}${problem ? ' (missing)' : ''}`}
+            aria-label={label} title={label}
             {...draggable({ slot: slot.id }, slot.type)}
             onClick={() => {
               if (moving && selected) return move(selected.id, col, row);
               setAdding(null);
               return setSelectedId(slot.id === selectedId ? null : slot.id);
             }}>
-            <span className="build-slot-name">{slot.type}</span>
-            {problem ? <FiAlertTriangle size={14} aria-label="Missing" /> : <ItemIcon item={item} apiBase={apiBase} />}
-            <span className="build-slot-item">{item?.name ?? (slot.item || 'empty')}</span>
+            <span className="build-slot-box">
+              <span className="build-slot-body">
+                {/* The item's own image, when its note has one, says more than the type's icon. */}
+                {item?.icon ? <ItemIcon item={item} apiBase={apiBase} /> : <SlotIcon type={slot.type} />}
+                {slot.item && <span className="build-slot-item">{item?.name ?? slot.item}</span>}
+                {problem && <FiAlertTriangle size={14} aria-hidden="true" />}
+              </span>
+            </span>
           </button>,
         );
       } else if (canDefine) {
@@ -263,19 +321,38 @@ export default function EquipmentSection({
               </button>
             ))}
           </div>
-          <label className="build-columns">
-            <span className="build-muted">Columns</span>
-            <Select size="xs" w="60px" className="build-field" value={section.columns}
-              onChange={(e) => onChange((d) => setColumns(d, section.id, Number(e.target.value)))}>
-              {Array.from({ length: LIMITS.columns }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
-            </Select>
-          </label>
+          <div className="build-row build-wrap">
+            <label className="build-columns">
+              <span className="build-muted">Columns</span>
+              <Select size="xs" w="auto" className="build-field build-picker" value={section.columns}
+                onChange={(e) => resize((d) => setColumns(d, section.id, Number(e.target.value)))}>
+                {Array.from({ length: LIMITS.columns }, (_, i) => {
+                  const small = section.slots.length > (i + 1) * LIMITS.rows;
+                  return <option key={i} value={i + 1} disabled={small}>{i + 1}{small ? ' – too small' : ''}</option>;
+                })}
+              </Select>
+            </label>
+            <label className="build-columns">
+              <span className="build-muted">Rows</span>
+              <Select size="xs" w="auto" className="build-field build-picker" value={section.rows ?? 0}
+                onChange={(e) => resize((d) => setRows(d, section.id, Number(e.target.value)))}>
+                <option value={0}>Auto</option>
+                {Array.from({ length: LIMITS.rows }, (_, i) => {
+                  const small = section.slots.length > (i + 1) * section.columns;
+                  return <option key={i} value={i + 1} disabled={small}>{i + 1}{small ? ' – too small' : ''}</option>;
+                })}
+              </Select>
+            </label>
+          </div>
+          {notice && <div className="build-muted" role="status">{notice}</div>}
+          {full && !atLimit && <div className="build-muted">Every cell is taken. Add rows or columns for more slots.</div>}
         </>
       )}
       {!canDefine && section.slots.length === 0 && <div className="build-empty">No equipment slots yet.</div>}
       {rows > 0 && (
-        <div ref={gridRef} className="build-grid"
-          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(46px, ${canDefine ? '1fr' : '120px'}))` }}>
+        <div ref={gridRef} className={`build-grid${section.columns === 1 ? ' list' : ''}`}
+          style={{ gridTemplateColumns: section.columns === 1 ? 'minmax(0, 1fr)'
+            : `repeat(${columns.length}, minmax(46px, ${canDefine ? '1fr' : '120px'}))` }}>
           {cells}
         </div>
       )}
@@ -287,12 +364,11 @@ export default function EquipmentSection({
         <OldNoteHint gameId={gameId} noteId={section.oldNoteId} notesApi={notesApi} />
       )}
       {canDefine && adding && (
-        <NewSlotForm key={`${adding.col},${adding.row}`} types={types}
+        <NewSlotForm key={`${adding.col},${adding.row}`} types={noteTypes(note)} used={types}
           onAdd={(type) => add(type, adding)} onCancel={() => setAdding(null)} />
       )}
       {selected && (
         <SlotPanel key={selected.id} section={section} slot={selected} noteId={noteId} note={note} totals={totals}
-          apiBase={apiBase}
           canPlay={canPlay} canDefine={canDefine} moving={moving} onMove={() => setMoving((v) => !v)}
           onChange={onChange} notesApi={notesApi} />
       )}

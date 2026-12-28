@@ -5,10 +5,13 @@
 
 import { IconButton, Select, Tooltip } from '@chakra-ui/react';
 import { FiTrash2 } from 'react-icons/fi';
-import { removeLink, updateLink } from '@/utils/buildCalc.mjs';
+import { removeLink, skillName, updateLink } from '@/utils/buildCalc.mjs';
 
 export default function LinkEditor({ section, link, onChange }) {
-  const name = (id) => section.nodes.find((n) => n.id === id)?.name ?? '?';
+  const name = (id) => {
+    const node = section.nodes.find((n) => n.id === id);
+    return node ? skillName(node) : '?';
+  };
   const a = name(link.from);
   const b = name(link.to);
   const set = (value) => onChange((d) => updateLink(d, section.id, link.id,

@@ -820,8 +820,10 @@ export default function NotesPage({ params }) {
   const [editorBuildId, setEditorBuildId] = useState(null);
   // For build data notes. Stable, so the preview's components aren't remade; `open` is set below.
   const openItemNoteRef = useRef(null);
+  const openPtRef = useRef(null); // where an embed's new data note goes
   const buildNotes = useMemo(() => ({
     open: (noteId, notePtId) => openItemNoteRef.current?.(noteId, notePtId),
+    ptId: () => openPtRef.current,
     created: (notePtId, file) => setFilesByPt((prev) => ({ ...prev, [notePtId]: [...(prev[notePtId] || []), file] })),
   }), []);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
@@ -1443,6 +1445,7 @@ export default function NotesPage({ params }) {
     setDrawerSidebarOpen(false);
     return openFile(ptId, fileId);
   }, [openFile]);
+  openPtRef.current = activePtId || initialPtId;
   openItemNoteRef.current = (noteId, notePtId) => {
     setEditorBuildId(null);
     selectFile(notePtId, noteId);

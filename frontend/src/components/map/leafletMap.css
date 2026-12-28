@@ -89,7 +89,7 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.leaflet-tooltip-top.map-pin-label::before { border-top-color: var(--color-border); }
+.leaflet-tooltip.map-pin-label::before { display: none; } /* no arrow, as for all tooltips */
 
 /* ── Popups ── */
 .map-canvas .leaflet-popup-content-wrapper {

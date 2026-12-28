@@ -2139,7 +2139,10 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   box-shadow: var(--shadow-sm);
 }
 
-/* Tooltip */
+/* Tooltip. No arrows anywhere: they covered text. This also covers “hasArrow” callers. */
+.chakra-tooltip__arrow-wrapper {
+  display: none !important;
+}
 .chakra-tooltip {
   background: var(--color-bg-subtle) !important;
   color: var(--color-text-primary) !important;
@@ -2346,6 +2349,12 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   line-height: 1.3;
   text-transform: uppercase;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.game-card:hover .game-card-status,
+.game-card:focus-visible .game-card-status {
+  opacity: 1;
 }
 /* The scrim is theme-independent: it always sits on cover art. */
 .game-card-caption {
@@ -2785,7 +2794,7 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 }
 .build-empty { font-size: 0.8rem; color: var(--color-text-muted); }
 .build-sheet-note { padding: 0.5rem 0.7rem; }
-.build-empty-sheet { padding: 1.2rem 0.7rem; text-align: center; }
+.build-empty-sheet { display: flex; flex-direction: column; align-items: center; gap: 0.6rem; padding: 1.2rem 0.7rem; text-align: center; }
 .build-wrap { flex-wrap: wrap; }
 .build-warning { display: flex; align-items: flex-start; gap: 0.35rem; font-size: 0.75rem; color: var(--color-warning); }
 .build-warning > svg { flex-shrink: 0; margin-top: 2px; }
@@ -2858,21 +2867,26 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 .build-slot.problem { border-color: var(--color-warning); color: var(--color-warning); }
 .build-slot.selected, .build-cell.selected { border-color: var(--color-accent); background: var(--color-accent-subtle); color: var(--color-text-primary); }
 .build-slot.over, .build-cell.over { border: 2px solid var(--color-accent); background: var(--color-accent-subtle); }
-.build-slot-name, .build-slot-item {
-  max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+.build-slot-box { display: block; width: 100%; container-type: inline-size; }
+.build-slot-body { display: flex; align-items: center; justify-content: center; gap: 0.35rem; padding: 0 0.15rem; }
+.build-slot-icon { width: 24px; height: 24px; flex-shrink: 0; }
+.build-slot-item {
+  min-width: 0; font-size: 0.68rem; font-weight: 600;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.build-slot-name { font-size: 0.62rem; color: var(--color-text-muted); -webkit-line-clamp: 1; }
-.build-slot.selected .build-slot-name { color: var(--color-text-secondary); }
-.build-slot-item { font-size: 0.68rem; font-weight: 600; }
-.build-slot.empty .build-slot-item { font-weight: 400; }
+/* A narrow cell has no room beside the icon: the name goes under it. */
+@container (max-width: 92px) {
+  .build-slot-body { flex-direction: column; gap: 1px; padding: 0; }
+}
+/* One column: a list of wide rows, the icon at the left. */
+.build-grid.list .build-slot, .build-grid.list .build-cell { min-height: 44px; }
+.build-grid.list .build-slot-body { justify-content: flex-start; gap: 0.6rem; padding: 0 0.5rem; text-align: left; }
+.build-grid.list .build-slot-item { font-size: 0.78rem; }
 /* The preview's image styling must not reach item icons. */
 .build-item-icon,
 .notes-preview-content img.note-icon.build-item-icon { width: 24px; height: 24px; object-fit: contain; flex-shrink: 0; margin: 0; }
 
 .build-slot-panel { display: flex; flex-direction: column; gap: 0.4rem; padding-top: 0.35rem; border-top: 1px solid var(--color-border-subtle); }
-.build-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-.build-pick-label { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.3rem; min-width: 0; overflow-wrap: anywhere; }
-.build-pick-on.build-pick-on { border-color: var(--color-accent); background: var(--color-accent-subtle); }
 .build-item-name { font-weight: 600; overflow-wrap: anywhere; }
 .build-item-detail { display: flex; flex-direction: column; gap: 0.3rem; }
 .build-item-detail:empty { display: none; }
@@ -2895,16 +2909,17 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 .build-points.over { color: var(--color-warning); }
 .build-cap { display: flex; align-items: center; gap: 0.3rem; }
 .build-cap .build-field { width: 4.5rem; }
-/* Only sideways scrolling: the tree grows with the page, so it never traps a swipe. */
+/* A window onto the tree. It is moved by dragging and never scrolled, so nothing
+   can leave it half scrolled; vertical swipes go to the page. */
 .build-tree {
-  overflow-x: auto; overflow-y: hidden;
-  background: var(--color-bg-subtle); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm);
+  position: relative; overflow: hidden; overflow: clip; touch-action: pan-y; cursor: grab;
+  background-color: var(--color-bg-subtle);
+  background-image: radial-gradient(circle, var(--color-border) 1.5px, transparent 2px);
+  border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm);
 }
-.build-tree-canvas {
-  position: relative; min-width: 100%; cursor: grab;
-  background: radial-gradient(circle, var(--color-border) 1.5px, transparent 2px) 0 0 / 20px 20px;
-}
-.build-tree-canvas > svg { position: absolute; top: 0; left: 0; pointer-events: none; }
+.build-tree.moving { touch-action: none; }
+.build-tree-canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.build-tree-canvas > svg { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 .build-link { stroke: var(--color-text-muted); stroke-width: 1.5; }
 .build-link.on { stroke: var(--color-accent); stroke-width: 2.5; }
 .build-arrow { fill: var(--color-text-muted); }
@@ -2912,10 +2927,16 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 .build-link.draft { stroke: var(--color-accent); stroke-dasharray: 5 4; }
 /* A wide, invisible target over each link; swipes still scroll. */
 .build-link-hit { stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; }
+/* The connector: a bubble like a sphere's "−" and "+", centred on where it sits. */
 .build-handle {
-  position: absolute; box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%;
-  background: var(--color-bg-surface); border: 2px solid var(--color-accent); cursor: crosshair; touch-action: none;
+  position: absolute; box-sizing: border-box; width: 36px; height: 36px; border-radius: 50%; transform: translate(-50%, -50%);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--color-text-primary); background: var(--color-bg-surface); border: 1px solid var(--color-border);
+  cursor: crosshair; touch-action: none;
 }
+.build-handle:hover { background: var(--color-bg-hover); }
+/* The name keeps clear of the bubble over the card's edge. */
+.build-node.linkable .build-node-name { padding: 0 1.3rem; }
 .build-node {
   position: absolute; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
   background: var(--color-bg-surface); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
@@ -2927,6 +2948,9 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   background: color-mix(in srgb, var(--node-fill) 22%, var(--color-bg-surface));
   box-shadow: inset 0 5px 0 var(--node-fill), inset 0 6px 0 var(--node-edge), var(--shadow-sm);
 }
+/* An empty skill slot has a dashed edge. */
+.build-node.empty-slot { border: 2px dashed var(--color-text-muted); }
+.build-node.empty-slot .build-node-name { font-weight: 400; color: var(--color-text-secondary); }
 /* Neither state relies on the background: invested has a solid rank bar, unmet a dashed edge and an icon. */
 .build-node.unmet { border: 2px dashed var(--color-warning); }
 .build-node.selected { outline: 2px solid var(--color-accent); }
@@ -2940,7 +2964,7 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   display: flex; align-items: center; justify-content: space-between; height: 34px; flex-shrink: 0;
   font-family: var(--font-mono); font-size: 0.75rem; border-top: 1px solid var(--color-border-subtle);
 }
-.build-node-rank > span { flex: 1; text-align: center; }
+.build-node-rank > span { flex: 1; align-self: stretch; display: flex; align-items: center; justify-content: center; }
 .build-node-step { display: flex; align-items: center; justify-content: center; width: 42px; height: 34px; }
 .build-node-step:hover:not(:disabled) { background: var(--color-bg-hover); }
 .build-node-step:disabled { opacity: 0.3; cursor: default; }
@@ -2957,7 +2981,9 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   .build-node-step { position: relative; width: 50px; }
   .build-node-step::after { content: ''; position: absolute; inset: 0 0 -16px; }
   .build-orb::after { content: ''; position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; transform: translate(-50%, -50%); }
-  .build-handle::after { content: ''; position: absolute; inset: -6px; }
+  .build-handle { width: 46px; height: 46px; }
+  .build-handle::after { content: ''; position: absolute; inset: -3px; }
+  .build-node.linkable .build-node-name { padding: 0 1.55rem; }
   .build-link-hit { stroke-width: 23; }
 }
 .build-swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
@@ -3008,13 +3034,38 @@ button.build-swatch:not(.none) { border: 2px solid var(--node-edge); }
 .build-swatch.none {
   background: linear-gradient(135deg, transparent 45%, var(--color-danger) 45% 55%, transparent 55%), var(--color-bg-surface);
 }
-/* Stuck to the bottom of the screen, so a tall tree doesn't push it out of reach. */
+/* A skill slot's dropdown, at the slot (placed by SlotPicker). */
+.build-slot-menu {
+  position: fixed; inset: auto; z-index: 1500; margin: 0; padding: 0.25rem; box-sizing: border-box;
+  width: min(260px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 2px; overflow-y: auto;
+  color: var(--color-text-primary); background: var(--color-bg-surface);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-md, var(--shadow-sm));
+}
+.build-slot-option {
+  display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 0.3rem; padding: 0.35rem 0.5rem;
+  border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit;
+  font: inherit; font-size: 0.8rem; text-align: left;
+}
+button.build-slot-option { cursor: pointer; }
+button.build-slot-option:hover, button.build-slot-option:focus-visible { background: var(--color-bg-hover); }
+.build-slot-option[aria-checked="true"] { background: var(--color-accent-subtle); box-shadow: inset 3px 0 0 var(--color-accent); }
+.build-slot-option.clear { color: var(--color-text-secondary); border-top: 1px solid var(--color-border-subtle); }
+.build-slot-help { flex-shrink: 0; margin: 0; padding: 0.35rem 0.5rem; font-size: 0.75rem; color: var(--color-text-secondary); }
+.build-slot-help code, .build-slot-line {
+  display: block; margin-top: 0.3rem; font-family: var(--font-mono); font-size: 0.72rem; overflow-wrap: anywhere;
+}
+/* The skill editor's list. */
+.build-book-row {
+  display: flex; align-items: center; gap: 0.25rem; padding: 0.3rem 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.build-book-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.build-book-dot { width: 12px; height: 12px; flex-shrink: 0; border: 2px solid var(--node-edge); }
+/* Below the tree, never over it. */
 .build-node-panel {
   display: flex; flex-direction: column; gap: 0.4rem; padding: 0.5rem 0;
-  border-top: 1px dashed var(--color-border-subtle); background: var(--color-bg-surface);
-  position: sticky; bottom: var(--bottom-nav-h, 0px); z-index: 2; max-height: 40vh; overflow-y: auto;
+  border-top: 1px dashed var(--color-border-subtle);
 }
-.build-node-panel > * { flex-shrink: 0; }
 
 /* The "spheres" style. State is told by shape: unlocked has a second ring, unmet a
    dashed edge and a warning mark, selected a dotted halo and an underlined name. */
@@ -3039,6 +3090,21 @@ button.build-swatch:not(.none) { border: 2px solid var(--node-edge); }
 }
 .build-orb-node.on .build-orb:not(.filled) { border: 5px solid var(--color-text-primary); }
 .build-orb-node.on .build-orb.filled { --orb: var(--node-fill); }
+/* Before "unmet", whose warning edge wins. */
+.build-orb-node.empty-slot .build-orb,
+.build-orb-node.empty-slot.on .build-orb:not(.filled) { border: 2px dashed var(--color-text-muted); }
+.build-orb-step, .build-node.on .build-orb-step {
+  position: absolute; top: 4px; width: 36px; height: 36px; border-radius: 50%;
+  color: var(--color-text-primary); background: var(--color-bg-surface); border: 1px solid var(--color-border);
+}
+.build-orb-step.less { left: 4px; }
+.build-orb-step.more { right: 4px; }
+@media (pointer: coarse) {
+  .build-orb-step { top: 0; width: 46px; height: 46px; }
+  .build-orb-step.less { left: 0; }
+  .build-orb-step.more { right: 0; }
+  .build-orb-step::after { inset: -3px; }
+}
 .build-orb-node.unmet .build-orb,
 .build-orb-node.unmet.on .build-orb:not(.filled) { border: 3px dashed var(--color-warning); }
 .build-orb-node.selected .build-orb { outline: 3px dotted var(--color-accent); outline-offset: 7px; }

@@ -6,7 +6,7 @@
 //   canDefine  sections and their contents can be added, changed and removed
 //   onChange   (fn) => void, fn(data) returns the new data
 //   note       the cache entry of the build's data note
-//   notesApi   { open(noteId, ptId), created(ptId, file) } for data notes
+//   notesApi   { open(noteId, ptId), created(ptId, file), ptId? () } for data notes
 
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -99,7 +99,8 @@ export default function BuildSheet({
   return (
     <div className="build-sheet-wrap">
       {canDefine && (
-        <BuildNoteBar gameId={gameId} ptId={ptId} data={data} note={note} onChange={onChange} notesApi={notesApi} />
+        <BuildNoteBar gameId={gameId} ptId={ptId} data={data} note={note} stats={totals.stats} onChange={onChange}
+          notesApi={notesApi} />
       )}
       {note?.status === 'missing' && (
         <div className="build-warning build-sheet-note">
@@ -125,7 +126,7 @@ export default function BuildSheet({
               aria-label={section.title || SECTION_LABELS[section.type]}>
               <SectionHeader section={section} index={i} count={data.sections.length} canDefine={canDefine}
                 onChange={onChange} onRemove={setRemoving} />
-              <Body gameId={gameId} section={section} data={data} note={note} totals={totals}
+              <Body gameId={gameId} ptId={ptId} section={section} data={data} note={note} totals={totals}
                 canPlay={canPlay} canDefine={canDefine} onChange={onChange} notesApi={notesApi} />
             </section>
           );

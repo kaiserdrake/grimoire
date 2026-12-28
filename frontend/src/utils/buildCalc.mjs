@@ -4,7 +4,9 @@
 // are in backend/src/builds.js. Every edit returns new data, or the same object
 // when there is nothing to do.
 
-import { DEFAULT_COLUMNS, MAX_LINKS, NODE_FILLS, formatModifier, nameKey, sectionsOfType } from './buildShared.mjs';
+import {
+  DEFAULT_COLUMNS, MAX_LINKS, MAX_ROWS, NODE_FILLS, NO_FILL, formatModifier, nameKey, sectionsOfType,
+} from './buildShared.mjs';
 
 export * from './buildShared.mjs';
 
@@ -12,7 +14,7 @@ export const LIMITS = {
   name: 80, subtitle: 120,
   sections: 20, title: 60,
   stats: 100, statName: 60, suffix: 8,
-  slots: 100, slotType: 40, itemName: 120, columns: 12, rows: 50,
+  slots: 100, slotType: 40, itemName: 120, columns: 12, rows: MAX_ROWS,
   nodes: 200, nodeName: 60, mods: 20, links: MAX_LINKS, maxRank: 99,
   position: 4000, pointCap: 10000,
   value: 1e9,
@@ -120,14 +122,12 @@ export function updateStat(data, sectionId, statId, patch) {
     .flatMap((s) => s.stats).filter((x) => nameKey(x.name) === nameKey(name)).length;
   const caseOnly = nameKey(patch.name) === nameKey(before.name);
   if (!caseOnly && (count(before.name) > 1 || count(patch.name) > 0)) return next;
+  const carry = (n) => ({
+    ...n, mods: n.mods && n.mods.map((m) => (nameKey(m.stat) === nameKey(before.name) ? { ...m, stat: patch.name } : m)),
+  });
   return {
     ...next,
-    sections: next.sections.map((s) => (s.type !== 'skills' ? s : {
-      ...s,
-      nodes: s.nodes.map((n) => ({
-        ...n, mods: n.mods && n.mods.map((m) => (nameKey(m.stat) === nameKey(before.name) ? { ...m, stat: patch.name } : m)),
-      })),
-    })),
+    sections: next.sections.map((s) => (s.type !== 'skills' ? s : { ...s, nodes: s.nodes.map(carry) })),
   };
 }
 
@@ -143,9 +143,11 @@ export const moveStat = (data, sectionId, statId, delta) => mapSection(data, sec
 // ── Equipment ────────────────────────────────────────────────────────────────
 export const slotAt = (section, col, row) => section.slots.find((s) => s.col === col && s.row === row);
 
+const rowLimit = (section) => section.rows ?? LIMITS.rows;
+
 /** The first free cell, row by row; null when the grid is full. */
 export function firstFreeCell(section) {
-  for (let row = 0; row < LIMITS.rows; row += 1) {
+  for (let row = 0; row < rowLimit(section); row += 1) {
     for (let col = 0; col < section.columns; col += 1) {
       if (!slotAt(section, col, row)) return { col, row };
     }
@@ -158,7 +160,7 @@ export const gridRows = (section) => section.slots.reduce((max, s) => Math.max(m
 /** A new slot in the given cell, or the first free one if it is taken. */
 export const addSlot = (data, sectionId, { type, col, row }) => mapSection(data, sectionId, (s) => {
   if (s.slots.length >= LIMITS.slots) return s;
-  const cell = col !== undefined && !slotAt(s, col, row) ? { col, row } : firstFreeCell(s);
+  const cell = col < s.columns && row < rowLimit(s) && !slotAt(s, col, row) ? { col, row } : firstFreeCell(s);
   if (!cell) return s;
   const id = nextId(s.slots.map((x) => x.id), 'sl');
   return { ...s, slots: [...s.slots, { id, type, ...cell, item: '' }] };
@@ -167,7 +169,7 @@ export const addSlot = (data, sectionId, { type, col, row }) => mapSection(data,
 /** Move a slot to a cell, swapping with whatever is there. */
 export const moveSlot = (data, sectionId, slotId, col, row) => mapSection(data, sectionId, (s) => {
   const slot = s.slots.find((x) => x.id === slotId);
-  if (!slot || col < 0 || col >= s.columns || row < 0 || row >= LIMITS.rows) return s;
+  if (!slot || col < 0 || col >= s.columns || row < 0 || row >= rowLimit(s)) return s;
   if (slot.col === col && slot.row === row) return s;
   const other = slotAt(s, col, row);
   let slots = patchById(s.slots, slotId, { col, row });
@@ -188,18 +190,35 @@ export const removeSlot = (data, sectionId, slotId) => mapSection(data, sectionI
   ...s, slots: s.slots.filter((x) => x.id !== slotId),
 }));
 
-/** Change the grid width; slots that no longer fit move to free cells. */
+// The section at a new size with every slot in a cell, or null when they can't
+// all have one. Slots move only if they would fall outside.
+function resized(section, columns, rows) {
+  const { rows: before, ...rest } = section;
+  const size = { ...rest, columns, ...(rows ? { rows } : {}) };
+  if (section.slots.length > columns * rowLimit(size)) return null;
+  const inside = (x) => x.col < columns && x.row < rowLimit(size);
+  if (section.slots.every(inside)) return size;
+  const order = [...section.slots].sort((a, b) => a.row - b.row || a.col - b.col);
+  // One column is a list, so its reading order is kept.
+  let next = { ...size, slots: columns === 1 ? [] : section.slots.filter(inside) };
+  for (const slot of columns === 1 ? order : order.filter((x) => !inside(x))) {
+    next = { ...next, slots: [...next.slots, { ...slot, ...firstFreeCell(next) }] };
+  }
+  return next;
+}
+
+/** Change the grid width. A set number of rows grows if the slots need it. */
 export const setColumns = (data, sectionId, columns) => mapSection(data, sectionId, (s) => {
   const width = clamp(Math.round(columns), 1, LIMITS.columns);
   if (width === s.columns) return s;
-  let next = { ...s, columns: width, slots: s.slots.filter((x) => x.col < width) };
-  const outside = s.slots.filter((x) => x.col >= width).sort((a, b) => a.row - b.row || a.col - b.col);
-  for (const slot of outside) {
-    const cell = firstFreeCell(next);
-    if (!cell) return s;
-    next = { ...next, slots: [...next.slots, { ...slot, ...cell }] };
-  }
-  return next;
+  const rows = s.rows && Math.min(LIMITS.rows, Math.max(s.rows, Math.ceil(s.slots.length / width)));
+  return resized(s, width, rows) ?? s;
+});
+
+/** Set the number of rows (0: as many as needed). Too few for the slots changes nothing. */
+export const setRows = (data, sectionId, rows) => mapSection(data, sectionId, (s) => {
+  const height = rows ? clamp(Math.round(rows), 1, LIMITS.rows) : undefined;
+  return height === s.rows ? s : resized(s, s.columns, height) ?? s;
 });
 
 /** Slot types in reading order, each once. */
@@ -209,6 +228,23 @@ export function slotTypes(section) {
     if (!seen.has(nameKey(slot.type))) seen.set(nameKey(slot.type), slot.type);
   }
   return [...seen.values()];
+}
+
+// Which icon a slot type gets; the first match wins, so "Weapon 2 / Shield" is a shield.
+const SLOT_KINDS = [
+  ['shield', /\b(shields?|bucklers?|off[ -]?hand)\b/],
+  ['weapon', /\b(weapons?|swords?|blades?|bows?|axes?|staff|staves|daggers?|guns?|spears?|main[ -]?hand)\b/],
+  ['headgear', /\b(head|headgear|helms?|helmets?|hats?|crowns?|hoods?|masks?)\b/],
+  ['armor', /\b(armou?r|chest|body|torso|robes?|mail|breastplate)\b/],
+  ['gloves', /\b(gloves?|gauntlets?|hands?|arms|bracers?)\b/],
+  ['boots', /\b(boots?|shoes?|feet|foot|greaves|legs?)\b/],
+  ['ring', /\brings?\b/],
+  ['amulet', /\b(amulets?|necklaces?|neck|pendants?|charms?|talismans?)\b/],
+];
+
+export function slotKind(type) {
+  const text = String(type ?? '').toLowerCase().replace(/[\d_]+/g, ' ');
+  return SLOT_KINDS.find(([, pattern]) => pattern.test(text))?.[0] ?? 'generic';
 }
 
 // ── Skill tree ───────────────────────────────────────────────────────────────
@@ -266,6 +302,12 @@ export const saveNode = (data, sectionId, node, parentId) => mapTree(data, secti
   if (node.id) {
     return { nodes: nodes.map((n) => (n.id === node.id ? { ...n, ...fields, rank: Math.min(n.rank, max) } : n)) };
   }
+  return appendNode(section, fields, parentId);
+});
+
+// A new node, with a link from its parent if it has one; null when the tree is full.
+function appendNode(section, fields, parentId) {
+  const { nodes, links } = section;
   if (nodes.length >= LIMITS.nodes) return null;
   const id = newNodeId(nodes);
   const parent = nodes.find((n) => n.id === parentId);
@@ -274,11 +316,44 @@ export const saveNode = (data, sectionId, node, parentId) => mapTree(data, secti
     links: parent && links.length < LIMITS.links
       ? [...links, { id: nextId(links.map((l) => l.id), 'l'), from: parent.id, to: id, kind: linkKindOf(section) }] : links,
   };
+}
+
+// ── Skill slots ──────────────────────────────────────────────────────────────
+export const addSkillSlot = (data, sectionId, parentId) => mapTree(data, sectionId,
+  (section) => appendNode(section, { name: '', max: null, mods: null, slot: true }, parentId));
+
+/** What a slot can be set to: the skills the data note lists. */
+export const skillChoices = (note) => [...note?.catalog?.skills.values() ?? []];
+
+/** Pick a slot's skill, at one rank; '' empties it. Links and fill stay with the slot. */
+export const setSlotSkill = (data, sectionId, nodeId, name) => mapNodes(data, sectionId, (nodes) => {
+  const node = nodes.find((n) => n.id === nodeId);
+  return !node?.slot || node.name === name ? nodes : patchById(nodes, nodeId, { name, rank: name ? 1 : 0 });
 });
 
-/** Nodes for note skills no tree of the build has yet; their definition stays in the note. */
+/**
+ * Turn a node into a slot, or a slot back into its skill. A slot holds only what
+ * the note lists: a skill defined on the build loses that definition (ask first,
+ * see noteListsAs), and unless `catalog` lists its name the slot starts empty,
+ * without ranks.
+ * A slot must have a skill to become fixed.
+ */
+export function setSlot(data, sectionId, nodeId, on, catalog) {
+  return mapNodes(data, sectionId, (nodes) => {
+    const node = nodes.find((n) => n.id === nodeId);
+    if (!node || !!node.slot === on || (!on && !node.name)) return nodes;
+    const { slot, ...fixed } = node;
+    const keep = node.max === null || catalog?.skills.has(nameKey(node.name));
+    const next = on
+      ? { ...node, name: keep ? node.name : '', rank: keep ? node.rank : 0, max: null, mods: null, slot: true } : fixed;
+    return nodes.map((n) => (n.id === nodeId ? next : n));
+  });
+}
+
+/** Nodes for note skills no tree of the build has as a fixed skill; their definition stays in the note. */
 export function addNoteSkills(data, sectionId, names) {
-  const have = new Set(sectionsOfType(data, 'skills').flatMap((s) => s.nodes).map((n) => nameKey(n.name)));
+  const nodesNow = sectionsOfType(data, 'skills').flatMap((s) => s.nodes);
+  const have = new Set(nodesNow.filter((n) => !n.slot).map((n) => nameKey(n.name)));
   return mapNodes(data, sectionId, (nodes) => {
     let next = nodes;
     for (const name of names) {
@@ -290,10 +365,13 @@ export function addNoteSkills(data, sectionId, names) {
   });
 }
 
-/** Colour a node; '' clears it. */
+/** What a node is painted with: its own fill, else the note's for its skill; '' for none. */
+export const nodeFill = (node, skill) => (node.fill === NO_FILL ? '' : node.fill || skill?.fill || '');
+
+/** Colour a node; '' goes back to the note's colour, NO_FILL has none at all. */
 export const setNodeFill = (data, sectionId, nodeId, fill) => mapNodes(data, sectionId, (nodes) => {
   const node = nodes.find((n) => n.id === nodeId);
-  if (!node || (node.fill ?? '') === fill || (fill && !NODE_FILLS.includes(fill))) return nodes;
+  if (!node || (node.fill ?? '') === fill || (fill && fill !== NO_FILL && !NODE_FILLS.includes(fill))) return nodes;
   const { fill: before, ...bare } = node;
   return nodes.map((n) => (n.id === nodeId ? (fill ? { ...bare, fill } : bare) : n));
 });
@@ -301,6 +379,21 @@ export const setNodeFill = (data, sectionId, nodeId, fill) => mapNodes(data, sec
 /** Point a node whose note skill was renamed at another one; rank and links stay. */
 export const renameNode = (data, sectionId, nodeId, name) => mapNodes(data, sectionId,
   (nodes) => patchById(nodes, nodeId, { name }));
+
+// A node that takes the skill called `name` from the data note.
+const picks = (name) => (node) => (node.slot === true || node.max === null) && nameKey(node.name) === nameKey(name);
+
+/** Which skill trees of the build use the note's skill: [{ title, slots, nodes }]. */
+export const skillUses = (data, name) => sectionsOfType(data, 'skills').flatMap((s) => {
+  const used = s.nodes.filter(picks(name));
+  const slots = used.filter((n) => n.slot).length;
+  return used.length ? [{ title: s.title || SECTION_LABELS.skills, slots, nodes: used.length - slots }] : [];
+});
+
+/** After the note renamed a skill: the build's picks of it take the new name. */
+export const renameSkillPicks = (data, from, to) => sectionsOfType(data, 'skills').reduce(
+  (next, s) => mapNodes(next, s.id, (nodes) => (nodes.some(picks(from))
+    ? nodes.map((n) => (picks(from)(n) && n.name !== to ? { ...n, name: to } : n)) : nodes)), data);
 
 export const moveNode = (data, sectionId, nodeId, x, y) => mapNodes(data, sectionId, (nodes) => {
   const node = nodes.find((n) => n.id === nodeId);
@@ -310,11 +403,13 @@ export const moveNode = (data, sectionId, nodeId, x, y) => mapNodes(data, sectio
 
 /**
  * Ranks stay within 0 and `max` (from the node or its note). A rank already
- * above it, after the note changed, can only go down.
+ * above it, after the note changed, can only go down. Taking a slot's last rank
+ * away (or "−" on a skill it holds at none) empties the slot.
  */
 export const addRank = (data, sectionId, nodeId, delta, max) => mapNodes(data, sectionId, (nodes) => {
   const node = nodes.find((n) => n.id === nodeId);
   if (!node) return nodes;
+  if (node.slot && node.name && delta < 0 && node.rank + delta <= 0) return patchById(nodes, nodeId, { name: '', rank: 0 });
   const top = Math.max(node.rank, Math.min(max ?? node.max ?? node.rank, LIMITS.maxRank));
   const rank = clamp(node.rank + delta, 0, top);
   return rank === node.rank ? nodes : patchById(nodes, nodeId, { rank });
@@ -348,9 +443,13 @@ export const removeLink = (data, sectionId, linkId) => mapTree(data, sectionId, 
 
 // ── A note from a build ──────────────────────────────────────────────────────
 const statLine = (x) => (x.base === null ? `- ${x.name}` : `- ${x.name}: ${x.base}${x.suffix || ''}`);
-const skillLine = (n) => {
+/** A node's skill as a line of a data note. */
+export const skillLine = (n) => {
   const mods = (n.mods ?? []).map(formatModifier).join(', ');
-  return `- ${n.name}${n.max ? ` (max ${n.max})` : ''}${mods ? `: ${mods}` : ''}`;
+  // A slot's fill is the slot's own, not the skill's.
+  const colour = !n.slot && NODE_FILLS.includes(n.fill) ? n.fill[0].toUpperCase() + n.fill.slice(1) : '';
+  const tag = [n.max ? `max ${n.max}` : '', colour].filter(Boolean).join(', ');
+  return `- ${n.name}${tag ? ` (${tag})` : ''}${mods ? `: ${mods}` : ''}`;
 };
 
 // The first of each name, in order.
@@ -366,7 +465,8 @@ export function seedBuildNote(data) {
   const types = unique(sectionsOfType(data, 'equipment').flatMap(slotTypes).map((name) => ({ name })));
   return [
     'Data for character builds; several builds can use this note. One line each for an attribute (`- Int: 45`),',
-    'an item under a `## slot type` heading (`- Sapphire Band: Int +5`) and a skill (`- Frost Bolt (max 5): Cold damage +5%`).',
+    'an item under a `## slot type` heading (`- Sapphire Band: Int +5`) and a skill (`- Frost Bolt (max 5, Ice): Cold damage +5%`,',
+    'where the colour is optional).',
     'Indented lines describe the item or skill above them, and an image is an item’s icon.',
     '',
     '# Attributes',
@@ -376,13 +476,23 @@ export function seedBuildNote(data) {
     ...types.flatMap((t) => ['', `## ${t.name}`]),
     '',
     '# Skills',
-    ...unique(all('skills', 'nodes')).map(skillLine),
+    // Definitions first; then whatever a slot picked that nothing here defines.
+    ...unique([
+      ...all('skills', 'nodes').filter((n) => !n.slot),
+      ...all('skills', 'nodes').filter((n) => n.slot && n.name),
+    ]).map(skillLine),
     '',
   ].join('\n');
 }
 
 const sameMods = (a, b) => JSON.stringify(a.map((m) => [nameKey(m.stat), m.value, m.unit || '']))
   === JSON.stringify(b.map((m) => [nameKey(m.stat), m.value, m.unit || '']));
+
+/** Whether the note lists a node's skill exactly as the node defines it. */
+export function noteListsAs(catalog, node) {
+  const skill = node.max === null ? null : catalog?.skills.get(nameKey(node.name));
+  return Boolean(skill) && skill.max === node.max && sameMods(skill.mods, node.mods);
+}
 
 /**
  * Hand over to the note whatever it lists exactly as the build has it, so later
@@ -408,8 +518,10 @@ export function linkToNote(data, catalog) {
       return {
         ...section,
         nodes: section.nodes.map((n) => {
-          const skill = n.max === null ? null : catalog.skills.get(nameKey(n.name));
-          return skill && skill.max === n.max && sameMods(skill.mods, n.mods) ? { ...n, max: null, mods: null } : n;
+          const next = noteListsAs(catalog, n) ? { ...n, max: null, mods: null } : n;
+          if (n.slot || !n.fill || catalog.skills.get(nameKey(n.name))?.fill !== n.fill) return next;
+          const { fill, ...plain } = next;
+          return plain;
         }),
       };
     }),

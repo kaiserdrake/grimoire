@@ -103,7 +103,7 @@ export default function BuildEmbed({ raw, gameId, noteLocked, onPickBuild, onEdi
       {build ? (
         <BuildSheet key={buildId} gameId={gameId} data={data} note={note} totals={totals}
           canPlay={canPlay} canDefine={false} onChange={onChange} notesApi={noteLocked ? undefined : notesApi}
-          emptyAction={openEditor && <Button size="xs" variant="link" onClick={openEditor}>Edit build</Button>} />
+          emptyAction={openEditor && <Button size="xs" variant="secondary" onClick={openEditor}>Edit build</Button>} />
       ) : (
         <Skeleton height="120px" startColor="var(--color-bg-subtle)" endColor="var(--color-border-subtle)" />
       )}

@@ -172,6 +172,52 @@ test('without the data note, what came from it is marked missing', () => {
   assert.doesNotMatch(md, /Int \+8|Calm/);
 });
 
+// The sample with its first skill turned into a slot.
+const slotted = (patch = {}) => {
+  const d = data();
+  Object.assign(d.sections[2].nodes[0], { slot: true, ...patch });
+  return d;
+};
+
+test('a skill slot is validated; definitions beside the data are not kept', () => {
+  const ok = check(slotted({ name: '' }));
+  assert.equal(ok.ok, true, ok.message);
+  assert.deepEqual(ok.value.data, slotted({ name: '' }));
+  assert.equal('skills' in check({ ...slotted(), skills: [{ name: 'Secret Move', max: 2, mods: [] }] }).value.data, false);
+  assert.equal('slot' in check(slotted({ slot: false })).value.data.sections[2].nodes[0], false);
+  for (const bad of [slotted({ slot: 'yes' }), slotted({ max: 1, mods: [] }), slotted({ name: null }), slotted({ slot: false, name: '' })]) {
+    assert.equal(check(bad).ok, false, JSON.stringify(bad.sections[2].nodes[0]));
+  }
+});
+
+test('shared markdown shows the picked skill of a slot, from the note only', () => {
+  const md = (d) => buildToMarkdown({ name: 'x', data: d }, notes());
+  const picked = md(slotted());
+  assert.match(picked, /^\| Focus \| 2 \/ 3 \| Int \+1 \| \u2013 \| Calm \\\| clear\. \|$/m);
+  assert.doesNotMatch(picked, /Unused Skill/);
+  assert.match(md(slotted({ name: '' })), /^\| Empty slot \| 0 \/ \u2013 \| \u2013 \| \u2013 \|  \|$/m);
+  // A row that still carries its own definition gets nothing from it.
+  const old = { ...slotted({ name: 'Secret Move' }), skills: [{ name: 'Secret Move', max: 2, mods: [] }] };
+  assert.match(md(old), /^\| Secret Move \(missing\) \| 2 \/ \? \|/m);
+});
+
+test('the grid\u2019s row count is optional and bounded by its slots', () => {
+  const sized = (rows) => { const d = data(); d.sections[1].rows = rows; return d; };
+  const ok = check(sized(6));
+  assert.equal(ok.value.data.sections[1].rows, 6, ok.message);
+  assert.equal('rows' in check(data()).value.data.sections[1], false);
+  for (const rows of [0, 51, 1.5, 'x']) assert.equal(check(sized(rows)).ok, false, String(rows));
+  const low = sized(1);
+  low.sections[1].slots[0].row = 1;
+  assert.equal(check(low).ok, false);
+});
+
+test('a skill\u2019s fill can be a colour, an element or none', () => {
+  const filled = (fill) => { const d = data(); d.sections[2].nodes[0].fill = fill; return check(d); };
+  for (const fill of ['ice', 'blue', 'none']) assert.equal(filled(fill).value.data.sections[2].nodes[0].fill, fill);
+  assert.equal(filled('url(x)').ok, false);
+});
+
 test('old and broken rows do not throw', () => {
   for (const d of [null, {}, { sections: [null, { type: 'skills' }] }, { version: 2, sections: [{ type: 'equipment', noteId: 9 }] },
     { version: 1, stats: [{ id: 's1', name: 'Int', base: 1 }], slots: [{ id: 'sl1', name: 'Head' }] }]) {

@@ -3,13 +3,14 @@
 // kept byte-identical at frontend/src/utils/buildShared.mjs and
 // backend/src/buildShared.js (a test compares them), so it imports nothing.
 //
-//   data = { version: 3, noteId, sections: [section] }   in display order
+//   data = { version: 3, noteId, sections: [section] }   sections in display order
 //   section = { id, type, title, width: 'full' | 'half' } plus, by type:
 //     attributes  stats: [{ id, name, base, suffix }]
-//     equipment   columns, slots: [{ id, type, col, row, item }], oldNoteId?
-//     skills      pointCap, nodes: [{ id, name, x, y, rank, max, mods, fill? }],
+//     equipment   columns, rows? (absent = as many as needed), slots: [{ id, type, col, row, item }], oldNoteId?
+//     skills      pointCap, nodes: [{ id, name, x, y, rank, max, mods, fill?, slot? }],
 //                 links: [{ id, from, to, kind: 'arrow' | 'line' }],
 //                 style?: 'spheres' (absent = cards), linkKind? for new links
+//   fill: one of NODE_FILLS, or 'none' over the note's default; absent = that default
 //   mods = [{ stat, value, unit }]   matched to attribute stats by name
 //
 // noteId is the build data note, a note of the same game that lists attributes,
@@ -18,17 +19,22 @@
 //   stat.base === null             the value comes from the note
 //   stat.base a number             set on this build (overrides the note's)
 //   node.max === node.mods === null  the skill is defined by the note
+// A node with `slot: true` is a skill slot: `name` is the skill picked for it from
+// the note's "# Skills", or '' when empty (and then without ranks), and max ===
+// mods === null. Position, links, fill and ranks are the slot's own.
 // An arrow link means `to` requires `from`; a line only connects.
 // oldNoteId: rows of an earlier shape chose a note per equipment section. One
 // that differs from noteId is kept, so its items can still be traced.
 
 export const SECTION_TYPES = ['attributes', 'equipment', 'skills'];
 export const DEFAULT_COLUMNS = 6;
+export const MAX_ROWS = 50;
 export const MAX_LINKS = 400; // per skill tree
 // The optional fill of a skill node: a map pin colour or an element.
 export const COLOR_FILLS = ['blue', 'red', 'green', 'yellow', 'purple', 'orange'];
 export const ELEMENT_FILLS = ['fire', 'water', 'ice', 'lightning', 'earth', 'wind', 'nature', 'poison', 'light', 'dark'];
 export const NODE_FILLS = [...COLOR_FILLS, ...ELEMENT_FILLS];
+export const NO_FILL = 'none';
 
 export const emptyBuildData = () => ({ version: 3, noteId: null, sections: [] });
 
@@ -53,12 +59,14 @@ const objects = (v) => (Array.isArray(v) ? v.filter(isObject) : []);
 const num = (v, fallback = 0) => (Number.isFinite(v) ? v : fallback);
 
 function normalizeNodes(list) {
-  return objects(list).map(({ requires, fill, ...n }) => {
-    const fromNote = n.max === null;
+  return objects(list).map(({ requires, fill, slot, ...n }) => {
+    const fromNote = slot === true || n.max === null;
+    const picked = typeof n.name === 'string' ? n.name : '';
     return {
-      ...n, x: num(n.x), y: num(n.y), rank: num(n.rank),
+      ...n, x: num(n.x), y: num(n.y), rank: slot === true && !picked ? 0 : num(n.rank),
+      ...(slot === true ? { slot, name: picked } : {}),
       max: fromNote ? null : num(n.max, 1), mods: fromNote ? null : objects(n.mods),
-      ...(NODE_FILLS.includes(fill) ? { fill } : {}),
+      ...(NODE_FILLS.includes(fill) || fill === NO_FILL ? { fill } : {}),
     };
   });
 }
@@ -90,8 +98,12 @@ function normalizeSection(s, noteId) {
   }
   if (s.type === 'equipment') {
     const old = noteNumber(s.noteId) ?? noteNumber(s.oldNoteId);
+    const slots = objects(s.slots);
+    // A set number of rows never hides a slot.
+    const rows = Number.isInteger(s.rows) && s.rows > 0
+      ? Math.min(MAX_ROWS, slots.reduce((max, x) => Math.max(max, num(x.row) + 1), s.rows)) : 0;
     return {
-      ...base, columns: s.columns || DEFAULT_COLUMNS, slots: objects(s.slots),
+      ...base, columns: s.columns || DEFAULT_COLUMNS, ...(rows ? { rows } : {}), slots,
       ...(old && old !== noteId ? { oldNoteId: old } : {}),
     };
   }
@@ -189,8 +201,9 @@ export function parseModifiers(text) {
 //     ![](/uploads/…/band.png)        an image is its icon
 //
 //   # Skills
-//   - Frost Bolt (max 5): Cold damage +5%
-//     Indented lines describe the skill. Without "(max N)" it has one rank.
+//   - Frost Bolt (max 5, Ice): Cold damage +5%
+//     Indented lines describe the skill. Without "max N" it has one rank. A fill
+//     name in the brackets is its colour.
 //
 // Headings before and between those three are slot types, so a note with only
 // "## Ring" headings is a list of items.
@@ -199,7 +212,9 @@ export function parseModifiers(text) {
 const IMAGE = /!\[[^\[\]]*\]\(\s*<?((?=[^)\s<>\[])[^()\s<>\[]*(?:\([^()\s\[]*\)[^()\s<>\[]*)*)>?(?:\s+"[^"]*")?\s*\)/g;
 const ICON_URL = /^(?:https?:\/\/|\/uploads\/)/i;
 const PARTS = ['attributes', 'items', 'skills'];
-const MAX_RANK = /\s*\(\s*max\s+(\d{1,3})\s*\)$/i;
+// The bracket after a skill's name: "(max 5)", "(max 5, Ice)" or "(Ice)".
+const SKILL_TAG = / ?\(([^()]{0,60})\)$/;
+const MAX_RANK = /^max\s+(\d{1,3})$/i;
 const ATTRIBUTE_VALUE = new RegExp(String.raw`^([+\-−])?\s*${NUMBER}\s*(%|[A-Za-z]{1,8})?$`);
 
 const plainText = (s) => s
@@ -218,6 +233,23 @@ function headingText(s) {
   return end < text.length && (end === 0 || /\s/.test(text[end - 1])) ? text.slice(0, end).trimEnd() : text;
 }
 
+// Any other bracket, as in "Guard (Passive)", is part of the name.
+function skillTag(name) {
+  const tag = SKILL_TAG.exec(name);
+  const parts = tag ? tag[1].split(',').map((p) => p.trim()).filter(Boolean) : [];
+  const max = parts.map((p) => MAX_RANK.exec(p)).find(Boolean)?.[1];
+  const others = parts.filter((p) => !MAX_RANK.test(p));
+  const fill = others.map((p) => p.toLowerCase()).find((p) => NODE_FILLS.includes(p));
+  if (!max && !(fill && parts.length === 1)) return { name, max: 1 };
+  const unknown = others.find((p) => !NODE_FILLS.includes(p.toLowerCase()));
+  return {
+    name: name.slice(0, tag.index).trim(),
+    max: Math.min(99, Math.max(1, Number(max ?? 1))),
+    ...(fill ? { fill } : {}),
+    ...(unknown ? { unknownFill: clip(unknown, 40) } : {}),
+  };
+}
+
 // "12%" → { base: 12, suffix: '%' }; base null when there is no number to read.
 function attributeValue(text) {
   const t = text.replace(/\s+/g, ' ').trim();
@@ -230,10 +262,14 @@ function attributeValue(text) {
  * What a note lists, each a Map by nameKey (the first of a name wins):
  *   attributes  { name, base, suffix }
  *   types       slot types: { name, items: [{ name, mods, effects, notes, icon }], byName }
- *   skills      { name, max, mods, effects, notes }
+ *   skills      { name, max, mods, effects, notes, fill?, unknownFill? }
  * Code blocks and frontmatter are skipped.
+ *
+ * `seen` is told where things are, by line, for editing (see noteSkills.mjs):
+ * { heading, line } for each "#" heading, { skill, start, end } for each skill
+ * entry, duplicates too.
  */
-export function parseBuildNote(markdown) {
+export function parseBuildNote(markdown, seen) {
   const attributes = new Map();
   const types = new Map();
   const skills = new Map();
@@ -242,6 +278,8 @@ export function parseBuildNote(markdown) {
   let type = null;
   let entry = null; // the item or skill that indented lines belong to
   let fence = null;
+  let first = 0; // the entry's lines
+  let last = 0;
   let start = 0;
   if (lines[0]?.trim() === '---') {
     const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
@@ -260,6 +298,7 @@ export function parseBuildNote(markdown) {
       if (part === 'skills') {
         const { icon, ...skill } = entry;
         add(skills, key, skill);
+        seen?.({ skill, start: first, end: last });
       } else if (!type.byName.has(key)) {
         type.byName.set(key, entry);
         type.items.push(entry);
@@ -268,7 +307,8 @@ export function parseBuildNote(markdown) {
     entry = null;
   };
 
-  for (const line of lines.slice(start)) {
+  for (let at = start; at < lines.length; at += 1) {
+    const line = lines[at];
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = null;
@@ -282,6 +322,7 @@ export function parseBuildNote(markdown) {
       const level = heading[1].length;
       const name = clip(plainText(headingText(heading[2])), 40).trim(); // as long as a slot type can be
       if (level === 1) {
+        seen?.({ heading: nameKey(name), line: at });
         part = PARTS.includes(nameKey(name)) ? nameKey(name) : 'items';
         type = null;
         if (PARTS.includes(nameKey(name))) continue;
@@ -298,6 +339,7 @@ export function parseBuildNote(markdown) {
       close();
       if (part === 'items' && !type) continue;
       entry = { name: '', mods: [], effects: [], notes: [], icon: '' };
+      first = last = at;
       const text = plainText(takeIcon(bullet[1].replace(/^\[[ xX]\]\s+/, '')));
       const colon = text.indexOf(':');
       let name = (colon < 0 ? text : text.slice(0, colon)).trim();
@@ -309,9 +351,9 @@ export function parseBuildNote(markdown) {
         continue;
       }
       if (part === 'skills') {
-        const max = MAX_RANK.exec(name);
-        if (max) name = name.slice(0, max.index).trim();
-        entry.max = Math.min(99, Math.max(1, Number(max?.[1] ?? 1)));
+        const { name: bare, ...tag } = skillTag(name);
+        name = bare;
+        Object.assign(entry, tag);
       }
       entry.name = clip(name, part === 'skills' ? 60 : 120).trim();
       const { mods, rest: effects } = parseModifiers(rest);
@@ -326,6 +368,7 @@ export function parseBuildNote(markdown) {
     else if (/^(?: {2,}|\t)/.test(line)) {
       const note = takeIcon(line.replace(/^(?: {2,4}|\t)/, '')).trimEnd();
       if (note.trim()) entry.notes.push(note);
+      last = at;
     } else close();
   }
   close();
@@ -373,11 +416,21 @@ export function resolveSlot(noteId, slot, note) {
   return { status, item: status === 'ok' ? found : null, items };
 }
 
-/** A skill node: { status: 'manual' | 'note' | why it can't be read, max, mods, effects, notes }. */
+export const skillName = (node) => node.name || 'Empty slot';
+
+/**
+ * A skill node: { status, max, mods, effects, notes }. status is 'manual' (defined
+ * on the build), 'note', 'empty' (a slot with nothing picked) or why it can't be
+ * read. A slot's skill is only ever the note's.
+ */
 export function resolveNode(noteId, node, note) {
   if (node.max !== null) return { status: 'manual', max: node.max, mods: node.mods, effects: [], notes: '' };
+  if (node.slot && !node.name) return { status: 'empty', max: null, mods: [], effects: [], notes: '' };
   const skill = noteId ? note?.catalog?.skills.get(nameKey(node.name)) : undefined;
-  if (skill) return { status: 'note', max: skill.max, mods: skill.mods, effects: skill.effects, notes: skill.notes };
+  if (skill) {
+    const { max, mods, effects, notes, fill, unknownFill } = skill;
+    return { status: 'note', max, mods, effects, notes, fill, unknownFill };
+  }
   return { status: unread(noteId, note) ?? 'entry-missing', max: null, mods: [], effects: [], notes: '' };
 }
 
@@ -455,12 +508,14 @@ export function computeStats(data, note) {
   }
   for (const section of sectionsOfType(data, 'skills')) {
     for (const node of section.nodes) {
-      const { status, mods } = resolveNode(noteId, node, note);
+      const { status, max, mods } = resolveNode(noteId, node, note);
       check(status);
-      if (!node.rank) continue;
+      // A slot keeps its ranks when the skill is swapped; only those the skill has count.
+      const ranks = node.slot ? Math.min(node.rank, max ?? 0) : node.rank;
+      if (!ranks) continue;
       mods.forEach((mod, i) => add(mod, {
-        kind: 'skill', key: `${section.id}:${node.id}:${i}`, label: `${node.name} ×${node.rank}`, detail: section.title,
-      }, node.rank));
+        kind: 'skill', key: `${section.id}:${node.id}:${i}`, label: `${node.name} ×${ranks}`, detail: section.title,
+      }, ranks));
     }
   }
 

@@ -7,6 +7,8 @@ import {
   normalizeData, parseBuildNote, parseModifiers, parseValue, removeLink, removeNode, removeSection, removeStat,
   COLOR_FILLS, ELEMENT_FILLS, NODE_FILLS, renameNode, resolveNode, resolveSlot, resolveStat, saveNode, seedBuildNote, setColumns, setNodeFill,
   setNote, setSlotType, slotTypes, spentPoints, unmetRequirements, updateLink, updateSection, updateStat,
+  addSkillSlot, noteListsAs, setSlot, setSlotSkill, skillChoices, NO_FILL, nodeFill,
+  firstFreeCell, setRows, slotKind,
 } from '../src/utils/buildCalc.mjs';
 import { PIN_COLORS } from '../src/utils/mapCategories.mjs';
 
@@ -433,4 +435,223 @@ test('sphere links join the centres; an arrow stops at the sphere', () => {
   assert.deepEqual(orbEnds(a, b, false), { x1: 70, y1: 22, x2: 270, y2: 22 });
   assert.deepEqual(orbEnds(a, b, true), { x1: 70, y1: 22, x2: 270 - (ORB.size / 2 + 6), y2: 22 });
   assert.deepEqual(orbEnds(a, a, true), { x1: 70, y1: 22, x2: 70, y2: 22 });
+});
+
+// ── Skill slots ──────────────────────────────────────────────────────────────
+const slotNote = () => ({ status: 'ok', catalog: parseBuildNote('# Attributes\n- Int: 10\n# Skills\n- Frost (max 5): Int +2\n  Cold.\n- Spark: Int +100\n') });
+const slotBuild = () => ({
+  version: 3,
+  noteId: 9,
+  sections: [
+    { id: 'a', type: 'attributes', title: '', width: 'full', stats: [{ id: 's1', name: 'Int', base: null, suffix: '' }] },
+    { id: 'k', type: 'skills', title: 'Tree', width: 'full', pointCap: 0,
+      nodes: [{ id: 'n1', name: 'Nova', x: 20, y: 20, rank: 3, max: 4, mods: [mod('Int', 1)], fill: 'ice' }, { id: 'n2', name: 'Frost', x: 200, y: 20, rank: 0, max: null, mods: null }],
+      links: [{ id: 'l1', from: 'n1', to: 'n2', kind: 'arrow' }] },
+  ],
+});
+const nodeOf = (d, id) => d.sections[1].nodes.find((n) => n.id === id);
+const intOf = (d, note = slotNote()) => computeStats(d, note).stats.get('int').total;
+
+test('a new slot is empty, counts nothing and cannot gain ranks', () => {
+  const d = addSkillSlot(slotBuild(), 'k');
+  const slot = d.sections[1].nodes.at(-1);
+  assert.deepEqual([slot.slot, slot.name, slot.max, slot.mods, slot.rank], [true, '', null, null, 0]);
+  assert.equal(resolveNode(9, slot, slotNote()).status, 'empty');
+  assert.equal(addRank(d, 'k', slot.id, 1, null), d);
+  assert.equal(computeStats(d, slotNote()).missing, 0);
+  assert.equal(intOf(d), 13);
+  assert.deepEqual(normalizeData(JSON.parse(JSON.stringify(d))), d);
+});
+
+test('only the data note\u2019s skills can be picked', () => {
+  assert.deepEqual(skillChoices(slotNote()).map((s) => s.name), ['Frost', 'Spark']);
+  assert.deepEqual([skillChoices(undefined), skillChoices({ status: 'loading' })], [[], []]);
+  // A skill defined on the build doesn't stand in for one the note lacks.
+  const d = setSlotSkill(addSkillSlot(slotBuild(), 'k'), 'k', 'n3', 'Nova');
+  assert.equal(resolveNode(9, nodeOf(d, 'n3'), slotNote()).status, 'entry-missing');
+  assert.equal(computeStats(d, slotNote()).missing, 1);
+  assert.equal(intOf(d), 13, 'only the fixed Nova counts');
+});
+
+test('a skill becomes a slot holding the note\u2019s skill of that name, or nothing', () => {
+  const start = slotBuild();
+  const [nova, frost] = start.sections[1].nodes;
+  assert.equal(noteListsAs(slotNote().catalog, nova), false);
+  assert.equal(noteListsAs(undefined, nova), false);
+  assert.equal(noteListsAs(slotNote().catalog, frost), false, 'no definition of its own to lose');
+  assert.equal(noteListsAs(parseBuildNote('# Skills\n- nova (max 4): Int +1'), nova), true);
+  // Not listed: the definition, the name and the ranks go; links and fill stay.
+  const empty = setSlot(start, 'k', 'n1', true, slotNote().catalog);
+  const slot = nodeOf(empty, 'n1');
+  assert.deepEqual([slot.slot, slot.name, slot.max, slot.mods, slot.rank, slot.fill], [true, '', null, null, 0, 'ice']);
+  assert.equal(empty.sections[1].links, start.sections[1].links);
+  assert.equal('skills' in empty, false);
+  assert.equal(setSlot(empty, 'k', 'n1', false), empty, 'an empty slot has no skill to become');
+  // Listed: the name stays and the note's definition applies.
+  const listed = setSlot(start, 'k', 'n1', true, parseBuildNote('# Skills\n- Nova (max 2): Int +7'));
+  assert.equal(nodeOf(listed, 'n1').name, 'Nova');
+  // A skill that was the note's already keeps its name, even while the note can't be read.
+  assert.equal(nodeOf(setSlot(start, 'k', 'n2', true), 'n2').name, 'Frost');
+});
+
+test('picking sets one rank; the last \u201c\u2212\u201d empties the slot, keeping links and fill', () => {
+  const d = setSlot(slotBuild(), 'k', 'n1', true, slotNote().catalog); // empty
+  const frost = setSlotSkill(d, 'k', 'n1', 'Frost');
+  assert.deepEqual([nodeOf(frost, 'n1').name, nodeOf(frost, 'n1').rank, intOf(frost)], ['Frost', 1, 12]);
+  const two = addRank(frost, 'k', 'n1', 1, 5);
+  assert.equal(intOf(two), 14);
+  const one = addRank(two, 'k', 'n1', -1, 5);
+  assert.deepEqual([nodeOf(one, 'n1').name, nodeOf(one, 'n1').rank], ['Frost', 1]);
+  const empty = addRank(one, 'k', 'n1', -1, 5);
+  assert.deepEqual([nodeOf(empty, 'n1').name, nodeOf(empty, 'n1').rank, nodeOf(empty, 'n1').fill, intOf(empty)], ['', 0, 'ice', 10]);
+  assert.equal(empty.sections[1].links, d.sections[1].links);
+  assert.equal(addRank(empty, 'k', 'n1', -1, null), empty);
+  assert.equal(setSlotSkill(d, 'k', 'n2', 'Spark'), d, 'a fixed node is not a slot');
+  // An earlier build could hold a skill at no ranks: one "\u2212" empties it, "+" raises it.
+  const held = setSlot(slotBuild(), 'k', 'n2', true);
+  assert.equal(nodeOf(held, 'n2').rank, 0);
+  assert.equal(nodeOf(addRank(held, 'k', 'n2', -1, 5), 'n2').name, '');
+  assert.deepEqual([nodeOf(addRank(held, 'k', 'n2', 1, 5), 'n2').name, nodeOf(addRank(held, 'k', 'n2', 1, 5), 'n2').rank], ['Frost', 1]);
+  // A skill the note no longer has can still be cleared.
+  const gone = setSlotSkill(d, 'k', 'n1', 'Gone');
+  assert.equal(nodeOf(addRank(gone, 'k', 'n1', -1, null), 'n1').name, '');
+  // Ranks an empty slot kept from before are dropped on load.
+  const kept = structuredClone(d);
+  nodeOf(kept, 'n1').rank = 3;
+  assert.equal(nodeOf(normalizeData(kept), 'n1').rank, 0);
+  // A fixed skill at no ranks is left alone by "\u2212".
+  assert.equal(addRank(slotBuild(), 'k', 'n2', -1, 5).sections[1].nodes[1].name, 'Frost');
+});
+
+test('a slot turns back into the skill it holds', () => {
+  const slot = setSlotSkill(setSlot(slotBuild(), 'k', 'n2', true), 'k', 'n2', 'Spark');
+  const fixed = setSlot(slot, 'k', 'n2', false);
+  assert.deepEqual([nodeOf(fixed, 'n2').name, nodeOf(fixed, 'n2').max, 'slot' in nodeOf(fixed, 'n2')], ['Spark', null, false]);
+});
+
+test('rows that kept definitions beside the slots load without them', () => {
+  const old = { ...setSlotSkill(setSlot(slotBuild(), 'k', 'n2', true), 'k', 'n2', 'Gone'), skills: [{ name: 'Gone', max: 2, mods: [] }] };
+  const d = normalizeData(JSON.parse(JSON.stringify(old)));
+  assert.equal('skills' in d, false);
+  assert.equal(nodeOf(d, 'n2').name, 'Gone');
+  assert.equal(resolveNode(9, nodeOf(d, 'n2'), slotNote()).status, 'entry-missing');
+  assert.doesNotThrow(() => [null, 'x', [null]].forEach((skills) => computeStats(normalizeData({ ...old, skills }), slotNote())));
+});
+
+test('slots do not count as the skill being in the tree; a new data note lists their picks', () => {
+  let d = setSlotSkill(addSkillSlot(slotBuild(), 'k'), 'k', 'n3', 'Spark');
+  assert.equal(addNoteSkills(d, 'k', ['Spark']).sections[1].nodes.length, 4);
+  const seed = seedBuildNote(d);
+  assert.match(seed, /^- Nova \(max 4, Ice\): Int \+1$/m);
+  assert.match(seed, /^- Spark$/m);
+  const linked = linkToNote(d, parseBuildNote(seed));
+  assert.deepEqual([nodeOf(linked, 'n1').max, nodeOf(linked, 'n1').mods], [null, null]);
+  assert.deepEqual(skillChoices({ status: 'ok', catalog: parseBuildNote(seed) }).map((s) => s.name), ['Nova', 'Frost', 'Spark']);
+});
+
+// ── Grid size and slot icons ─────────────────────────────────────────────────
+const gear = (...types) => {
+  let d = addSection(emptyBuildData(), 'equipment');
+  d = setColumns(d, 'sec1', 3);
+  for (const type of types) d = addSlot(d, 'sec1', { type });
+  return d;
+};
+const grid = (d) => d.sections[0];
+const reading = (d) => [...grid(d).slots].sort((a, b) => a.row - b.row || a.col - b.col).map((s) => `${s.type}@${s.col},${s.row}`);
+const LIST = ['Weapon 1', 'Weapon 2 / Shield', 'Headgear', 'Armor', 'Gloves', 'Boots'];
+
+test('one column by six rows lists the slots in their reading order', () => {
+  const d = setColumns(gear(...LIST), 'sec1', 1);
+  assert.equal(grid(d).columns, 1);
+  assert.deepEqual(reading(d), LIST.map((t, i) => `${t}@0,${i}`));
+  const six = setRows(d, 'sec1', 6);
+  assert.equal(grid(six).rows, 6);
+  assert.equal(grid(six).slots, grid(d).slots, 'nothing had to move');
+  assert.equal(firstFreeCell(grid(six)), null);
+  assert.equal(addSlot(six, 'sec1', { type: 'Ring' }), six, 'a full grid takes no more');
+  assert.equal(moveSlot(six, 'sec1', 'sl1', 0, 6), six, 'outside the rows');
+  assert.deepEqual(normalizeData(JSON.parse(JSON.stringify(six))), six);
+});
+
+test('shrinking moves slots or changes nothing, and never drops one', () => {
+  const d = gear(...LIST); // 3 columns, 2 rows
+  assert.equal(setRows(d, 'sec1', 1), d, 'six slots need two rows of three');
+  const one = setColumns(setRows(d, 'sec1', 2), 'sec1', 2);
+  assert.deepEqual([grid(one).columns, grid(one).rows, grid(one).slots.length], [2, 3, 6], 'the set rows grow');
+  let gaps = addSlot(setColumns(gear(), 'sec1', 1), 'sec1', { type: 'A', col: 0, row: 0 });
+  gaps = addSlot(addSlot(gaps, 'sec1', { type: 'B', col: 0, row: 2 }), 'sec1', { type: 'C', col: 0, row: 4 });
+  assert.deepEqual(reading(setRows(gaps, 'sec1', 3)), ['A@0,0', 'B@0,1', 'C@0,2']);
+  assert.deepEqual(reading(setRows(gaps, 'sec1', 5)), reading(gaps), 'gaps stay while everything fits');
+  const auto = setRows(setRows(d, 'sec1', 4), 'sec1', 0);
+  assert.equal('rows' in grid(auto), false);
+  let many = gear();
+  for (let i = 0; i < 60; i += 1) many = addSlot(many, 'sec1', { type: `S${i}` });
+  assert.equal(setColumns(many, 'sec1', 1), many, 'sixty slots cannot be one column of fifty rows');
+});
+
+test('a row count that would hide a slot is raised on load', () => {
+  const raw = { version: 3, sections: [{ id: 'e', type: 'equipment', columns: 1, rows: 1, slots: [{ id: 'sl1', type: 'A', col: 0, row: 3, item: '' }] }] };
+  assert.equal(normalizeData(raw).sections[0].rows, 4);
+  assert.equal('rows' in normalizeData({ ...raw, sections: [{ ...raw.sections[0], rows: 'x' }] }).sections[0], false);
+});
+
+test('slot types get their icon from their text', () => {
+  const kinds = {
+    weapon: ['Weapon 1', 'weapon2', 'Main hand', 'Great Sword', 'Bow'],
+    shield: ['Weapon 2 / Shield', 'Off-hand', 'Buckler'],
+    armor: ['Armor', 'Body armour', 'Chest'], headgear: ['Headgear', 'Helm', 'Hat'], gloves: ['Gloves', 'Hands'],
+    boots: ['Boots', 'Feet'], ring: ['Ring', 'Rings 2'], amulet: ['Amulet', 'Necklace'],
+    generic: ['Trinket', 'String', 'Forearm guard', '', undefined],
+  };
+  for (const [kind, types] of Object.entries(kinds)) for (const type of types) assert.equal(slotKind(type), kind, String(type));
+});
+
+// ── Colours from the data note ───────────────────────────────────────────────
+test('a note skill can name its colour; other brackets stay in the name', () => {
+  const { skills } = parseBuildNote(['# Skills',
+    '- Frost Bolt (max 5, Ice): Cold +5%', '- Ember (FIRE)', '- Tide (water, max 2)', '- Odd (max 3, Icy): Int +1',
+    '- Guard (Passive): Int +1', '- Mix (max 2, blue, loud)', '- Plain (max 2)', '- Two Words (max 2, )'].join('\n'));
+  const read = (name) => { const s = skills.get(name.toLowerCase()); return s && [s.name, s.max, s.fill, s.unknownFill]; };
+  assert.deepEqual(read('Frost Bolt'), ['Frost Bolt', 5, 'ice', undefined]);
+  assert.deepEqual(read('Ember'), ['Ember', 1, 'fire', undefined]);
+  assert.deepEqual(read('Tide'), ['Tide', 2, 'water', undefined]);
+  assert.deepEqual(read('Odd'), ['Odd', 3, undefined, 'Icy']);
+  assert.deepEqual(read('Guard (Passive)'), ['Guard (Passive)', 1, undefined, undefined]);
+  assert.deepEqual(read('Mix'), ['Mix', 2, 'blue', 'loud']);
+  assert.deepEqual(read('Two Words'), ['Two Words', 2, undefined, undefined]);
+  assert.equal('fill' in skills.get('plain'), false);
+});
+
+test('a node\u2019s own fill wins over the note\u2019s, can be none, and clears back to it', () => {
+  const note = { status: 'ok', catalog: parseBuildNote('# Skills\n- Frost (max 5, Ice): Int +2') };
+  let d = slotBuild();
+  const painted = (data) => nodeFill(nodeOf(data, 'n2'), resolveNode(9, nodeOf(data, 'n2'), note));
+  assert.equal(painted(d), 'ice');
+  d = setNodeFill(d, 'k', 'n2', 'fire');
+  assert.equal(painted(d), 'fire');
+  d = setNodeFill(d, 'k', 'n2', NO_FILL);
+  assert.equal(painted(d), '');
+  assert.equal(nodeOf(normalizeData(d), 'n2').fill, NO_FILL, 'kept through saving');
+  d = setNodeFill(d, 'k', 'n2', '');
+  assert.deepEqual([painted(d), 'fill' in nodeOf(d, 'n2')], ['ice', false]);
+  // An empty slot has no skill to take a colour from; a pick brings it.
+  const slot = addSkillSlot(d, 'k');
+  const fresh = slot.sections[1].nodes.at(-1);
+  assert.equal(nodeFill(fresh, resolveNode(9, fresh, note)), '');
+  const picked = setSlotSkill(slot, 'k', fresh.id, 'Frost').sections[1].nodes.at(-1);
+  assert.equal(nodeFill(picked, resolveNode(9, picked, note)), 'ice');
+});
+
+test('a new data note carries the build\u2019s colours and then governs them', () => {
+  const d = setNodeFill(setNodeFill(slotBuild(), 'k', 'n2', 'fire'), 'k', 'n1', 'dark');
+  const seed = seedBuildNote(d);
+  assert.match(seed, /^- Nova \(max 4, Dark\): Int \+1$/m);
+  assert.match(seed, /^- Frost \(Fire\)$/m);
+  const linked = linkToNote(d, parseBuildNote(seed));
+  assert.deepEqual(['fill' in nodeOf(linked, 'n1'), 'fill' in nodeOf(linked, 'n2'), nodeOf(linked, 'n1').max], [false, false, null]);
+  assert.equal(parseBuildNote(seed).skills.get('nova').fill, 'dark');
+  // A slot's colour stays the slot's.
+  const slot = setSlot(d, 'k', 'n2', true);
+  assert.match(seedBuildNote(slot), /^- Frost$/m);
+  assert.equal(nodeOf(linkToNote(slot, parseBuildNote(seedBuildNote(slot))), 'n2').fill, 'fire');
 });

@@ -25,18 +25,8 @@ test('default filters are recognised in any order', () => {
   assert.equal(isDefaultFilters(KEYS), false);
 });
 
-test('mostly on: chips name the hidden categories and count only hidden games', () => {
-  const games = [game(1, 'backlog'), game(2, 'backlog', 'playing'), game(3, 'dropped'), game(4, null)];
-  const shown = [games[1], games[3]];
-  assert.deepEqual(filterChips({ keys: KEYS, active: DEFAULT_FILTERS, games, shown }), {
-    mode: 'hidden',
-    chips: [{ key: 'backlog', count: 1 }, { key: 'dropped', count: 1 }],
-  });
-});
-
-test('mostly off: chips name what is shown', () => {
-  assert.deepEqual(filterChips({ keys: KEYS, active: ['pend', 'playing'], games: [], shown: [] }), {
-    mode: 'only',
-    chips: ['playing', 'pend'],
-  });
+test('chips name what is shown, in menu order, however many filters are on', () => {
+  assert.deepEqual(filterChips({ keys: KEYS, active: DEFAULT_FILTERS }),
+    ['playing', 'wishlist', 'favorite', 'completed', 'pend', 'other']);
+  assert.deepEqual(filterChips({ keys: KEYS, active: ['pend', 'playing'] }), ['playing', 'pend']);
 });

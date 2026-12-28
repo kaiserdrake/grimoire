@@ -4,8 +4,8 @@
 // the totals are in buildShared.js.
 
 import {
-  MAX_LINKS, MISSING, NODE_FILLS, SECTION_TYPES, computeStats, emptyBuildData, formatModifier, formatNumber, formatSigned, nameKey,
-  normalizeData, resolveNode, resolveSlot, resolveStat, spentPoints,
+  MAX_LINKS, MISSING, NODE_FILLS, NO_FILL, SECTION_TYPES, computeStats, emptyBuildData, formatModifier, formatNumber, formatSigned, nameKey,
+  normalizeData, resolveNode, resolveSlot, resolveStat, skillName, spentPoints,
 } from './buildShared.js';
 
 export { emptyBuildData, normalizeData, parseBuildNote } from './buildShared.js';
@@ -101,10 +101,12 @@ const attributes = (s) => ({
 
 function equipment(s) {
   const columns = integer(s.columns, 'Columns', 1, LIMITS.columns);
+  // Optional: without it the grid has as many rows as its slots need.
+  const rows = s.rows == null ? null : integer(s.rows, 'Rows', 1, LIMITS.rows);
   const cells = new Set();
   const slots = entries(s.slots, 'slot', LIMITS.slots, (x, id) => {
     const col = integer(x.col, 'Slot column', 0, columns - 1);
-    const row = integer(x.row, 'Slot row', 0, LIMITS.rows - 1);
+    const row = integer(x.row, 'Slot row', 0, (rows ?? LIMITS.rows) - 1);
     if (cells.has(`${col},${row}`)) fail('Two slots share a cell.');
     cells.add(`${col},${row}`);
     return {
@@ -116,7 +118,7 @@ function equipment(s) {
     };
   });
   // See normalizeData: the note an earlier shape chose for this section.
-  return { columns, slots, ...(s.oldNoteId == null ? {} : { oldNoteId: integer(s.oldNoteId, 'Old note', 1, MAX_ID) }) };
+  return { columns, ...(rows ? { rows } : {}), slots, ...(s.oldNoteId == null ? {} : { oldNoteId: integer(s.oldNoteId, 'Old note', 1, MAX_ID) }) };
 }
 
 const modifiers = (v) => list(v, 'modifiers per skill', LIMITS.mods).map((m) => {
@@ -130,22 +132,27 @@ const modifiers = (v) => list(v, 'modifiers per skill', LIMITS.mods).map((m) => 
 
 function skills(s) {
   const nodes = entries(s.nodes, 'skill', LIMITS.nodes, (x, id) => {
+    // A slot names the skill picked for it, if any, and defines nothing itself.
+    if (x.slot != null && typeof x.slot !== 'boolean') fail('A skill slot is true or false.');
+    const slot = x.slot === true;
+    if (slot && (x.max !== null || x.mods !== null)) fail('A skill slot has no maximum rank or modifiers of its own.');
     // max and mods are null together when the build data note defines the skill.
     const fromNote = x.max === null;
     if (fromNote && x.mods !== null) fail('A skill from the note has no modifiers of its own.');
     const max = fromNote ? null : integer(x.max, 'Maximum rank', 1, LIMITS.maxRank);
     // Optional, and only one of the named colours: it ends up in a style.
     const fill = x.fill == null || x.fill === '' ? null : x.fill;
-    if (fill !== null && !NODE_FILLS.includes(fill)) fail('Unknown skill colour.');
+    if (fill !== null && fill !== NO_FILL && !NODE_FILLS.includes(fill)) fail('Unknown skill colour.');
     return {
       id,
-      name: text(x.name, 'Skill name', LIMITS.nodeName, { required: true }),
+      name: text(x.name, 'Skill name', LIMITS.nodeName, { required: !slot }),
       x: integer(x.x, 'Skill position', 0, LIMITS.position),
       y: integer(x.y, 'Skill position', 0, LIMITS.position),
       rank: integer(x.rank, 'Rank', 0, max ?? LIMITS.maxRank),
       max,
       mods: fromNote ? null : modifiers(x.mods),
       ...(fill ? { fill } : {}),
+      ...(slot ? { slot } : {}),
     };
   });
   const ids = new Set(nodes.map((n) => n.id));
@@ -298,14 +305,16 @@ function equipmentTable(section, noteId, note) {
   return rows.length ? table(['Slot', 'Item', 'Modifiers', 'Notes'], ['---', '---', '---', '---'], rows) : [];
 }
 
+// A slot is written as the skill picked for it; what else could be picked is not.
 function skillTable(section, noteId, note) {
   if (!section.nodes.length) return [];
-  const name = new Map(section.nodes.map((n) => [n.id, plain(n.name)]));
+  const name = new Map(section.nodes.map((n) => [n.id, plain(skillName(n))]));
   const rows = section.nodes.map((n) => {
     const skill = resolveNode(noteId, n, note);
     const requires = section.links.filter((l) => l.kind === 'arrow' && l.to === n.id).map((l) => name.get(l.from));
     return [
-      `${plain(n.name)}${MISSING.includes(skill.status) ? ' (missing)' : ''}`, `${n.rank} / ${skill.max ?? '?'}`,
+      `${name.get(n.id)}${MISSING.includes(skill.status) ? ' (missing)' : ''}`,
+      `${n.rank} / ${skill.max ?? (skill.status === 'empty' ? '–' : '?')}`,
       modList(skill.mods, skill.effects), requires.join(', ') || '–', plain(skill.notes),
     ];
   });
@@ -325,7 +334,8 @@ export function buildToMarkdown({ name, subtitle, data }, notes = new Map()) {
   const out = [`**${plain(name)}**${subtitle ? ` · ${plain(subtitle)}` : ''}`];
   for (const section of current.sections) {
     const lines = section.type === 'attributes' ? attributeTable(section, totals, noteId, note)
-      : section.type === 'equipment' ? equipmentTable(section, noteId, note) : skillTable(section, noteId, note);
+      : section.type === 'equipment' ? equipmentTable(section, noteId, note)
+        : skillTable(section, noteId, note);
     if (lines.length) out.push('', `*${plain(section.title) || 'Untitled'}*`, '', ...lines);
   }
   return out.join('\n');
