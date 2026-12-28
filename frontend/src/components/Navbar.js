@@ -13,7 +13,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import LoginModal from './LoginModal';
 import { SettingsModal, UserManagementModal } from '@/components/LazyModals';
 import GamepadSprites from './GamepadSprites';
-import { setNavSlot } from '@/utils/navSlot';
 
 // Lightweight inline MD5 for Gravatar email hashing
 const md5 = (str) => {
@@ -159,7 +158,6 @@ export default function Navbar() {
 
           {/* Right side */}
           <HStack spacing={2}>
-            <span ref={setNavSlot} className="navbar-slot" />
             {user ? (
               <Menu placement="bottom-end" gutter={6}>
                 <MenuButton

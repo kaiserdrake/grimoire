@@ -2411,8 +2411,6 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 }
 
 /* ── Recent / bulletin / contents panel (opened from the navbar) ───────────── */
-.navbar-slot { display: inline-flex; }
-.navbar-slot:empty { display: none; }
 
 /* Phones: main navigation along the bottom. Full-height views subtract
    --bottom-nav-h; the body padding covers pages that scroll. */
@@ -2458,6 +2456,34 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 .bottom-nav-btn.focus[aria-current='page'] { color: var(--color-gold); background: var(--color-gold-subtle); }
 .bottom-nav-btn:disabled { opacity: 0.45; cursor: default; }
 .bottom-nav-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -3px; }
+
+/* The drawer's pull tab */
+.recent-drawer-pull {
+  position: fixed;
+  top: 20%;
+  right: 0;
+  z-index: var(--z-drawer);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  width: 16px;
+  height: 80px;
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-left: none;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  cursor: pointer;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+.recent-drawer-pull:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.recent-drawer-pull:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+@media (pointer: coarse) { .recent-drawer-pull { width: 28px; } }
 
 /* Panel sections */
 .recent-drawer-tabs {
@@ -3464,3 +3490,5 @@ button.build-swatch:not(.none) { border: 2px solid var(--node-edge); }
   .notes-toolbar-btn { min-width: 32px; height: 32px; }
   .notes-toolbar-list-item { min-height: 40px; }
 }
+.build-format-colors { list-style: none; margin-bottom: 0.5rem; font-size: 0.75rem; }
+.build-format-colors .build-swatch { cursor: default; width: 14px; height: 14px; }

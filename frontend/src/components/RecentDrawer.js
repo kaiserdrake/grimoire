@@ -1,10 +1,9 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { Drawer, DrawerOverlay, DrawerContent, DrawerHeader, DrawerCloseButton, IconButton, Tooltip } from '@chakra-ui/react';
-import { FiBook, FiBookOpen, FiClock, FiAlignLeft, FiTarget } from 'react-icons/fi';
+import { Drawer, DrawerOverlay, DrawerContent, DrawerHeader, DrawerCloseButton } from '@chakra-ui/react';
+import { FiBook, FiTarget } from 'react-icons/fi';
 import EmptyState from '@/components/EmptyState';
 import dynamic from 'next/dynamic';
 import HoldToDelete from './HoldToDelete';
@@ -14,7 +13,6 @@ import { useAuth } from '@/context/AuthContext';
 import { useFocus } from '@/context/FocusContext';
 import useBulletinReader from './useBulletinReader';
 import { useIsMobile } from './useIsMobile';
-import { useNavSlot } from '@/utils/navSlot';
 import { api } from '@/utils/api';
 
 const BulletinReader = dynamic(() => import('./BulletinReader'));
@@ -35,7 +33,6 @@ export default function RecentDrawer({ isOpen, onToggle, activeTab: tab, onTabCh
   // Phones close the panel before jumping to a heading: it covers the text, and
   // the editor can't take the caret while the panel holds focus.
   const isMobile = useIsMobile();
-  const slot = useNavSlot();
   const jumpTo = useRef(null);
   const [jumping, setJumping] = useState(false);
   useEffect(() => { if (isOpen) setJumping(false); }, [isOpen]);
@@ -70,20 +67,15 @@ export default function RecentDrawer({ isOpen, onToggle, activeTab: tab, onTabCh
     } catch {}
   };
 
-  const [panelName, PanelIcon] = activeTab === 'contents' ? ['Contents', FiAlignLeft]
-    : activeTab === 'bulletin' ? ['Bulletin', FiBookOpen]
-    : ['Recent', FiClock];
+  const panelName = activeTab === 'contents' ? 'Contents' : activeTab === 'bulletin' ? 'Bulletin' : 'Recent';
 
   return (
     <>
-      {slot && createPortal(
-        <Tooltip label={panelName} hasArrow placement="bottom" openDelay={300}>
-          <IconButton size="sm" variant="ghost" borderRadius="full" aria-label={`${panelName} panel`}
-            aria-haspopup="dialog" aria-expanded={!!isOpen} icon={<PanelIcon size={16} />} onClick={onToggle}
-            color="var(--color-text-secondary)" />
-        </Tooltip>,
-        slot
-      )}
+      {/* Pull tab on the right edge, labelled with the open panel */}
+      <button type="button" className="recent-drawer-pull" aria-label={`${panelName} panel`}
+        aria-haspopup="dialog" aria-expanded={!!isOpen} onClick={onToggle}>
+        <span>{panelName}</span>
+      </button>
 
       <Drawer isOpen={!!isOpen} onClose={onToggle} placement="right"
         returnFocusOnClose={!jumping} onCloseComplete={runJump}>

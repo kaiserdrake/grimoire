@@ -4,6 +4,14 @@
 
 import { COLOR_FILLS, ELEMENT_FILLS, NOTE_LIMITS as L } from './buildShared.mjs';
 
+// What each colour looks like. The values are the --color-pin-* and --build-fill-* variables.
+export const COLOR_LOOKS = { blue: 'blue', red: 'red', green: 'green', yellow: 'amber', purple: 'violet', orange: 'orange' };
+export const ELEMENT_LOOKS = {
+  fire: 'red-orange', water: 'deep blue', ice: 'pale cyan', lightning: 'bright yellow', earth: 'brown',
+  wind: 'teal', nature: 'leaf green', poison: 'magenta', light: 'cream', dark: 'deep violet',
+};
+const looks = (list, names) => list.map((n) => `- ${n}: ${names[n]}`).join('\n');
+
 export const NOTE_EXAMPLE = `# Attributes
 - Might: 10
 - Focus: 12
@@ -48,6 +56,13 @@ LAYOUT
 - "- Name: value", for example "- Might: 10" or "- Crit %: 5%".
 - The value is one number, optionally followed by "%" or a unit of up to ${L.suffix} letters. Give a percentage attribute its "%".
 - Names are up to ${L.statName} characters, have no "," or ";" and do not end in a digit or ".".
+- List every attribute that any item or skill modifies, or that modifier is not counted.
+- Use the game's own names, such as "Strength", "STR" or "Vigour", spelled the same everywhere. The names here are examples only.
+- A stat with both flat and "%" modifiers needs two entries, one for each. For a game with a "Defense" stat:
+  - Defense: 0
+  - Defense %: 0%
+- A stat with only "%" modifiers needs only the "%" entry, for example "- Crit %: 0%".
+- The value is the character's base value before items and skills. Use 0 when you don't know it.
 
 # Items
 - Each equipment slot type is a "## " heading such as "## Weapon" or "## Ring" (up to ${L.slotType} characters), with its items below it. Items above the first "## " heading are ignored.
@@ -58,11 +73,18 @@ LAYOUT
 # Skills
 - "- Skill name (max N, Colour): modifiers". Names are up to ${L.skillName} characters.
 - "max N" is the number of ranks, 1 to ${L.maxRank}. Without it the skill has 1 rank.
-- The colour is optional and must be one of: ${[...COLOR_FILLS, ...ELEMENT_FILLS].join(', ')}.
+- The colour is optional and must be one of the names under COLOURS.
 - Put nothing else in that bracket. Any other bracket, such as "(Passive)", is read as part of the name.
 - Modifiers are per rank.
 - Indented lines describe the skill.
 - "## " headings such as "## Flame" group the skills below them (up to ${L.slotType} characters). A group only organizes the list: skill names must be unique across all groups. Skills above the first "## " heading have no group.
+
+COLOURS
+Element names, each with the colour it shows:
+${looks(ELEMENT_FILLS, ELEMENT_LOOKS)}
+Plain colours, for skills without an element:
+${looks(COLOR_FILLS, COLOR_LOOKS)}
+If the game has an element that is not listed (for example time, space or holy), pick one name from these two lists for it, use it for every skill of that element, and name the real element in the skill's description.
 
 MODIFIERS
 - "Name +5" or "Name -2", several separated by a comma and a space: "Might +4, Crit % +2".

@@ -117,8 +117,9 @@ export function diffPaste(content, pasted) {
   if (blank.length) warnings.push(`No number to read for: ${some(blank)}.`);
   const stats = new Map([...note.attributes, ...paste.attributes].map((a) => [nameKey(a.name), a]));
   const unmatched = new Map([...paste.items, ...paste.skills].flatMap((e) => e.mods)
-    .filter((m) => !matchStat(stats, m)).map((m) => [nameKey(m.stat), m.stat]));
-  if (unmatched.size) warnings.push(`No attribute named ${some([...unmatched.values()])}: those modifiers won’t be counted.`);
+    .filter((m) => !matchStat(stats, m))
+    .map((m) => (m.unit === '%' && !m.stat.endsWith('%') ? `${m.stat} %` : m.stat)).map((n) => [nameKey(n), n]));
+  if (unmatched.size) warnings.push(`No attribute named ${some([...unmatched.values()])}: those modifiers won’t be counted until “# Attributes” lists them.`);
 
   return { rows, warnings };
 }

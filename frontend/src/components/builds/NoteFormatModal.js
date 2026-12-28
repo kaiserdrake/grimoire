@@ -10,7 +10,8 @@ import {
 } from '@chakra-ui/react';
 import { FiCheck, FiCopy } from 'react-icons/fi';
 import { copyText } from '@/utils/clipboard';
-import { noteFormatPrompt } from '@/utils/noteFormat.mjs';
+import { fillName, fillStyle } from '@/components/builds/FillPicker';
+import { COLOR_LOOKS, ELEMENT_LOOKS, noteFormatPrompt } from '@/utils/noteFormat.mjs';
 
 export default function NoteFormatModal({ onClose, finalFocusRef }) {
   const [copied, setCopied] = useState(null); // null | 'ok' | 'failed'
@@ -34,6 +35,16 @@ export default function NoteFormatModal({ onClose, finalFocusRef }) {
             one written for your game, or follow it yourself. Paste the answer into Library → Paste import, or into a new
             note that you then choose as the build’s data note.
           </p>
+          <p className="build-muted">Skill colours, written as in “(max 3, fire)”:</p>
+          {[ELEMENT_LOOKS, COLOR_LOOKS].map((list) => (
+            <ul key={Object.keys(list)[0]} className="build-swatches build-format-colors">
+              {Object.keys(list).map((fill) => (
+                <li key={fill} className="build-row" style={fillStyle(fill)}>
+                  <span className="build-swatch" aria-hidden="true" />{fillName(fill)}
+                </li>
+              ))}
+            </ul>
+          ))}
           <pre className="build-format-text" tabIndex={0} aria-label="Format instructions">{text}</pre>
         </ModalBody>
         <ModalFooter gap={2}>

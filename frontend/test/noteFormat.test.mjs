@@ -43,7 +43,7 @@ test('the copied text holds the instructions, every colour and limit, and the ex
   assert.match(text, /which game and which class/);
   assert.match(text, /in one code block/);
   assert.match(text, /only some entries/);
-  assert.ok(text.includes([...COLOR_FILLS, ...ELEMENT_FILLS].join(', ')));
+  for (const fill of [...COLOR_FILLS, ...ELEMENT_FILLS]) assert.match(text, new RegExp(`^- ${fill}: \\S`, 'm'), fill);
   const { attributeValue, value, ...quoted } = NOTE_LIMITS;
   for (const [key, limit] of Object.entries(quoted)) assert.match(text, new RegExp(`\\b${limit}\\b`), key);
   assert.ok(text.includes(value.toLocaleString('en-US')));
