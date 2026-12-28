@@ -8,7 +8,7 @@ import {
   COLOR_FILLS, ELEMENT_FILLS, NODE_FILLS, renameNode, resolveNode, resolveSlot, resolveStat, saveNode, seedBuildNote, setColumns, setNodeFill,
   setNote, setSlotType, slotTypes, spentPoints, unmetRequirements, updateLink, updateSection, updateStat,
   addSkillSlot, noteListsAs, setSlot, setSlotSkill, skillChoices, NO_FILL, nodeFill,
-  firstFreeCell, setRows, slotKind,
+  firstFreeCell, setRows, slotKind, itemUses, renameItemPicks, dragSpot, placeNode,
 } from '../src/utils/buildCalc.mjs';
 import { PIN_COLORS } from '../src/utils/mapCategories.mjs';
 
@@ -654,4 +654,48 @@ test('a new data note carries the build\u2019s colours and then governs them', (
   const slot = setSlot(d, 'k', 'n2', true);
   assert.match(seedBuildNote(slot), /^- Frost$/m);
   assert.equal(nodeOf(linkToNote(slot, parseBuildNote(seedBuildNote(slot))), 'n2').fill, 'fire');
+});
+
+test('a renamed item is carried into the slots of its type only', () => {
+  const data = normalizeData({ sections: [{ id: 'e', type: 'equipment', slots: [
+    { id: '1', type: 'Ring', col: 0, row: 0, item: 'Band' }, { id: '2', type: 'ring', col: 1, row: 0, item: 'band' },
+    { id: '3', type: 'Weapon', col: 2, row: 0, item: 'Band' },
+  ] }] });
+  assert.deepEqual(itemUses(data, 'Ring', 'Band'), [{ title: 'Equipment', slots: 2 }]);
+  const next = renameItemPicks(data, 'Ring', 'Band', 'Signet');
+  assert.deepEqual(next.sections[0].slots.map((s) => s.item), ['Signet', 'Signet', 'Band']);
+  assert.equal(renameItemPicks(data, 'Ring', 'Gone', 'x'), data);
+  assert.deepEqual(itemUses(data, 'Amulet', 'Band'), []);
+});
+
+const treeAt = (...spots) => normalizeData({ sections: [{ id: 'k', type: 'skills', links: [],
+  nodes: spots.map(([x, y], i) => ({ id: `n${i + 1}`, name: `S${i + 1}`, x, y, rank: 0, max: 1, mods: [] })) }] });
+const spots = (data) => data.sections[0].nodes.map((n) => [n.x, n.y]);
+
+test('a node placed right or below moves alone, on the grid', () => {
+  const data = treeAt([20, 20], [203, 25]);
+  const out = placeNode(data, 'k', 'n1', 604, 396);
+  assert.deepEqual([spots(out.data), out.shift], [[[600, 400], [203, 25]], { x: 0, y: 0 }]);
+  assert.equal(placeNode(data, 'k', 'n1', 22, 18).data, data);
+  assert.equal(placeNode(data, 'k', 'gone', 0, 0).data, data);
+});
+
+test('past the left or top edge the whole tree shifts, keeping its shape', () => {
+  const data = treeAt([20, 20], [203, 25], [20, 200]);
+  const left = placeNode(data, 'k', 'n1', -97, 20);
+  assert.deepEqual([spots(left.data), left.shift], [[[0, 20], [303, 25], [120, 200]], { x: 100, y: 0 }]);
+  const up = placeNode(data, 'k', 'n2', 200, -40);
+  assert.deepEqual([spots(up.data), up.shift], [[[20, 60], [200, 0], [20, 240]], { x: 0, y: 40 }]);
+  const both = placeNode(data, 'k', 'n3', -10, -10);
+  assert.deepEqual([spots(both.data), both.shift], [[[30, 30], [213, 35], [0, 0]], { x: 10, y: 10 }]);
+});
+
+test('no shift takes a node past the position limit', () => {
+  const data = treeAt([0, 0], [3987, 4000]);
+  assert.deepEqual(dragSpot(data.sections[0].nodes, 'n1', -500, -500), { x: -10, y: 0 });
+  const out = placeNode(data, 'k', 'n1', -500, -500);
+  assert.deepEqual(spots(out.data), [[0, 0], [3997, 4000]]);
+  assert.deepEqual(spots(placeNode(data, 'k', 'n1', 9999, 9999).data)[0], [4000, 4000]);
+  // Alone, a node can go anywhere within the limit, either way.
+  assert.deepEqual(placeNode(treeAt([50, 50]), 'k', 'n1', -9999, 0), { data: treeAt([0, 0]), shift: { x: 4000, y: 0 } });
 });

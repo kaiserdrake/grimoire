@@ -7,21 +7,27 @@
 //   onChange   (fn) => void, fn(data) returns the new data
 //   note       the cache entry of the build's data note
 //   notesApi   { open(noteId, ptId), created(ptId, file), ptId? () } for data notes
+//   noteSlot   where the data note's controls go (with canDefine)
+// The Build Library is hosted here: the sections and the note bar open it with
+// openLibrary(where to start, the element that gets the focus back).
 
 import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogOverlay,
   Button, IconButton, Tooltip,
 } from '@chakra-ui/react';
 import { FiAlertTriangle, FiArrowDown, FiArrowUp, FiColumns, FiGrid, FiList, FiShare2, FiSquare, FiTrash2 } from 'react-icons/fi';
 import BuildField, { anyText } from '@/components/builds/BuildField';
-import BuildNoteBar from '@/components/builds/BuildNoteBar';
+import BuildNoteBar, { giveFocusBack } from '@/components/builds/BuildNoteBar';
 import AttributesSection from '@/components/builds/AttributesSection';
 import EquipmentSection from '@/components/builds/EquipmentSection';
 import SkillTreeSection from '@/components/builds/SkillTreeSection';
 import {
   LIMITS, SECTION_LABELS, SECTION_TYPES, addSection, moveSection, removeSection, updateSection,
 } from '@/utils/buildCalc.mjs';
+
+const BuildLibrary = dynamic(() => import('@/components/builds/BuildLibrary'), { ssr: false });
 
 const BODIES = { attributes: AttributesSection, equipment: EquipmentSection, skills: SkillTreeSection };
 const ICONS = { attributes: FiList, equipment: FiGrid, skills: FiShare2 };
@@ -92,15 +98,24 @@ function ConfirmRemove({ section, onConfirm, onCancel }) {
 }
 
 export default function BuildSheet({
-  gameId, ptId, data, note, totals, canPlay, canDefine, onChange, notesApi, emptyAction,
+  gameId, ptId, data, note, totals, canPlay, canDefine, onChange, notesApi, emptyAction, noteSlot,
 }) {
   const [removing, setRemoving] = useState(null);
+  const [library, setLibrary] = useState(null); // where it starts, or null while closed
+  const libraryOpener = useRef(null);
   useEffect(() => { if (!canDefine) setRemoving(null); }, [canDefine]);
+  // A locked build writes nothing, the note included.
+  useEffect(() => { if (!canPlay) setLibrary(null); }, [canPlay]);
+  const openLibrary = (start, opener) => {
+    libraryOpener.current = opener ?? null;
+    setLibrary(start);
+  };
+  const { noteId } = data;
   return (
     <div className="build-sheet-wrap">
       {canDefine && (
-        <BuildNoteBar gameId={gameId} ptId={ptId} data={data} note={note} stats={totals.stats} onChange={onChange}
-          notesApi={notesApi} />
+        <BuildNoteBar gameId={gameId} ptId={ptId} data={data} note={note} onChange={onChange}
+          notesApi={notesApi} openLibrary={openLibrary} slot={noteSlot} />
       )}
       {note?.status === 'missing' && (
         <div className="build-warning build-sheet-note">
@@ -127,7 +142,7 @@ export default function BuildSheet({
               <SectionHeader section={section} index={i} count={data.sections.length} canDefine={canDefine}
                 onChange={onChange} onRemove={setRemoving} />
               <Body gameId={gameId} ptId={ptId} section={section} data={data} note={note} totals={totals}
-                canPlay={canPlay} canDefine={canDefine} onChange={onChange} notesApi={notesApi} />
+                canPlay={canPlay} canDefine={canDefine} onChange={onChange} notesApi={notesApi} openLibrary={openLibrary} />
             </section>
           );
         })}
@@ -147,6 +162,13 @@ export default function BuildSheet({
             );
           })}
         </div>
+      )}
+      {library && canPlay && noteId && (
+        <BuildLibrary gameId={gameId} noteId={noteId} data={data} stats={totals.stats} initial={library}
+          onChange={onChange} finalFocusRef={libraryOpener}
+          onClose={() => { setLibrary(null); giveFocusBack(libraryOpener); }}
+          onOpenNote={notesApi && note?.status === 'ok'
+            ? () => { setLibrary(null); notesApi.open(noteId, note.ptId); } : undefined} />
       )}
       {removing && canDefine && (
         <ConfirmRemove section={removing} onCancel={() => setRemoving(null)}

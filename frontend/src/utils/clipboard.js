@@ -18,11 +18,16 @@ export async function copyText(text) {
     ta.setAttribute('readonly', '');
     // Off-screen but selectable; 16px stops iOS from zooming in on focus.
     ta.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;font-size:16px;';
-    document.body.appendChild(ta);
+    // Inside the open dialog, if any: its focus trap takes the focus, and with it
+    // the selection, back from anything outside, and nothing would be copied.
+    const focused = document.activeElement;
+    (focused?.closest('[role="dialog"], [role="alertdialog"]') ?? document.body).appendChild(ta);
+    ta.focus({ preventScroll: true });
     ta.select();
     ta.setSelectionRange(0, text.length); // iOS ignores select() alone
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
+    const ok = document.activeElement === ta && document.execCommand('copy');
+    ta.remove();
+    focused?.focus?.({ preventScroll: true });
     return ok;
   } catch {
     return false;

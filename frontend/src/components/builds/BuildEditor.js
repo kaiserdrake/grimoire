@@ -4,13 +4,15 @@
 //   locked         read-only
 //   onToggleLock   shows the Lock/Unlock icon button
 //   sidebarToggle  optional leading sidebar toggle rendered in the topbar
+// The data note's controls (BuildNoteBar) are shown in the topbar too, in `noteSlot`.
 
+import { useState } from 'react';
 import { Button, Flex, HStack, IconButton, Spinner, Text, Tooltip, useToast } from '@chakra-ui/react';
 import { FiCopy, FiDownload, FiLock, FiSliders, FiUnlock } from 'react-icons/fi';
 import BuildSheet from '@/components/builds/BuildSheet';
 import BuildField, { anyText } from '@/components/builds/BuildField';
 import SaveState from '@/components/builds/SaveState';
-import { buildStore, useBuild } from '@/components/builds/useBuild';
+import { buildStore, useBuild, useMediaQuery } from '@/components/builds/useBuild';
 import { LIMITS } from '@/utils/buildCalc.mjs';
 import { formatBuildBlock } from '@/utils/embedBlocks.mjs';
 import { copyText } from '@/utils/clipboard';
@@ -29,6 +31,9 @@ export default function BuildEditor({ gameId, ptId, buildId, locked = false, onT
   const { entry, data, note, totals, onChange } = useBuild(gameId, buildId);
   const ready = entry.status === 'ok' && Boolean(entry.build);
   const build = ready ? entry.build : null;
+  const [noteSlot, setNoteSlot] = useState(null);
+  // A tooltip left open by a tap would cover the header's second line.
+  const touch = useMediaQuery('(pointer: coarse)');
 
   const copyEmbed = async () => {
     const ok = await copyText(formatBuildBlock(buildId));
@@ -50,19 +55,21 @@ export default function BuildEditor({ gameId, ptId, buildId, locked = false, onT
             </Text>
           )}
         </HStack>
+        <div ref={setNoteSlot} className="build-topbar-note" />
         {ready && (
           <HStack spacing={1} flexShrink={0}>
             <SaveState entry={entry} gameId={gameId} buildId={buildId} />
-            <Tooltip label="Copy note embed" hasArrow placement="bottom" openDelay={300}>
+            <Tooltip label="Copy note embed" hasArrow placement="bottom" openDelay={300} isDisabled={touch}>
               <IconButton size="xs" variant="ghost" icon={<FiCopy size={13} />}
                 aria-label="Copy embed" title="Copy note embed" onClick={copyEmbed} />
             </Tooltip>
-            <Tooltip label="Export JSON" hasArrow placement="bottom" openDelay={300}>
+            <Tooltip label="Export JSON" hasArrow placement="bottom" openDelay={300} isDisabled={touch}>
               <IconButton size="xs" variant="ghost" icon={<FiDownload size={13} />}
                 aria-label="Export JSON" title="Export JSON" onClick={() => downloadJson(build, data)} />
             </Tooltip>
             {onToggleLock && (
-              <Tooltip label={locked ? 'Unlock to edit' : 'Lock (read-only)'} hasArrow placement="bottom" openDelay={300}>
+              <Tooltip label={locked ? 'Unlock to edit' : 'Lock (read-only)'} hasArrow placement="bottom" openDelay={300}
+                isDisabled={touch}>
                 <IconButton size="xs" variant="ghost" aria-pressed={locked}
                   icon={locked ? <FiLock size={13} /> : <FiUnlock size={13} />}
                   aria-label={locked ? 'Unlock build' : 'Lock build'}
@@ -104,7 +111,7 @@ export default function BuildEditor({ gameId, ptId, buildId, locked = false, onT
             )}
             <div className="build-card">
               <BuildSheet gameId={gameId} ptId={ptId} data={data} note={note} totals={totals}
-                canPlay={!locked} canDefine={!locked} onChange={onChange} notesApi={notesApi} />
+                canPlay={!locked} canDefine={!locked} onChange={onChange} notesApi={notesApi} noteSlot={noteSlot} />
             </div>
           </div>
         )}

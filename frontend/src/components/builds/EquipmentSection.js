@@ -8,12 +8,15 @@
 // A slot shows an icon for its type, then the equipped item. Columns with no slot
 // in them only show while slots can be placed; one column spans the section.
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { IconButton, Input, Select, Tooltip } from '@chakra-ui/react';
-import { FiAlertTriangle, FiCheck, FiExternalLink, FiList, FiMove, FiPlus, FiX } from 'react-icons/fi';
+import { Button, IconButton, Input, Select, Tooltip } from '@chakra-ui/react';
+import {
+  FiAlertTriangle, FiCheck, FiChevronDown, FiEdit2, FiExternalLink, FiList, FiMove, FiPlus, FiX,
+} from 'react-icons/fi';
 import HoldToDelete from '@/components/HoldToDelete';
 import BuildField from '@/components/builds/BuildField';
+import CatalogPicker from '@/components/builds/CatalogPicker';
 import ModList from '@/components/builds/ModList';
 import SlotIcon from '@/components/builds/SlotIcon';
 import { problemText } from '@/components/builds/problemText';
@@ -22,14 +25,18 @@ import { useAuth } from '@/context/AuthContext';
 import useGridDrag from '@/components/builds/useGridDrag';
 import { useApiBase } from '@/components/builds/useBuild';
 import {
-  LIMITS, MISSING, addSlot, equipItem, firstFreeCell, formatModifier, gridRows, moveSlot, nameKey, removeSlot, resolveSlot,
+  LIMITS, MISSING, addSlot, equipItem, firstFreeCell, gridRows, moveSlot, nameKey, removeSlot, resolveSlot,
   setColumns, setRows, setSlotType, slotAt, slotTypes,
 } from '@/utils/buildCalc.mjs';
+import { chipStats, recentKey } from '@/utils/catalogSearch.mjs';
 
 function ItemIcon({ item, apiBase }) {
   if (!item?.icon) return null;
   const src = item.icon.startsWith('/') ? `${apiBase}${item.icon}` : item.icon;
-  return <img className="note-icon build-item-icon" src={src} alt="" draggable={false} referrerPolicy="no-referrer" />;
+  return (
+    <img className="note-icon build-item-icon" src={src} alt="" loading="lazy" draggable={false}
+      referrerPolicy="no-referrer" />
+  );
 }
 
 const CUSTOM = '\u0000custom'; // no slot type can be this
@@ -64,24 +71,64 @@ function TypeSelect({ value, types, input, onPick, autoFocus }) {
   );
 }
 
-// The items listed for the slot's type. A missing one stays chosen until changed.
-function ItemSelect({ slot, items, status, onPick }) {
+// The equipped item, and the picker of those listed for the slot's type. A missing
+// one stays chosen until changed.
+function ItemChooser({
+  slot, items, status, stats, filterStats, apiBase, recent, onPick, onLibrary,
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef(null);
   const found = items?.find((i) => nameKey(i.name) === nameKey(slot.item));
-  const label = (item) => [item.name, item.mods.map(formatModifier).join(', ')].filter(Boolean).join(' · ');
+  const name = found?.name ?? slot.item;
+  const close = (focus) => {
+    setOpen(false);
+    if (focus) requestAnimationFrame(() => button.current?.focus({ preventScroll: true }));
+  };
   return (
-    <Select size="xs" className="build-field" aria-label={`Item in ${slot.type}`}
-      value={found?.name ?? slot.item} onChange={(e) => onPick(e.target.value)}>
-      <option value="">— empty —</option>
-      {slot.item && !found && (
-        <option value={slot.item}>{slot.item}{MISSING.includes(status) ? ' (missing)' : ''}</option>
+    <>
+      <Button ref={button} size="sm" variant="secondary" className="build-item-trigger"
+        aria-haspopup="dialog" aria-expanded={open} aria-label={`Item in ${slot.type}: ${name || 'empty'}`}
+        rightIcon={<FiChevronDown size={13} aria-hidden="true" />} onClick={() => setOpen((v) => !v)}>
+        <span className="build-catalog-clip">
+          {name ? `${name}${MISSING.includes(status) ? ' (missing)' : ''}` : 'Choose item…'}
+        </span>
+      </Button>
+      {open && (
+        <CatalogPicker label={`Item in ${slot.type}`} noun={`${slot.type} items`} entries={items ?? []}
+          anchor={() => button.current} opener={() => button.current} stats={stats} filterStats={filterStats}
+          current={slot.item} recent={recent} icon={(item) => <ItemIcon item={item} apiBase={apiBase} />}
+          onPick={(picked) => { onPick(picked); close(true); }}
+          onClear={() => { onPick(''); close(true); }} onClose={close}
+          edit={onLibrary && {
+            label: 'Edit in Library…', icon: <FiEdit2 size={12} />, popup: 'dialog',
+            run: () => { setOpen(false); onLibrary({ select: slot.item }, button.current); },
+          }}
+          create={onLibrary && {
+            label: (query) => `+ Create “${query}” in Library`,
+            run: (query) => { setOpen(false); onLibrary({ name: query }, button.current); },
+          }}>
+          <p className="build-slot-help">
+            {status === 'loading' ? 'Loading the build data note…' : `There are no “${slot.type}” items to pick.`}
+          </p>
+          {slot.item && (
+            <button type="button" className="build-catalog-action" onClick={() => { onPick(''); close(true); }}>
+              <FiX size={13} aria-hidden="true" />Clear slot
+            </button>
+          )}
+        </CatalogPicker>
       )}
-      {(items ?? []).map((item) => <option key={item.name} value={item.name}>{label(item)}</option>)}
-    </Select>
+    </>
   );
 }
 
-function SlotPanel({ section, slot, noteId, note, totals, canPlay, canDefine, moving, onMove, onChange, notesApi }) {
+function SlotPanel({
+  gameId, section, slot, noteId, note, totals, canPlay, canDefine, moving, onMove, onChange, notesApi, openLibrary,
+}) {
+  const apiBase = useApiBase();
   const { status, item, items } = resolveSlot(noteId, slot, note);
+  // The Library at the items of this slot's type.
+  const onLibrary = canPlay && note?.status === 'ok'
+    ? (start, opener) => openLibrary({ kind: 'items', group: slot.type, ...start }, opener) : undefined;
   const setType = (type) => onChange((d) => setSlotType(d, section.id, slot.id, type.trim()));
   return (
     <div className="build-slot-panel">
@@ -107,14 +154,23 @@ function SlotPanel({ section, slot, noteId, note, totals, canPlay, canDefine, mo
         </div>
       )}
       {canPlay && (slot.item || items?.length > 0) && (
-        <ItemSelect slot={slot} items={items} status={status}
-          onPick={(name) => onChange((d) => equipItem(d, section.id, slot.id, name))} />
+        <ItemChooser slot={slot} items={items} status={status} stats={totals.stats}
+          filterStats={chipStats(totals.stats, note?.catalog?.attributes)} apiBase={apiBase}
+          recent={noteId ? recentKey(gameId, noteId, `item:${nameKey(slot.type)}`) : null}
+          onPick={(name) => onChange((d) => equipItem(d, section.id, slot.id, name))}
+          onLibrary={onLibrary} />
       )}
       {!slot.item && !noteId && <div className="build-muted">Choose a build data note to equip items.</div>}
       {!slot.item && note?.status === 'ok' && !items && (
         <div className="build-muted">The build data note has no “{slot.type}” heading.</div>
       )}
       {items?.length === 0 && <div className="build-muted">No items listed under “{slot.type}” yet.</div>}
+      {onLibrary && !items?.length && (
+        <Button size="xs" variant="ghost" alignSelf="flex-start" leftIcon={<FiPlus size={12} />} aria-haspopup="dialog"
+          onClick={(e) => onLibrary({ name: '' }, e.currentTarget)}>
+          Add an item in Library
+        </Button>
+      )}
       {item ? (
         <div className="build-item-detail">
           <div className="build-item-name">{item.name}</div>
@@ -181,7 +237,7 @@ function OldNoteHint({ gameId, noteId, notesApi }) {
 }
 
 export default function EquipmentSection({
-  gameId, section, data, note, totals, canPlay, canDefine, onChange, notesApi,
+  gameId, section, data, note, totals, canPlay, canDefine, onChange, notesApi, openLibrary,
 }) {
   const { noteId } = data;
   const apiBase = useApiBase();
@@ -368,9 +424,9 @@ export default function EquipmentSection({
           onAdd={(type) => add(type, adding)} onCancel={() => setAdding(null)} />
       )}
       {selected && (
-        <SlotPanel key={selected.id} section={section} slot={selected} noteId={noteId} note={note} totals={totals}
+        <SlotPanel key={selected.id} gameId={gameId} section={section} slot={selected} noteId={noteId} note={note} totals={totals}
           canPlay={canPlay} canDefine={canDefine} moving={moving} onMove={() => setMoving((v) => !v)}
-          onChange={onChange} notesApi={notesApi} />
+          onChange={onChange} notesApi={notesApi} openLibrary={openLibrary} />
       )}
     </div>
   );

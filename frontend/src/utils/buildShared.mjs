@@ -35,6 +35,12 @@ export const COLOR_FILLS = ['blue', 'red', 'green', 'yellow', 'purple', 'orange'
 export const ELEMENT_FILLS = ['fire', 'water', 'ice', 'lightning', 'earth', 'wind', 'nature', 'poison', 'light', 'dark'];
 export const NODE_FILLS = [...COLOR_FILLS, ...ELEMENT_FILLS];
 export const NO_FILL = 'none';
+// How much of a build data note is read: lengths in characters. The note's help
+// text (noteFormat.mjs) quotes these.
+export const NOTE_LIMITS = {
+  slotType: 40, statName: 60, attributeValue: 40, suffix: 8, itemName: 120, skillName: 60, maxRank: 99,
+  modifier: 120, modifierName: 60, unit: 4, value: 1e9,
+};
 
 export const emptyBuildData = () => ({ version: 3, noteId: null, sections: [] });
 
@@ -159,12 +165,9 @@ export const formatModifier = (m) => `${m.stat} ${formatSigned(m.value)}${m.unit
 
 const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)`;
 // "Int +5", "Crit % +2", "Cold damage +10%", "Armor 5"
-const NAME_FIRST = new RegExp(String.raw`^(.*?[^\s+\-−\d.,])(?:\s*(\+)|\s+([\-−])|\s+)\s*${NUMBER}\s*(%|[A-Za-z]{1,4})?$`);
+const NAME_FIRST = new RegExp(String.raw`^(.*?[^\s+\-−\d.,])(?:\s*(\+)|\s+([\-−])|\s+)\s*${NUMBER}\s*(%|[A-Za-z]{1,${NOTE_LIMITS.unit}})?$`);
 // "+5 Int", "+10% Cold damage"
 const VALUE_FIRST = new RegExp(String.raw`^([+\-−])?\s*${NUMBER}\s*(%)?\s+(\D.*)$`);
-
-// Longer than any "name +value unit". It also bounds what the two patterns above can cost.
-const MAX_MODIFIER = 120;
 
 /**
  * "Int +5, Crit % +2" → { mods: [{stat, value, unit}], rest: [] }. Anything that
@@ -176,14 +179,15 @@ export function parseModifiers(text) {
   for (const part of String(text ?? '').split(/,(?!\d{3}(?!\d))|;/)) {
     const piece = part.replace(/\s+/g, ' ').trim();
     if (!piece) continue;
-    if (piece.length > MAX_MODIFIER) { rest.push(piece); continue; }
+    // Longer than any "name +value unit"; this also bounds what the two patterns cost.
+    if (piece.length > NOTE_LIMITS.modifier) { rest.push(piece); continue; }
     let stat; let sign; let digits; let unit;
     let m = NAME_FIRST.exec(piece);
     if (m) [, stat, , sign, digits, unit] = m;
     else if ((m = VALUE_FIRST.exec(piece))) [, sign, digits, unit, stat] = m;
     const value = m ? Number(digits.replace(/,/g, '')) * (sign === '-' || sign === '−' ? -1 : 1) : NaN;
     const name = stat?.replace(/:$/, '').trim();
-    if (name && name.length <= 60 && Math.abs(value) <= 1e9) mods.push({ stat: name, value, unit: unit || '' });
+    if (name && name.length <= NOTE_LIMITS.modifierName && Math.abs(value) <= NOTE_LIMITS.value) mods.push({ stat: name, value, unit: unit || '' });
     else rest.push(piece);
   }
   return { mods, rest };
@@ -201,6 +205,7 @@ export function parseModifiers(text) {
 //     ![](/uploads/…/band.png)        an image is its icon
 //
 //   # Skills
+//   ## Frost                          optional groups, only to organize the list
 //   - Frost Bolt (max 5, Ice): Cold damage +5%
 //     Indented lines describe the skill. Without "max N" it has one rank. A fill
 //     name in the brackets is its colour.
@@ -209,13 +214,13 @@ export function parseModifiers(text) {
 // "## Ring" headings is a list of items.
 
 // The URL may hold one level of brackets: "a_(1).png".
-const IMAGE = /!\[[^\[\]]*\]\(\s*<?((?=[^)\s<>\[])[^()\s<>\[]*(?:\([^()\s\[]*\)[^()\s<>\[]*)*)>?(?:\s+"[^"]*")?\s*\)/g;
-const ICON_URL = /^(?:https?:\/\/|\/uploads\/)/i;
+export const IMAGE = /!\[[^\[\]]*\]\(\s*<?((?=[^)\s<>\[])[^()\s<>\[]*(?:\([^()\s\[]*\)[^()\s<>\[]*)*)>?(?:\s+"[^"]*")?\s*\)/g;
+export const ICON_URL = /^(?:https?:\/\/|\/uploads\/)/i;
 const PARTS = ['attributes', 'items', 'skills'];
 // The bracket after a skill's name: "(max 5)", "(max 5, Ice)" or "(Ice)".
 const SKILL_TAG = / ?\(([^()]{0,60})\)$/;
 const MAX_RANK = /^max\s+(\d{1,3})$/i;
-const ATTRIBUTE_VALUE = new RegExp(String.raw`^([+\-−])?\s*${NUMBER}\s*(%|[A-Za-z]{1,8})?$`);
+const ATTRIBUTE_VALUE = new RegExp(String.raw`^([+\-−])?\s*${NUMBER}\s*(%|[A-Za-z]{1,${NOTE_LIMITS.suffix}})?$`);
 
 const plainText = (s) => s
   .replace(/:(?:icon|btn)\[[^\[\]]*\]/g, '')
@@ -244,7 +249,7 @@ function skillTag(name) {
   const unknown = others.find((p) => !NODE_FILLS.includes(p.toLowerCase()));
   return {
     name: name.slice(0, tag.index).trim(),
-    max: Math.min(99, Math.max(1, Number(max ?? 1))),
+    max: Math.min(NOTE_LIMITS.maxRank, Math.max(1, Number(max ?? 1))),
     ...(fill ? { fill } : {}),
     ...(unknown ? { unknownFill: clip(unknown, 40) } : {}),
   };
@@ -253,26 +258,32 @@ function skillTag(name) {
 // "12%" → { base: 12, suffix: '%' }; base null when there is no number to read.
 function attributeValue(text) {
   const t = text.replace(/\s+/g, ' ').trim();
-  const m = t.length <= 40 ? ATTRIBUTE_VALUE.exec(t) : null;
+  const m = t.length <= NOTE_LIMITS.attributeValue ? ATTRIBUTE_VALUE.exec(t) : null;
   const value = m ? Number(m[2].replace(/,/g, '')) * (m[1] === '-' || m[1] === '−' ? -1 : 1) : NaN;
-  return Math.abs(value) <= 1e9 ? { base: value, suffix: m[3] || '' } : { base: null, suffix: '' };
+  return Math.abs(value) <= NOTE_LIMITS.value ? { base: value, suffix: m[3] || '' } : { base: null, suffix: '' };
 }
 
 /**
  * What a note lists, each a Map by nameKey (the first of a name wins):
  *   attributes  { name, base, suffix }
  *   types       slot types: { name, items: [{ name, mods, effects, notes, icon }], byName }
- *   skills      { name, max, mods, effects, notes, fill?, unknownFill? }
+ *   skills      { name, max, mods, effects, notes, fill?, unknownFill?, group? }
+ *   groups      the "## " headings under "# Skills": name by nameKey. A skill's
+ *               `group` is spelled as the first of them; names stay unique across groups.
  * Code blocks and frontmatter are skipped.
  *
- * `seen` is told where things are, by line, for editing (see noteSkills.mjs):
- * { heading, line } for each "#" heading, { skill, start, end } for each skill
- * entry, duplicates too.
+ * `seen` is told where things are, by line, for editing (see noteCatalog.mjs):
+ * { heading, line } for each "#" heading, { group, line } for each "##" heading
+ * under "# Skills", { type, line } for each heading that is a slot type;
+ * { skill, start, end } and { item, type, start, end } for each entry, and
+ * { attribute, line }, duplicates too. Groups, types and attributes by nameKey.
  */
 export function parseBuildNote(markdown, seen) {
   const attributes = new Map();
   const types = new Map();
   const skills = new Map();
+  const groups = new Map();
+  let group = ''; // the "##" heading the skills being read are under
   const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
   let part = 'items';
   let type = null;
@@ -299,9 +310,12 @@ export function parseBuildNote(markdown, seen) {
         const { icon, ...skill } = entry;
         add(skills, key, skill);
         seen?.({ skill, start: first, end: last });
-      } else if (!type.byName.has(key)) {
-        type.byName.set(key, entry);
-        type.items.push(entry);
+      } else {
+        if (!type.byName.has(key)) {
+          type.byName.set(key, entry);
+          type.items.push(entry);
+        }
+        seen?.({ item: entry, type: nameKey(type.name), start: first, end: last });
       }
     }
     entry = null;
@@ -320,16 +334,22 @@ export function parseBuildNote(markdown, seen) {
     if (heading) {
       close();
       const level = heading[1].length;
-      const name = clip(plainText(headingText(heading[2])), 40).trim(); // as long as a slot type can be
+      const name = clip(plainText(headingText(heading[2])), NOTE_LIMITS.slotType).trim();
       if (level === 1) {
         seen?.({ heading: nameKey(name), line: at });
         part = PARTS.includes(nameKey(name)) ? nameKey(name) : 'items';
         type = null;
+        group = '';
         if (PARTS.includes(nameKey(name))) continue;
       }
       if (part === 'items' && level <= 2) {
         add(types, nameKey(name), { name, items: [], byName: new Map() });
         type = types.get(nameKey(name));
+        seen?.({ type: nameKey(name), line: at });
+      } else if (part === 'skills' && level === 2) {
+        if (name) add(groups, nameKey(name), name);
+        group = groups.get(nameKey(name)) ?? '';
+        seen?.({ group: nameKey(name), line: at });
       }
       continue;
     }
@@ -345,17 +365,20 @@ export function parseBuildNote(markdown, seen) {
       let name = (colon < 0 ? text : text.slice(0, colon)).trim();
       const rest = colon < 0 ? '' : text.slice(colon + 1);
       if (part === 'attributes') {
-        name = clip(name, 60).trim();
-        if (name) add(attributes, nameKey(name), { name, ...attributeValue(rest) });
+        name = clip(name, NOTE_LIMITS.statName).trim();
+        if (name) {
+          add(attributes, nameKey(name), { name, ...attributeValue(rest) });
+          seen?.({ attribute: nameKey(name), line: at });
+        }
         entry = null;
         continue;
       }
       if (part === 'skills') {
         const { name: bare, ...tag } = skillTag(name);
         name = bare;
-        Object.assign(entry, tag);
+        Object.assign(entry, tag, group ? { group } : {});
       }
-      entry.name = clip(name, part === 'skills' ? 60 : 120).trim();
+      entry.name = clip(name, part === 'skills' ? NOTE_LIMITS.skillName : NOTE_LIMITS.itemName).trim();
       const { mods, rest: effects } = parseModifiers(rest);
       entry.mods = mods;
       entry.effects = effects;
@@ -372,7 +395,7 @@ export function parseBuildNote(markdown, seen) {
     } else close();
   }
   close();
-  return { attributes, types, skills };
+  return { attributes, types, skills, groups };
 }
 
 // ── What a build's entries resolve to ────────────────────────────────────────

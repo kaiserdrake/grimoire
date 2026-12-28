@@ -7,11 +7,14 @@
 // it again. Over the point cap or a missing prerequisite only warns.
 // The tree is shown through a window that is never scrolled: its canvas is moved
 // by dragging (on touch, sideways swipes; every way after "Move"), so that
-// vertical swipes scroll the page.
+// vertical swipes scroll the page. A node dragged towards an edge takes the view
+// along, and past the left or top edge the canvas grows that way (placeNode).
+// Links are selected on their line, by pointer or keyboard.
 //   canPlay    ranks and slot picks can be changed and nodes dragged (on touch, after "Move")
 //   canDefine  nodes and links can be added, changed and removed
 
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import dynamic from 'next/dynamic';
 import {
   AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogOverlay,
@@ -32,13 +35,14 @@ import SlotPicker from '@/components/builds/SlotPicker';
 import { problemText } from '@/components/builds/problemText';
 import { useMediaQuery } from '@/components/builds/useBuild';
 import {
-  LIMITS, MISSING, NODE_SIZE, ORB, addLink, addNoteSkills, addRank, addSkillSlot, linkEnds, linkKindOf, moveNode,
-  nameKey, nodeFill, noteListsAs, orbEnds, parseValue, removeNode, renameNode, resolveNode, saveNode, sectionsOfType, setNodeFill,
-  setSlot, setSlotSkill, skillChoices, skillLine, skillName, spentPoints, unmetRequirements, updateSection,
+  LIMITS, MISSING, NODE_SIZE, NO_FILL, ORB, addLink, addNoteSkills, addRank, addSkillSlot, dragSpot, linkEnds, linkKindOf,
+  nameKey, nodeFill, noteListsAs, orbEnds, parseValue, placeNode, removeLink, removeNode, renameNode, resolveNode, saveNode,
+  sectionsOfType, setNodeFill, setSlot, setSlotSkill, skillChoices, skillLine, skillName, spentPoints, unmetRequirements, updateSection,
 } from '@/utils/buildCalc.mjs';
+import { chipStats, recentKey } from '@/utils/catalogSearch.mjs';
 
 const NodeModal = dynamic(() => import('@/components/builds/NodeModal'), { ssr: false });
-const SkillBookModal = dynamic(() => import('@/components/builds/SkillBookModal'), { ssr: false });
+const NoteFormatModal = dynamic(() => import('@/components/builds/NoteFormatModal'), { ssr: false });
 
 const ZOOMS = [0.35, 0.5, 0.65, 0.8, 1];
 const DEFAULT_ZOOM = 0.8;
@@ -46,12 +50,30 @@ const PAD = 16; // above and left of the tree, for the rings and halos of nodes 
 const FOOT = 40 - PAD; // below it: a sphere's label can be taller than its node
 const HEAD = 56; // above a tree of spheres that can be linked, for the connector
 const KEEP = 48; // how much of the tree a drag always leaves in the window
-const HOME = { zoom: DEFAULT_ZOOM, x: 0, y: 0 };
+const EDGE = 24; // from the window's edge, where a dragged node takes the view along
+const PAN = 7; // by at most this many px a frame
+// `grow` is what moving nodes added to the window's height, in px.
+const HOME = { zoom: DEFAULT_ZOOM, x: 0, y: 0, grow: 0 };
 const ARROWS = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
 const parseCap = (text) => {
   const n = String(text).trim() === '' ? 0 : parseValue(text);
   return Number.isInteger(n) && n >= 0 && n <= LIMITS.pointCap ? n : null;
 };
+
+// The window's frame, and what of the page can be seen around it.
+function inView(frame) {
+  let scroller = frame.parentElement;
+  while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
+    scroller = scroller.parentElement;
+  }
+  const box = scroller?.getBoundingClientRect();
+  return {
+    scroller: scroller ?? document.scrollingElement,
+    box: frame.getBoundingClientRect(),
+    ceiling: Math.max(box?.top ?? 0, 0),
+    floor: Math.min(box?.bottom ?? window.innerHeight, window.innerHeight),
+  };
+}
 
 // A slot reads from the data note only, so a definition made on the build goes.
 function ConfirmSlot({ node, listed, onConfirm, onCancel }) {
@@ -79,7 +101,7 @@ function ConfirmSlot({ node, listed, onConfirm, onCancel }) {
 }
 
 export default function SkillTreeSection({
-  gameId, ptId, section, data, note, totals, canPlay, canDefine, onChange, notesApi,
+  gameId, ptId, section, data, note, totals, canPlay, canDefine, onChange, notesApi, openLibrary,
 }) {
   const [selectedId, setSelectedId] = useState(null);
   const [linkId, setLinkId] = useState(null); // the selected link
@@ -88,7 +110,7 @@ export default function SkillTreeSection({
   const { zoom } = view;
   const [picking, setPicking] = useState(null); // the slot whose dropdown is open
   const [confirming, setConfirming] = useState(null); // the node about to become a slot
-  const [book, setBook] = useState(false); // editing the data note's skills
+  const [help, setHelp] = useState(false); // the data note's format
   const openerRef = useRef(null); // the "+" that opened the dropdown
   const [editing, setEditing] = useState(null); // { node, parentId }
   const [moveOn, setMoveOn] = useState(false); // touch: drags move, instead of scrolling the page
@@ -102,6 +124,7 @@ export default function SkillTreeSection({
   const dragging = useRef(false); // a drag ends in a click that must not select
   const onWheel = useRef(null);
   const panelRef = useRef(null);
+  const linkPanelRef = useRef(null);
   // Section ids repeat between builds, and one note can embed several.
   const arrowId = `arrow-${useId().replace(/:/g, '')}`;
   const stop = useRef(null);
@@ -113,7 +136,7 @@ export default function SkillTreeSection({
       setDragged(null);
       setDraft(null);
     }
-    if (!canPlay) { setPicking(null); setBook(false); }
+    if (!canPlay) { setPicking(null); setHelp(false); }
     if (!canDefine) {
       setEditing(null);
       setConfirming(null);
@@ -121,8 +144,9 @@ export default function SkillTreeSection({
       setLinkId(null);
     }
   }, [canPlay, canDefine]);
-  // Move the tree until the element is inside the window.
-  const reveal = (el) => {
+  // Move the tree until the element is inside the window. With `grow`, what that
+  // pushes down stays in the window too.
+  const reveal = (el, grow = false) => {
     const frame = frameRef.current;
     if (!frame || !el) return;
     const f = frame.getBoundingClientRect();
@@ -130,7 +154,7 @@ export default function SkillTreeSection({
     const shift = (start, end, min, max) => (start < min ? min - start : end > max ? Math.max(max - end, min - start) : 0);
     const dx = shift(r.left, r.right, f.left + 8, f.right - 8);
     const dy = shift(r.top, r.bottom, f.top + 8, f.bottom - 8);
-    if (dx || dy) setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+    if (dx || dy) setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy, grow: grow && dy > 0 ? v.grow + dy : v.grow }));
   };
   // Bring the selected skill into the window, and scroll the page towards its
   // panel below the tree, as far as the skill stays on screen.
@@ -191,13 +215,17 @@ export default function SkillTreeSection({
   const spent = spentPoints(section);
   const over = section.pointCap > 0 && spent > section.pointCap;
   const width = nodes.reduce((max, n) => Math.max(max, n.x + NODE_SIZE.w), 0) + padEnd;
-  const height = Math.max(canDefine ? 240 - PAD : 0, nodes.reduce((max, n) => Math.max(max, n.y + NODE_SIZE.h), 0) + FOOT);
+  const heightOf = (list) => Math.max(canDefine ? 240 - PAD : 0, list.reduce((max, n) => Math.max(max, n.y + NODE_SIZE.h), 0) + FOOT);
+  const height = heightOf(nodes);
   // Where the canvas's corner sits in the window, and how tall the window is.
   const origin = { x: PAD * zoom + view.x, y: padTop * zoom + view.y };
-  const frameHeight = (height + padTop) * zoom;
+  const content = (height + padTop) * zoom;
+  const frameHeight = Math.max(Math.min(content, 120), content + view.grow);
   const zoomIn = ZOOMS.find((z) => z > zoom + 0.001);
   const zoomOut = [...ZOOMS].reverse().find((z) => z < zoom - 0.001);
-  const zoomTo = (next) => setView((v) => ({ zoom: next, x: (v.x * next) / v.zoom, y: (v.y * next) / v.zoom }));
+  const zoomTo = (next) => setView((v) => ({
+    zoom: next, x: (v.x * next) / v.zoom, y: (v.y * next) / v.zoom, grow: (v.grow * next) / v.zoom,
+  }));
   // The box around every node, with its margins.
   const bounds = () => {
     const xs = nodes.map((n) => n.x);
@@ -214,7 +242,7 @@ export default function SkillTreeSection({
       Math.max(0, size - KEEP - (from + pad) * z), Math.max(Math.min(0, KEEP - (to + pad) * z), value));
     return {
       x: within(x, b.x0, b.x1, frameRef.current.clientWidth, PAD),
-      y: within(y, b.y0, b.y1, (height + padTop) * z, padTop),
+      y: within(y, b.y0, b.y1, (height + padTop) * z + view.grow, padTop),
     };
   };
   // The whole tree, centred: zoomed out as far as that takes.
@@ -226,6 +254,7 @@ export default function SkillTreeSection({
     const next = Math.min(DEFAULT_ZOOM, frameWidth / w, Math.max(200, window.innerHeight * 0.7) / h);
     setPicking(null);
     setView({
+      ...HOME,
       zoom: next,
       x: (frameWidth - w * next) / 2 - (b.x0 + PAD) * next,
       y: Math.max(0, ((height + padTop) - h) * next / 2) - (b.y0 + padTop) * next,
@@ -248,6 +277,10 @@ export default function SkillTreeSection({
   const inBuild = new Set(sectionsOfType(data, 'skills').flatMap((s) => s.nodes)
     .filter((n) => !n.slot).map((n) => nameKey(n.name)));
   const spare = [...note?.catalog?.skills.values() ?? []].map((s) => s.name).filter((name) => !inBuild.has(nameKey(name)));
+
+  // The skills the build has, in any tree.
+  const inUse = () => new Set(sectionsOfType(data, 'skills').flatMap((s) => s.nodes)
+    .filter((n) => n.name).map((n) => nameKey(n.name)));
 
   // While connecting, each tap links to the one before; tapping it again ends the chain.
   const select = (node) => {
@@ -295,8 +328,8 @@ export default function SkillTreeSection({
   };
 
   // Follow one pointer until it lifts. onEnd gets the release after a real
-  // drag, else null.
-  const track = (e, onMove, onEnd) => {
+  // drag, else null. `done` runs however it ends.
+  const track = (e, onMove, onEnd, done) => {
     stop.current?.();
     const { pointerId, clientX, clientY } = e;
     let moved = false;
@@ -328,6 +361,7 @@ export default function SkillTreeSection({
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       window.removeEventListener('keydown', escape, true);
+      done?.();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
@@ -337,15 +371,98 @@ export default function SkillTreeSection({
 
   const draggable = (e) => canPlay && !connecting && (e.pointerType === 'mouse' || moving);
 
+  // The view after the nodes shifted by `shift` to make room: everything stays
+  // where it is on screen, and the window keeps its height (`tall`).
+  const held = (v, tall, moved, shift) => ({
+    ...v,
+    x: v.x - shift.x * v.zoom,
+    y: v.y - shift.y * v.zoom,
+    grow: tall - (heightOf(moved.sections.find((s) => s.id === section.id).nodes) + padTop) * v.zoom,
+  });
+
   const startDrag = (node) => (e) => {
     // A second finger is not a second drag.
     if (!draggable(e) || !e.isPrimary || e.button > 0 || e.target.closest('.build-node-step')) return;
-    const at = (dx, dy) => ({ id: node.id, x: Math.max(0, node.x + dx / zoom), y: Math.max(0, node.y + dy / zoom) });
+    const frame = frameRef.current;
+    const before = view; // put back if the drag is cancelled
+    const v = { ...view };
+    const start = { x: e.clientX, y: e.clientY };
+    const low = dragSpot(section.nodes, node.id, -Infinity, -Infinity);
+    // A point of the window, on the canvas.
+    const onCanvas = (p) => {
+      const box = frame.getBoundingClientRect();
+      return { x: (p.x - box.left - v.x) / zoom - PAD, y: (p.y - box.top - v.y) / zoom - padTop };
+    };
+    const grabbed = onCanvas(start);
+    const grab = { x: grabbed.x - node.x, y: grabbed.y - node.y };
+    let point = start;
     let last;
-    track(e, (ev, dx, dy) => { setPicking(null); last = at(dx, dy); setDragged(last); }, (ev) => {
-      setDragged(null);
-      if (ev) onChange((d) => moveNode(d, section.id, node.id, last.x, last.y));
-    });
+    let timer = 0;
+    const wanted = () => {
+      const at = onCanvas(point);
+      return { x: at.x - grab.x, y: at.y - grab.y };
+    };
+    const place = () => {
+      const at = wanted();
+      last = {
+        id: node.id,
+        x: Math.min(LIMITS.position, Math.max(low.x, at.x)),
+        y: Math.min(LIMITS.position, Math.max(low.y, at.y)),
+      };
+      setDragged(last);
+    };
+    // Near an edge the view goes along, towards where the drag is heading, for as
+    // long as the node can still go that way.
+    const autoPan = () => {
+      const { scroller, box, ceiling, floor } = inView(frame);
+      const at = wanted();
+      const dx = point.x - start.x;
+      const dy = point.y - start.y;
+      const near = (depth) => Math.ceil(PAN * Math.min(1, Math.max(0, depth / EDGE)));
+      const left = dx < -4 && at.x > low.x ? near(Math.max(box.left, 0) + EDGE - point.x) : 0;
+      const right = dx > 4 && at.x < LIMITS.position ? near(point.x - Math.min(box.right, window.innerWidth) + EDGE) : 0;
+      const up = dy < -4 && at.y > low.y ? near(Math.max(box.top, ceiling) + EDGE - point.y) : 0;
+      // Downwards the window grows with the tree, so only the page has to follow.
+      const down = dy > 4 && at.y < LIMITS.position && box.bottom > floor - EDGE ? near(point.y - floor + EDGE) : 0;
+      if (!(left || right || up || down)) return;
+      v.x += left - right;
+      if (down) scroller.scrollTop += down;
+      if (up) {
+        // The page first while the window's top is above it; then the tree comes
+        // down, and the window grows by as much.
+        if (box.top < ceiling - 1) scroller.scrollTop -= up;
+        else {
+          v.y += up;
+          v.grow += up;
+        }
+      }
+      setView({ ...v });
+      place();
+    };
+    const loop = () => {
+      timer = requestAnimationFrame(loop);
+      autoPan();
+    };
+    track(e, (ev) => {
+      point = { x: ev.clientX, y: ev.clientY };
+      setPicking(null);
+      place();
+      if (!timer) timer = requestAnimationFrame(loop);
+    }, (ev) => {
+      if (!ev) {
+        setDragged(null);
+        setView(before);
+        return;
+      }
+      const { data: moved, shift } = placeNode(data, section.id, node.id, last.x, last.y);
+      const tall = (heightOf(section.nodes.map((n) => (n.id === node.id ? { ...n, ...last } : n))) + padTop) * zoom + v.grow;
+      // In one render, or the shifted tree would be seen for a moment unmoved.
+      flushSync(() => {
+        setDragged(null);
+        setView(held(v, tall, moved, shift));
+        onChange((d) => placeNode(d, section.id, node.id, last.x, last.y).data);
+      });
+    }, () => cancelAnimationFrame(timer));
   };
 
   const startLink = (node) => (e) => {
@@ -384,7 +501,37 @@ export default function SkillTreeSection({
     const step = ARROWS[e.key];
     if (!step || !canPlay) return;
     e.preventDefault();
-    onChange((d) => moveNode(d, section.id, node.id, node.x + step[0], node.y + step[1]));
+    const x = node.x + step[0];
+    const y = node.y + step[1];
+    const { data: moved, shift } = placeNode(data, section.id, node.id, x, y);
+    if (moved === data) return;
+    const el = e.currentTarget.closest('[data-node]');
+    flushSync(() => {
+      if (shift.x || shift.y) setView((v) => held(v, frameHeight, moved, shift));
+      onChange((d) => placeNode(d, section.id, node.id, x, y).data);
+    });
+    reveal(el, true);
+    requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  };
+
+  // A link line by keyboard: Enter or Space opens it below, Delete removes it.
+  const linkKeys = (l) => (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      flushSync(() => { setLinkId(l.id); setSelectedId(null); });
+      linkPanelRef.current?.querySelector('select')?.focus();
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      const at = section.links.indexOf(l);
+      flushSync(() => onChange((d) => removeLink(d, section.id, l.id)));
+      const lines = canvasRef.current?.querySelectorAll('[data-link]');
+      (lines?.[Math.min(at, lines.length - 1)] ?? canvasRef.current?.querySelector('[data-node] button'))?.focus();
+    }
+  };
+  const closeLink = () => {
+    const line = canvasRef.current?.querySelector(`[data-link="${linkId}"]`);
+    flushSync(() => setLinkId(null));
+    line?.focus();
   };
 
   const problemOf = (node) => (MISSING.includes(defs.get(node.id).status) ? 'Missing from the data note'
@@ -616,13 +763,13 @@ export default function SkillTreeSection({
             dragging.current = false;
           }}
           onFocus={(e) => {
-            if (e.target.matches(':focus-visible')) reveal(e.target.closest('[data-node]'));
+            if (e.target.matches(':focus-visible')) reveal(e.target.closest('[data-node], [data-link]'));
           }}
           // Where "overflow: clip" is unknown, focus could still scroll it.
           onScroll={(e) => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; }}>
             <div ref={canvasRef} className="build-tree-canvas"
               style={{ width, height, transform: `translate(${origin.x}px, ${origin.y}px) scale(${zoom})` }}>
-              <svg width={width} height={height} aria-hidden="true">
+              <svg width={width} height={height} aria-hidden={canDefine && !connecting ? undefined : true}>
                 <defs>
                   <marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9"
                     markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
@@ -639,8 +786,9 @@ export default function SkillTreeSection({
                       <line {...ends} className={`build-link${on ? ' on' : ''}${l.id === link?.id ? ' selected' : ''}`}
                         markerEnd={l.kind === 'arrow' ? `url(#${arrowId})` : undefined} />
                       {canDefine && !connecting && (
-                        <line {...ends} className="build-link-hit" data-link={l.id}
-                          onClick={() => { setLinkId(l.id); setSelectedId(null); }} />
+                        <line {...ends} className="build-link-hit" data-link={l.id} tabIndex={0} role="button"
+                          aria-label={`Link between ${skillName(a)} and ${skillName(b)}`} aria-pressed={l.id === link?.id}
+                          onClick={() => { setLinkId(l.id); setSelectedId(null); }} onKeyDown={linkKeys(l)} />
                       )}
                     </g>
                   );
@@ -667,11 +815,15 @@ export default function SkillTreeSection({
       )}
       {picking && canPlay && !connecting && byId.has(picking) && emptySlot(byId.get(picking)) && (
         <SlotPicker key={picking} choices={skillChoices(note)} stats={totals.stats}
+          groups={[...note?.catalog?.groups.values() ?? []]} filterStats={chipStats(totals.stats, note?.catalog?.attributes)}
+          used={inUse()} recent={noteId ? recentKey(gameId, noteId, 'skills') : null}
           noteState={noteState} noteTitle={note?.title}
           anchor={() => canvasRef.current?.querySelector(`[data-node="${picking}"]`)}
           opener={() => openerRef.current}
           onCreateNote={maker.create} creating={maker.busy}
-          onEditSkills={() => { setPicking(null); setBook(true); }}
+          onEditSkills={() => { setPicking(null); openLibrary({ kind: 'skills' }, openerRef.current); }}
+          onCreateSkill={(name, group) => { setPicking(null); openLibrary({ kind: 'skills', name, group }, openerRef.current); }}
+          onHelp={() => { setPicking(null); setHelp(true); }}
           onOpenNote={notesApi && noteState === 'ok'
             ? () => { setPicking(null); notesApi.open(noteId, note.ptId); } : undefined}
           onPick={(name) => {
@@ -680,10 +832,7 @@ export default function SkillTreeSection({
           }}
           onClose={closePicker} />
       )}
-      {book && canPlay && noteId && (
-        <SkillBookModal gameId={gameId} noteId={noteId} data={data} stats={totals.stats} onChange={onChange}
-          finalFocusRef={openerRef} onClose={() => setBook(false)} />
-      )}
+      {help && canPlay && <NoteFormatModal finalFocusRef={openerRef} onClose={() => setHelp(false)} />}
 
       {over && (
         <div className="build-warning">
@@ -695,12 +844,13 @@ export default function SkillTreeSection({
       ))}
 
       {link && (
-        <div className="build-node-panel">
+        <div ref={linkPanelRef} className="build-node-panel"
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeLink(); } }}>
           <div className="build-row">
             <span className="build-item-name">Link</span>
             <Tooltip label="Close" hasArrow placement="top" openDelay={300}>
               <IconButton size="xs" variant="ghost" className="build-push" icon={<FiX size={13} />}
-                aria-label="Close link" title="Close" onClick={() => setLinkId(null)} />
+                aria-label="Close link" title="Close" onClick={closeLink} />
             </Tooltip>
           </div>
           <LinkEditor section={section} link={link} onChange={onChange} />
@@ -791,16 +941,30 @@ export default function SkillTreeSection({
           {def.unknownFill && (
             <div className="build-muted">Unknown colour “{def.unknownFill}” in the data note, so it is ignored.</div>
           )}
-          {canDefine && (
+          {/* The note's skills take their colour from the Library; a build's own
+              choice for one can only be dropped. */}
+          {canDefine && (def.status === 'manual' || def.status === 'empty' ? (
             <FillPicker value={selected.fill ?? ''} fallback={def.fill}
               onChange={(fill) => onChange((d) => setNodeFill(d, section.id, selected.id, fill))} />
-          )}
-          {section.links.filter((l) => l.from === selected.id || l.to === selected.id).map((l) => (
-            canDefine ? <LinkEditor key={l.id} section={section} link={l} onChange={onChange} /> : (
-              <div key={l.id} className="build-muted">
-                {skillName(byId.get(l.from))} {l.kind === 'arrow' ? '→' : '—'} {skillName(byId.get(l.to))}
-              </div>
-            )
+          ) : selected.fill && (
+            <div className="build-row build-wrap">
+              {selected.fill !== NO_FILL && (
+                <span className="build-swatch build-book-dot" style={fillStyle(selected.fill)} aria-hidden="true" />
+              )}
+              <span className="build-muted">{selected.fill === NO_FILL ? 'No colour' : fillName(selected.fill)} on this build</span>
+              <Button size="xs" variant="secondary" onClick={(e) => {
+                const panel = e.currentTarget.closest('.build-node-panel');
+                onChange((d) => setNodeFill(d, section.id, selected.id, ''));
+                requestAnimationFrame(() => panel?.querySelector('button')?.focus({ preventScroll: true }));
+              }}>
+                Use the Library colour
+              </Button>
+            </div>
+          ))}
+          {!canDefine && section.links.filter((l) => l.from === selected.id || l.to === selected.id).map((l) => (
+            <div key={l.id} className="build-muted">
+              {skillName(byId.get(l.from))} {l.kind === 'arrow' ? '→' : '—'} {skillName(byId.get(l.to))}
+            </div>
           ))}
         </div>
       )}

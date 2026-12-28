@@ -1,0 +1,1859 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grimoire Mockup — Build Data Library &amp; Searchable Pickers</title>
+<style>
+/* Self-hosted Grimoire fonts (matches frontend/src/app/fonts.css & layout.js) */
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url(../../frontend/src/app/fonts/plus-jakarta-sans-latin-wght-normal.woff2) format('woff2-variations');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url(../../frontend/src/app/fonts/jetbrains-mono-latin-wght-normal.woff2) format('woff2-variations');
+}
+@font-face {
+  font-family: 'Oxanium Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url(../../frontend/node_modules/@fontsource-variable/oxanium/files/oxanium-latin-wght-normal.woff2) format('woff2-variations');
+}
+
+/* ── Grimoire Arcane Codex Tokens (synced with frontend/src/theme/tokens.css) ── */
+:root {
+  --color-bg-page: #F6F4EF;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #ECE8DF;
+  --color-bg-hover: #E2DDD1;
+  --color-border: #CFC8BA;
+  --color-border-subtle: #E3DDD2;
+  --color-text-primary: #1B1E24;
+  --color-text-secondary: #4A5160;
+  --color-text-muted: #5B6270;
+  --color-text-inverse: #FFFFFF;
+  --color-accent: #0C62C4;
+  --color-accent-hover: #094FA0;
+  --color-accent-subtle: #E5F1FD;
+  --color-accent-text: #FFFFFF;
+  --color-gold: #875B00;
+  --color-gold-subtle: #FBF3DC;
+  --color-success: #1F7A4C;
+  --color-success-subtle: #E6F6EE;
+  --color-warning: #965C00;
+  --color-warning-subtle: #FDF2DF;
+  --color-danger: #C53030;
+  --color-danger-subtle: #FCEAEA;
+  --color-pin-blue: #0C62C4;
+  --color-pin-red: #C53030;
+  --color-pin-green: #1F7A4C;
+  --color-pin-yellow: #B7791F;
+  --color-pin-purple: #5B52B8;
+  --color-pin-orange: #C05621;
+  --build-fill-fire: #E8490F;
+  --build-fill-water: #1660D0;
+  --build-fill-ice: #A6E6F8;
+  --build-fill-lightning: #FFE22E;
+  --build-fill-earth: #8B5A2B;
+  --build-fill-wind: #4FD3B4;
+  --build-fill-nature: #3A8A26;
+  --build-fill-poison: #AE2FB0;
+  --build-fill-light: #FFF4B8;
+  --build-fill-dark: #2C1B47;
+  --build-edge-light: #9A7610;
+  --build-edge-ice: #2B87A8;
+  --build-edge-lightning: #8F7A00;
+  --build-edge-wind: #1C8A70;
+  --shadow-sm: 0 1px 3px rgba(27, 30, 36, 0.07), 0 1px 2px rgba(27, 30, 36, 0.05);
+  --shadow-md: 0 4px 12px rgba(27, 30, 36, 0.10), 0 2px 4px rgba(27, 30, 36, 0.05);
+  --shadow-lg: 0 10px 30px rgba(27, 30, 36, 0.13), 0 4px 8px rgba(27, 30, 36, 0.06);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+  --font-display: 'Oxanium Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --color-bg-page: #0E1117;
+  --color-bg-surface: #161B24;
+  --color-bg-subtle: #1E2532;
+  --color-bg-hover: #273042;
+  --color-border: #2E394D;
+  --color-border-subtle: #222B3B;
+  --color-text-primary: #EDF0F5;
+  --color-text-secondary: #A3AEBF;
+  --color-text-muted: #8895AA;
+  --color-text-inverse: #0B1220;
+  --color-accent: #3B9EFF;
+  --color-accent-hover: #5EB0FF;
+  --color-accent-subtle: #142942;
+  --color-accent-text: #0B1220;
+  --color-gold: #E5B84B;
+  --color-gold-subtle: #2E2514;
+  --color-success: #4CC38A;
+  --color-success-subtle: #132B21;
+  --color-warning: #E8A838;
+  --color-warning-subtle: #2D2212;
+  --color-danger: #F56E6E;
+  --color-danger-subtle: #31191D;
+  --color-pin-blue: #3B9EFF;
+  --color-pin-red: #F56E6E;
+  --color-pin-green: #4CC38A;
+  --color-pin-yellow: #E5B84B;
+  --color-pin-purple: #9E96F5;
+  --color-pin-orange: #F59556;
+  --build-edge-light: #FFE89A;
+  --build-edge-dark: #B29BEA;
+  --build-edge-ice: #A6E6F8;
+  --build-edge-lightning: #FFE22E;
+  --build-edge-wind: #4FD3B4;
+  --build-edge-water: #4C8DF0;
+  --build-edge-earth: #B98352;
+  --build-edge-nature: #5CB845;
+  --build-edge-poison: #D45BD6;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55), 0 4px 10px rgba(0, 0, 0, 0.30);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--color-bg-page);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); }
+
+/* ── Top Mockup Shell Bar ── */
+.mockup-bar {
+  position: sticky; top: 0; z-index: 100;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 8px 16px;
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+}
+.mockup-brand {
+  display: flex; align-items: center; gap: 8px;
+  font-family: var(--font-display); font-weight: 700; font-size: 15px;
+  letter-spacing: 0.02em;
+}
+.mockup-badge {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+  padding: 2px 7px; border-radius: var(--radius-pill);
+  background: var(--color-gold-subtle); color: var(--color-gold);
+}
+.seg {
+  display: inline-flex; padding: 2px; gap: 2px;
+  background: var(--color-bg-subtle); border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+}
+.seg button {
+  border: 0; background: transparent; padding: 4px 10px; border-radius: var(--radius-xs);
+  font-size: 12px; font-weight: 600; color: var(--color-text-secondary);
+  transition: background 0.12s, color 0.12s;
+}
+.seg button:hover { color: var(--color-text-primary); }
+.seg button[aria-pressed="true"] {
+  background: var(--color-bg-surface); color: var(--color-accent);
+  box-shadow: var(--shadow-sm);
+}
+.mockup-spacer { flex: 1; }
+
+/* ── Buttons & Inputs (Grimoire Chakra-matched) ── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 30px; padding: 0 10px; border-radius: var(--radius-sm);
+  font-size: 12.5px; font-weight: 600; border: 1px solid transparent;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+.btn-xs { height: 26px; padding: 0 8px; font-size: 12px; }
+.btn-primary { background: var(--color-accent); color: var(--color-accent-text); }
+.btn-primary:hover { background: var(--color-accent-hover); }
+.btn-secondary { background: var(--color-bg-surface); color: var(--color-text-primary); border-color: var(--color-border); }
+.btn-secondary:hover { background: var(--color-bg-hover); }
+.btn-ghost { background: transparent; color: var(--color-text-secondary); }
+.btn-ghost:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.btn-danger { background: var(--color-danger); color: var(--color-text-inverse); }
+.btn-danger:hover { opacity: 0.9; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.field {
+  width: 100%; padding: 6px 9px;
+  background: var(--color-bg-surface); color: var(--color-text-primary);
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+.field:focus { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
+.field::placeholder { color: var(--color-text-muted); }
+
+/* ── Modifier Pills & Swatches (exact Grimoire classes) ── */
+.build-delta {
+  display: inline-block; padding: 0 6px; border-radius: var(--radius-pill);
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.65;
+  color: var(--color-success); background: var(--color-success-subtle);
+  white-space: nowrap;
+}
+.build-delta.down { color: var(--color-danger); background: var(--color-danger-subtle); }
+.build-delta.unmatched { color: var(--color-text-muted); background: var(--color-bg-subtle); }
+.build-muted { color: var(--color-text-muted); font-size: 11.5px; }
+.build-mods { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.dot {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  background: var(--node-fill); border: 2px solid var(--node-edge, var(--node-fill));
+}
+.in-build-pill {
+  font-size: 10px; font-weight: 600; padding: 0 6px; border-radius: var(--radius-pill);
+  background: var(--color-accent-subtle); color: var(--color-accent);
+  white-space: nowrap;
+}
+
+/* ── Viewport Frame (supports Phone 390px simulation) ── */
+.stage {
+  padding: 16px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+body.sim-phone .stage {
+  display: flex; justify-content: center; padding: 16px 8px;
+}
+.device-frame {
+  width: 100%;
+  transition: width 0.2s ease;
+}
+body.sim-phone .device-frame {
+  width: 390px;
+  max-width: 100%;
+  height: 780px;
+  border: 2px solid var(--color-border);
+  border-radius: 22px;
+  overflow: hidden;
+  background: var(--color-bg-page);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* ── Build Sheet Demo (for testing Pickers) ── */
+.sheet-grid {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+body.sim-phone .sheet-grid, .is-narrow .sheet-grid {
+  grid-template-columns: 1fr;
+}
+@media (max-width: 780px) {
+  .sheet-grid { grid-template-columns: 1fr; }
+}
+.card {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px;
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.card-title { font-family: var(--font-display); font-weight: 700; font-size: 13.5px; }
+.card-body { padding: 10px 12px; }
+
+.stat-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 2px; border-bottom: 1px dashed var(--color-border-subtle);
+  font-size: 12.5px;
+}
+.stat-row:last-child { border-bottom: none; }
+.stat-val { font-family: var(--font-mono); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+
+.equip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.slot-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding: 8px 10px; text-align: left;
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  transition: background 0.12s, border-color 0.12s;
+}
+.slot-btn:hover { background: var(--color-bg-hover); border-color: var(--color-accent); }
+.slot-btn.empty { border-style: dashed; }
+.slot-btn.active { border-color: var(--color-accent); background: var(--color-accent-subtle); }
+.slot-type { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-text-muted); }
+.slot-name { font-weight: 600; font-size: 12.5px; color: var(--color-text-primary); }
+
+.skill-slots-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.skill-node {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 10px; text-align: left;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  position: relative;
+}
+.skill-node.filled {
+  background: color-mix(in srgb, var(--node-fill) 14%, var(--color-bg-surface));
+  box-shadow: inset 0 4px 0 var(--node-fill), var(--shadow-sm);
+}
+.skill-node.empty { border: 2px dashed var(--color-border); background: var(--color-bg-subtle); }
+.skill-node:hover { border-color: var(--color-accent); }
+
+/* ── Searchable Combobox Picker (Desktop Popover / Phone Bottom Sheet) ── */
+.picker-backdrop {
+  position: fixed; inset: 0; z-index: 400;
+  background: transparent;
+}
+body.sim-phone .picker-backdrop {
+  position: absolute;
+  background: rgba(14, 17, 23, 0.5);
+}
+@media (max-width: 640px) {
+  .picker-backdrop { background: rgba(14, 17, 23, 0.5); }
+}
+.picker-pop {
+  position: fixed; z-index: 410;
+  width: 340px; max-width: calc(100vw - 16px);
+  max-height: 440px;
+  display: flex; flex-direction: column;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+body.sim-phone .picker-pop {
+  position: absolute;
+  left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important;
+  width: 100%; max-width: 100%;
+  height: 78%; max-height: 78%;
+  border-radius: 16px 16px 0 0;
+  border-left: 0; border-right: 0; border-bottom: 0;
+}
+@media (max-width: 640px) {
+  .picker-pop {
+    left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important;
+    width: 100%; max-width: 100%;
+    height: 78vh; max-height: 78vh;
+    border-radius: 16px 16px 0 0;
+    border-left: 0; border-right: 0; border-bottom: 0;
+  }
+}
+.picker-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  display: flex; flex-direction: column; gap: 6px;
+  background: var(--color-bg-surface);
+}
+.picker-search-row { display: flex; align-items: center; gap: 6px; }
+.picker-chips {
+  display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px;
+}
+.picker-chips::-webkit-scrollbar { display: none; }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 8px; flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: transparent; color: var(--color-text-secondary);
+  font-size: 11px; font-weight: 600;
+}
+.chip:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.chip[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+.picker-list {
+  flex: 1; overflow-y: auto; padding: 4px;
+  overscroll-behavior: contain;
+}
+.picker-section-label {
+  padding: 6px 8px 3px;
+  font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+}
+.picker-opt {
+  width: 100%; display: flex; flex-direction: column; gap: 3px;
+  padding: 7px 9px; text-align: left;
+  border: 0; border-radius: var(--radius-sm); background: transparent;
+}
+.picker-opt:hover, .picker-opt.highlighted { background: var(--color-bg-hover); }
+.picker-opt.selected { background: var(--color-accent-subtle); box-shadow: inset 3px 0 0 var(--color-accent); }
+.picker-opt-top { display: flex; align-items: center; gap: 6px; width: 100%; }
+.picker-opt-name { font-weight: 600; font-size: 12.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 10px;
+  background: var(--color-bg-subtle);
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: 11.5px;
+}
+
+/* ── Full-Screen Build Library ── */
+.library {
+  display: flex; flex-direction: column;
+  height: calc(100vh - 84px);
+  min-height: 540px;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+body.sim-phone .library {
+  height: 100%; min-height: 0; border: 0; border-radius: 0; box-shadow: none;
+}
+.lib-header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 14px;
+  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border);
+}
+.lib-title {
+  font-family: var(--font-display); font-weight: 700; font-size: 15px;
+  display: flex; align-items: center; gap: 8px;
+}
+.lib-body {
+  flex: 1; min-height: 0;
+  display: grid;
+  grid-template-columns: 210px minmax(300px, 1fr) 370px;
+}
+body.sim-phone .lib-body {
+  display: flex; flex-direction: column; position: relative;
+}
+@media (max-width: 960px) {
+  .lib-body { grid-template-columns: 180px 1fr 310px; }
+}
+@media (max-width: 720px) {
+  .lib-body { display: flex; flex-direction: column; position: relative; }
+}
+
+/* Pane 1: Groups Rail (desktop) / Horizontal Strip (phone) */
+.lib-rail {
+  display: flex; flex-direction: column;
+  border-right: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-page);
+  overflow-y: auto;
+  padding: 8px;
+  gap: 2px;
+}
+.rail-heading {
+  font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--color-text-muted); padding: 6px 8px 4px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.rail-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-secondary);
+  font-size: 12.5px; text-align: left;
+}
+.rail-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.rail-item.active { background: var(--color-accent-subtle); color: var(--color-accent); font-weight: 600; }
+.rail-count {
+  font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted);
+  padding: 0 5px; border-radius: var(--radius-pill); background: var(--color-bg-subtle);
+}
+.rail-item.active .rail-count { background: var(--color-bg-surface); color: var(--color-accent); }
+
+.mobile-group-strip {
+  display: none;
+  gap: 6px; overflow-x: auto; scrollbar-width: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-page);
+  flex-shrink: 0;
+}
+.mobile-group-strip::-webkit-scrollbar { display: none; }
+body.sim-phone .lib-rail { display: none; }
+body.sim-phone .mobile-group-strip { display: flex; }
+@media (max-width: 720px) {
+  .lib-rail { display: none; }
+  .mobile-group-strip { display: flex; }
+}
+
+/* Pane 2: List + Search + Bulk Bar */
+.lib-list-pane {
+  display: flex; flex-direction: column; min-height: 0;
+  border-right: 1px solid var(--color-border-subtle);
+  position: relative;
+}
+body.sim-phone .lib-list-pane { flex: 1; border-right: 0; }
+@media (max-width: 720px) { .lib-list-pane { flex: 1; border-right: 0; } }
+
+.lib-toolbar {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  display: flex; flex-direction: column; gap: 6px;
+  background: var(--color-bg-surface);
+}
+.lib-search-row { display: flex; align-items: center; gap: 6px; }
+.lib-list-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 11.5px; color: var(--color-text-muted);
+}
+.lib-rows {
+  flex: 1; overflow-y: auto; overscroll-behavior: contain;
+}
+.lib-row {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.lib-row:hover { background: var(--color-bg-hover); }
+.lib-row.active { background: var(--color-accent-subtle); box-shadow: inset 3px 0 0 var(--color-accent); }
+.lib-row-check { margin-top: 3px; accent-color: var(--color-accent); width: 15px; height: 15px; flex-shrink: 0; }
+.lib-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.lib-row-top { display: flex; align-items: center; gap: 6px; }
+.lib-row-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-row-sub { font-size: 11.5px; color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.bulk-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 8px 10px;
+  background: var(--color-accent-subtle);
+  border-top: 1px solid var(--color-accent);
+  font-size: 12px;
+}
+
+/* Pane 3: Edit / Detail Pane */
+.lib-edit-pane {
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--color-bg-surface);
+}
+body.sim-phone .lib-edit-pane {
+  display: none;
+  position: absolute; inset: 0; z-index: 20;
+}
+body.sim-phone .lib-edit-pane.mobile-open { display: flex; }
+@media (max-width: 720px) {
+  .lib-edit-pane { display: none; position: absolute; inset: 0; z-index: 20; }
+  .lib-edit-pane.mobile-open { display: flex; }
+}
+.edit-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
+.edit-body {
+  flex: 1; overflow-y: auto; padding: 12px;
+  display: flex; flex-direction: column; gap: 11px;
+}
+.edit-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
+.form-label {
+  display: block; font-size: 11.5px; font-weight: 600;
+  color: var(--color-text-secondary); margin-bottom: 4px;
+}
+.form-row { display: flex; gap: 8px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 5px; }
+.swatch-btn {
+  width: 22px; height: 22px; border-radius: 50%; padding: 0;
+  border: 2px solid var(--node-edge, var(--color-border));
+  background: var(--node-fill, var(--color-bg-surface));
+}
+.swatch-btn.none {
+  background: linear-gradient(135deg, transparent 44%, var(--color-danger) 44% 56%, transparent 56%), var(--color-bg-surface);
+  border-color: var(--color-border);
+}
+.swatch-btn[aria-pressed="true"] { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.stat-insert-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.stat-insert-btn {
+  font-size: 10.5px; font-family: var(--font-mono); padding: 1px 6px;
+  border-radius: var(--radius-xs); border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle); color: var(--color-text-secondary);
+}
+.stat-insert-btn:hover { border-color: var(--color-accent); color: var(--color-accent); }
+
+/* ── AI Import View ── */
+.import-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+  height: calc(100vh - 84px); min-height: 520px;
+}
+body.sim-phone .import-grid { grid-template-columns: 1fr; height: auto; padding: 10px; overflow-y: auto; }
+@media (max-width: 820px) { .import-grid { grid-template-columns: 1fr; height: auto; } }
+.diff-badge {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+  padding: 1px 6px; border-radius: var(--radius-pill);
+}
+.diff-new { background: var(--color-success-subtle); color: var(--color-success); }
+.diff-chg { background: var(--color-warning-subtle); color: var(--color-warning); }
+.diff-same { background: var(--color-bg-subtle); color: var(--color-text-muted); }
+
+.kbd {
+  font-family: var(--font-mono); font-size: 10px;
+  padding: 1px 5px; border-radius: 4px;
+  background: var(--color-bg-subtle); border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+.toast {
+  position: fixed; bottom: 18px; right: 18px; z-index: 600;
+  padding: 8px 14px; border-radius: var(--radius-sm);
+  background: var(--color-text-primary); color: var(--color-text-inverse);
+  font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow-md);
+  opacity: 0; pointer-events: none; transform: translateY(8px);
+  transition: opacity 0.18s, transform 0.18s;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.mobile-only { display: none; }
+body.sim-phone .mobile-only { display: inline-flex; }
+body.sim-phone .desktop-only-hint { display: none; }
+body.sim-phone .lib-header { padding: 8px 10px; gap: 6px; }
+body.sim-phone .lib-header .mockup-spacer { display: none; }
+@media (max-width: 720px) {
+  .mobile-only { display: inline-flex; }
+  .desktop-only-hint { display: none; }
+  .lib-header { padding: 8px 10px; gap: 6px; }
+  .lib-header .mockup-spacer { display: none; }
+}
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<header class="mockup-bar">
+  <div class="mockup-brand">
+    <span>GRIMOIRE</span>
+    <span class="mockup-badge">MOCKUP · 300 SKILLS · 200 ITEMS</span>
+  </div>
+
+  <div class="seg" role="group" aria-label="Mockup view">
+    <button id="view-library" aria-pressed="true" onclick="setView('library')">Library</button>
+    <button id="view-pickers" aria-pressed="false" onclick="setView('pickers')">Slot Pickers</button>
+    <button id="view-import" aria-pressed="false" onclick="setView('import')">AI Import</button>
+  </div>
+
+  <div class="mockup-spacer"></div>
+
+  <div class="seg" role="group" aria-label="Viewport preview">
+    <button id="vp-desktop" aria-pressed="true" onclick="setViewport('desktop')">Desktop</button>
+    <button id="vp-phone" aria-pressed="false" onclick="setViewport('phone')">Phone 390px</button>
+  </div>
+
+  <button class="btn btn-secondary btn-xs" id="theme-btn" onclick="toggleTheme()">Dark theme</button>
+</header>
+
+<main class="stage">
+  <div class="device-frame" id="frame">
+
+    <!-- ═══ VIEW 1: UNIFIED BUILD LIBRARY ═══ -->
+    <section id="sec-library" class="library" aria-label="Build data library">
+      <div class="lib-header">
+        <div class="lib-title">
+          <span>Build Library</span>
+          <span class="build-muted" style="font-family:var(--font-sans);font-weight:500;">· Elden Arcana Build Data.md</span>
+        </div>
+        <div class="seg" role="tablist" aria-label="Catalog kind">
+          <button id="tab-skills" role="tab" aria-pressed="true" onclick="setLibKind('skills')">Skills (<span id="cnt-skills">300</span>)</button>
+          <button id="tab-items" role="tab" aria-pressed="false" onclick="setLibKind('items')">Items (<span id="cnt-items">200</span>)</button>
+        </div>
+        <div class="mockup-spacer"></div>
+        <button class="btn btn-secondary btn-xs" onclick="setView('import')">Paste import…</button>
+        <button class="btn btn-primary btn-xs" onclick="startNewEntry()">+ New <span id="new-kind-lbl">skill</span></button>
+      </div>
+
+      <!-- Phone horizontal group strip (replaces left rail on <=720px / 390px) -->
+      <div class="mobile-group-strip" id="mobile-groups" aria-label="Groups"></div>
+
+      <div class="lib-body">
+        <!-- Pane 1: Groups Rail -->
+        <aside class="lib-rail" aria-label="Groups">
+          <div class="rail-heading">
+            <span id="rail-title">Skill groups</span>
+            <button class="btn btn-ghost btn-xs" style="height:20px;padding:0 5px;font-size:11px;" onclick="addGroup()">+ Group</button>
+          </div>
+          <div id="rail-list"></div>
+        </aside>
+
+        <!-- Pane 2: Searchable List -->
+        <div class="lib-list-pane">
+          <div class="lib-toolbar">
+            <div class="lib-search-row">
+              <input id="lib-search" class="field" type="search" placeholder="Search name, group, colour, or stat…  ( / )" autocomplete="off">
+              <button class="btn btn-secondary btn-xs" id="lib-select-toggle" aria-pressed="false" onclick="toggleSelectMode()">Select</button>
+            </div>
+            <div class="picker-chips" id="lib-filter-chips" aria-label="Quick filters"></div>
+            <div class="lib-list-meta">
+              <span id="lib-result-meta" class="tabular-nums">Showing 300 of 300</span>
+              <span class="build-muted desktop-only-hint"><span class="kbd">↑</span> <span class="kbd">↓</span> navigate · <span class="kbd">Shift</span>+click multi-select</span>
+            </div>
+          </div>
+
+          <div class="lib-rows" id="lib-rows" tabindex="0" role="listbox" aria-label="Entries"></div>
+
+          <div class="bulk-bar hidden" id="bulk-bar">
+            <strong id="bulk-count" class="tabular-nums">0 selected</strong>
+            <select id="bulk-move-sel" class="field" style="width:auto;padding:3px 6px;font-size:12px;" aria-label="Move to group"></select>
+            <button class="btn btn-secondary btn-xs" onclick="bulkMove()">Move</button>
+            <select id="bulk-fill-sel" class="field" style="width:auto;padding:3px 6px;font-size:12px;" aria-label="Set colour"></select>
+            <button class="btn btn-secondary btn-xs" id="bulk-fill-btn" onclick="bulkSetFill()">Set colour</button>
+            <button class="btn btn-danger btn-xs" onclick="bulkDelete()">Delete</button>
+            <button class="btn btn-ghost btn-xs" onclick="clearSelection()">Clear</button>
+          </div>
+        </div>
+
+        <!-- Pane 3: Edit Pane (Screen 2 on phone) -->
+        <div class="lib-edit-pane" id="lib-edit-pane" aria-label="Entry editor">
+          <div class="edit-head">
+            <button class="btn btn-ghost btn-xs mobile-only" onclick="closeMobileEdit()">← Back</button>
+            <strong id="edit-heading" style="font-size:13px;">Edit skill</strong>
+            <div style="display:flex;gap:4px;">
+              <button class="btn btn-ghost btn-xs" title="Duplicate entry" onclick="duplicateCurrent()">Duplicate</button>
+              <button class="btn btn-ghost btn-xs" style="color:var(--color-danger)" title="Delete entry" onclick="deleteCurrent()">Delete</button>
+            </div>
+          </div>
+
+          <form class="edit-body" id="edit-form" onsubmit="event.preventDefault(); saveCurrent(false);">
+            <div>
+              <label class="form-label" for="ed-name">Name</label>
+              <input id="ed-name" class="field" maxlength="120" required>
+            </div>
+
+            <div class="form-row">
+              <div style="flex:1;">
+                <label class="form-label" for="ed-group" id="ed-group-label">Group (## heading)</label>
+                <select id="ed-group" class="field"></select>
+              </div>
+              <div id="ed-max-wrap" style="width:86px;">
+                <label class="form-label" for="ed-max">Max rank</label>
+                <input id="ed-max" class="field tabular-nums" type="number" min="1" max="99" value="1">
+              </div>
+            </div>
+
+            <div id="ed-fill-wrap">
+              <label class="form-label">Colour / Element</label>
+              <div class="swatches" id="ed-swatches" role="group" aria-label="Colour fill"></div>
+            </div>
+
+            <div id="ed-icon-wrap" class="hidden">
+              <label class="form-label" for="ed-icon">Icon URL (optional)</label>
+              <input id="ed-icon" class="field mono" style="font-size:11.5px;" placeholder="/uploads/icons/ring.png">
+            </div>
+
+            <div>
+              <label class="form-label" for="ed-mods" id="ed-mods-label">Modifiers per rank</label>
+              <input id="ed-mods" class="field" placeholder="Focus +3, Crit % +2">
+              <div class="stat-insert-bar" id="stat-insert-bar" aria-label="Quick insert build attribute"></div>
+              <div class="build-mods" id="ed-mods-preview" style="margin-top:6px;"></div>
+            </div>
+
+            <div>
+              <label class="form-label" for="ed-notes">Description / Notes</label>
+              <textarea id="ed-notes" class="field" rows="4" placeholder="Indented lines in the markdown note…"></textarea>
+            </div>
+
+            <div class="build-muted" id="ed-usage-hint"></div>
+          </form>
+
+          <div class="edit-foot">
+            <span class="build-muted" id="ed-dirty-state">Saved in note</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-secondary btn-xs" type="button" onclick="saveCurrent(true)">Save &amp; New</button>
+              <button class="btn btn-primary btn-xs" type="submit" form="edit-form">Save to note</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ VIEW 2: BUILD SHEET & SEARCHABLE SLOT PICKERS ═══ -->
+    <section id="sec-pickers" class="hidden" style="overflow-y:auto;height:100%;padding:2px;" aria-label="Build sheet with searchable pickers">
+      <div class="card" style="margin-bottom:12px;">
+        <div class="card-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="card-title">Frostfire Spellblade</span>
+            <span class="build-muted">· Data note: Elden Arcana Build Data.md (300 skills, 200 items)</span>
+          </div>
+          <button class="btn btn-secondary btn-xs" onclick="setView('library')">Open Library…</button>
+        </div>
+      </div>
+
+      <div class="sheet-grid">
+        <div class="card">
+          <div class="card-head"><span class="card-title">Attributes</span><span class="build-muted">Live totals</span></div>
+          <div class="card-body" id="sheet-stats"></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Equipment</span>
+              <span class="build-muted">Click any slot to try the Item Picker</span>
+            </div>
+            <div class="card-body">
+              <div class="equip-grid" id="sheet-equip"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Skill Tree Slots</span>
+              <span class="build-muted">Click any slot to try the Skill Picker</span>
+            </div>
+            <div class="card-body">
+              <div class="skill-slots-row" id="sheet-skills"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ VIEW 3: AI PASTE-IMPORT WITH DIFF PREVIEW ═══ -->
+    <section id="sec-import" class="hidden" aria-label="AI paste import">
+      <div class="import-grid">
+        <div class="card" style="display:flex;flex-direction:column;">
+          <div class="card-head">
+            <span class="card-title">Paste Markdown from AI Chat</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-ghost btn-xs" onclick="copyAiPrompt()">Copy AI prompt</button>
+              <button class="btn btn-secondary btn-xs" onclick="loadSamplePaste()">Load sample</button>
+            </div>
+          </div>
+          <div class="card-body" style="flex:1;display:flex;flex-direction:column;gap:8px;">
+            <p class="build-muted" style="margin:0;">
+              Paste a full build data note or just a snippet (e.g. <code># Skills</code> or <code>## Ring</code>).
+              Existing entries not in the paste are never deleted.
+            </p>
+            <textarea id="import-text" class="field mono" style="flex:1;min-height:240px;font-size:11.5px;line-height:1.5;"
+              placeholder="# Skills&#10;## Cryomancy&#10;- Glacial Lance (max 5, Ice): Cold dmg % +6, Crit % +1&#10;  Pierces frozen foes."></textarea>
+          </div>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;">
+          <div class="card-head">
+            <span class="card-title">Merge Preview</span>
+            <span id="import-summary" class="build-muted tabular-nums">Nothing pasted yet</span>
+          </div>
+          <div class="card-body" id="import-preview" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
+            <p class="build-muted">Click <strong>Load sample</strong> to preview how new, changed, and unchanged entries are merged.</p>
+          </div>
+          <div class="edit-foot">
+            <button class="btn btn-ghost btn-xs" onclick="setView('library')">Back to Library</button>
+            <button class="btn btn-primary btn-xs" id="import-apply-btn" disabled onclick="applyImport()">Apply selected to note</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ ANCHORED PICKER POPOVER / PHONE BOTTOM SHEET ═══ -->
+    <div class="picker-backdrop hidden" id="picker-backdrop" onclick="closePicker(false)"></div>
+    <div class="picker-pop hidden" id="picker-pop" role="dialog" aria-label="Choose entry">
+      <div class="picker-head">
+        <div class="picker-search-row">
+          <input id="picker-input" class="field" role="combobox" aria-expanded="true" aria-autocomplete="list"
+            aria-controls="picker-list" placeholder="Search…" autocomplete="off">
+          <button class="btn btn-ghost btn-xs" id="picker-filter-btn" aria-pressed="false" onclick="togglePickerExtraFilters()">Filters</button>
+        </div>
+        <div class="picker-chips" id="picker-chips"></div>
+        <div class="picker-chips hidden" id="picker-extra-chips"></div>
+      </div>
+      <div class="picker-list" id="picker-list" role="listbox"></div>
+      <div class="picker-foot">
+        <button class="btn btn-ghost btn-xs" id="picker-clear-btn" onclick="pickValue('')">Clear slot</button>
+        <button class="btn btn-ghost btn-xs" onclick="openLibraryFromPicker()">Edit in Library…</button>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+// ── Deterministic Made-Up Dataset (~300 Skills, ~200 Items) ──────────────────
+const BUILD_STATS = [
+  { name: 'Might', base: 34, suffix: '' },
+  { name: 'Focus', base: 42, suffix: '' },
+  { name: 'Vitality', base: 280, suffix: '' },
+  { name: 'Crit %', base: 12, suffix: '%' },
+  { name: 'Cold dmg %', base: 15, suffix: '%' },
+  { name: 'Fire dmg %', base: 10, suffix: '%' },
+  { name: 'Armor', base: 140, suffix: '' },
+  { name: 'Haste %', base: 5, suffix: '%' },
+];
+
+const COLOR_FILLS = ['blue', 'red', 'green', 'yellow', 'purple', 'orange'];
+const ELEMENT_FILLS = ['fire', 'water', 'ice', 'lightning', 'earth', 'wind', 'nature', 'poison', 'light', 'dark'];
+const ALL_FILLS = [...COLOR_FILLS, ...ELEMENT_FILLS];
+
+const SKILL_GROUPS = [
+  { name: 'Pyromancy', fills: ['fire', 'orange', 'red'], stats: ['Fire dmg %', 'Might', 'Crit %'] },
+  { name: 'Cryomancy', fills: ['ice', 'water', 'blue'], stats: ['Cold dmg %', 'Focus', 'Crit %'] },
+  { name: 'Stormcraft', fills: ['lightning', 'wind', 'yellow'], stats: ['Haste %', 'Crit %', 'Focus'] },
+  { name: 'Shadowblade', fills: ['dark', 'poison', 'purple'], stats: ['Crit %', 'Might', 'Haste %'] },
+  { name: 'Vanguard', fills: ['earth', 'red', 'orange'], stats: ['Armor', 'Vitality', 'Might'] },
+  { name: 'Verdant', fills: ['nature', 'green', 'poison'], stats: ['Vitality', 'Focus', 'Resist %'] },
+  { name: 'Radiance', fills: ['light', 'yellow', 'blue'], stats: ['Focus', 'Armor', 'Vitality'] },
+  { name: 'Arcana', fills: ['purple', 'blue', ''], stats: ['Focus', 'Crit %', 'Haste %'] },
+  { name: 'Passives', fills: ['', 'green', 'blue'], stats: ['Vitality', 'Armor', 'Might', 'Focus'] },
+  { name: '', fills: ['', 'fire', 'ice'], stats: ['Might', 'Focus', 'Crit %'] }, // Ungrouped
+];
+
+const ITEM_SLOTS = ['Weapon', 'Off-hand', 'Head', 'Chest', 'Hands', 'Feet', 'Ring', 'Amulet'];
+
+const PREFIXES = ['Ember', 'Frost', 'Glacier', 'Storm', 'Shadow', 'Iron', 'Obsidian', 'Gilded', 'Runed', 'Astral', 'Verdant', 'Crimson', 'Ashen', 'Shattered', 'Solar', 'Lunar', 'Blight', 'Tempest', 'Aegis', 'Rime', 'Cinder', 'Vortex', 'Spectral', 'Warden', 'Arcane', 'Valkyrie', 'Draconic', 'Dusk', 'Dawn', 'Silent'];
+const SKILL_NOUNS = ['Bolt', 'Nova', 'Strike', 'Lance', 'Ward', 'Surge', 'Step', 'Brand', 'Pulse', 'Vortex', 'Aegis', 'Edge', 'Rift', 'Torrent', 'Spire', 'Sigil', 'Echo', 'Flurry', 'Grasp', 'Catalyst', 'Pact', 'Veil', 'Bane', 'Bloom', 'Fang', 'Chant', 'Mantle', 'Shatter', 'Focus', 'Mastery'];
+const ITEM_NOUNS = {
+  Weapon: ['Blade', 'Staff', 'Halberd', 'Scepter', 'Dagger', 'Greatsword', 'Wand', 'Spear'],
+  'Off-hand': ['Orb', 'Tome', 'Buckler', 'Focus', 'Kite Shield', 'Lantern', 'Censer'],
+  Head: ['Crown', 'Hood', 'Helm', 'Circlet', 'Diadem', 'Mask', 'Coif'],
+  Chest: ['Robe', 'Cuirass', 'Mantle', 'Vestments', 'Hauberk', 'Tunic', 'Plate'],
+  Hands: ['Gauntlets', 'Gloves', 'Wraps', 'Bracers', 'Grips', 'Mitts'],
+  Feet: ['Greaves', 'Boots', 'Treads', 'Sabatons', 'Sandals', 'Striders'],
+  Ring: ['Band', 'Signet', 'Loop', 'Coil', 'Ring', 'Seal'],
+  Amulet: ['Pendant', 'Talisman', 'Amulet', 'Locket', 'Charm', 'Medallion'],
+};
+
+function seededRand(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+const rand = seededRand(42071);
+const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+
+function makeSkills() {
+  const out = [];
+  const used = new Set();
+  for (let i = 0; i < 300; i++) {
+    const g = SKILL_GROUPS[i % SKILL_GROUPS.length];
+    let name;
+    for (let t = 0; t < 20; t++) {
+      name = `${pick(PREFIXES)} ${pick(SKILL_NOUNS)}${t > 4 ? ` ${['II', 'III', 'EX', 'Prime'][t % 4]}` : ''}`;
+      if (!used.has(name.toLowerCase())) break;
+    }
+    used.add(name.toLowerCase());
+    const max = pick([1, 1, 3, 5, 5, 5, 10]);
+    const fill = pick(g.fills);
+    const s1 = pick(g.stats);
+    const v1 = s1.includes('%') ? Math.ceil(rand() * 5) : Math.ceil(rand() * 4);
+    const mods = [`${s1} +${v1}`];
+    if (rand() > 0.45) {
+      const s2 = pick(g.stats.filter(x => x !== s1));
+      if (s2) mods.push(`${s2} +${Math.ceil(rand() * 3)}`);
+    }
+    out.push({
+      id: `sk-${i + 1}`,
+      name,
+      group: g.name,
+      max,
+      fill,
+      modsText: mods.join(', '),
+      notes: `Per rank effect for ${name}. Synergizes with ${g.name || 'general'} builds.`,
+    });
+  }
+  return out;
+}
+
+function makeItems() {
+  const out = [];
+  const used = new Set();
+  for (let i = 0; i < 200; i++) {
+    const slot = ITEM_SLOTS[i % ITEM_SLOTS.length];
+    const nouns = ITEM_NOUNS[slot];
+    let name;
+    for (let t = 0; t < 20; t++) {
+      name = `${pick(PREFIXES)} ${pick(nouns)}${t > 4 ? ` +${t - 3}` : ''}`;
+      if (!used.has(name.toLowerCase())) break;
+    }
+    used.add(name.toLowerCase());
+    const statPool = BUILD_STATS.map(s => s.name).concat(['Resist %']);
+    const s1 = pick(statPool);
+    const v1 = s1 === 'Vitality' || s1 === 'Armor' ? (15 + Math.floor(rand() * 45)) : (2 + Math.floor(rand() * 10));
+    const mods = [`${s1} +${v1}`];
+    if (rand() > 0.35) {
+      const s2 = pick(statPool.filter(x => x !== s1));
+      const v2 = s2 === 'Vitality' || s2 === 'Armor' ? (10 + Math.floor(rand() * 25)) : (1 + Math.floor(rand() * 6));
+      mods.push(`${s2} +${v2}`);
+    }
+    out.push({
+      id: `it-${i + 1}`,
+      name,
+      group: slot,
+      icon: '',
+      modsText: mods.join(', '),
+      notes: `Found in Act ${1 + (i % 4)}. ${slot} slot gear.`,
+    });
+  }
+  return out;
+}
+
+const state = {
+  skills: makeSkills(),
+  items: makeItems(),
+  equipped: {
+    Weapon: '', 'Off-hand': '', Head: '', Chest: '', Ring: '', Amulet: '',
+  },
+  skillSlots: [
+    { id: 'slot1', label: 'Core Skill', skill: '', rank: 5 },
+    { id: 'slot2', label: 'AoE Burst', skill: '', rank: 3 },
+    { id: 'slot3', label: 'Utility', skill: '', rank: 1 },
+    { id: 'slot4', label: 'Keystone', skill: '', rank: 0 },
+  ],
+  recentSkills: [],
+  recentItems: {}, // slotType -> [names]
+  // Library state
+  libKind: 'skills',
+  libGroup: '__ALL__',
+  libQuery: '',
+  libFilterFill: '',
+  libFilterStat: '',
+  libSelectedId: null,
+  libSelectMode: false,
+  libChecked: new Set(),
+  libLastCheckedIdx: null,
+  libLimit: 100,
+  libCreating: false,
+  // Picker state
+  picker: null, // { kind: 'item'|'skill', targetKey, slotType?, anchorEl, query, group, fill, stat, extraOpen, hiIdx }
+  importDiff: [],
+};
+
+// Seed initial build picks so totals & "In build" badges are immediately live
+state.equipped.Weapon = state.items.find(i => i.group === 'Weapon').name;
+state.equipped.Head = state.items.find(i => i.group === 'Head').name;
+state.equipped.Ring = state.items.find(i => i.group === 'Ring').name;
+state.skillSlots[0].skill = state.skills[0].name;
+state.skillSlots[1].skill = state.skills[1].name;
+state.skillSlots[2].skill = state.skills[2].name;
+state.recentSkills = [state.skills[0].name, state.skills[1].name, state.skills[11].name];
+state.recentItems.Ring = [state.items.find(i => i.group === 'Ring').name];
+state.libSelectedId = state.skills[0].id;
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+function fillCss(fill) {
+  if (!fill) return '';
+  const varName = COLOR_FILLS.includes(fill) ? `--color-pin-${fill}` : `--build-fill-${fill}`;
+  return `--node-fill:var(${varName});--node-edge:var(--build-edge-${fill},var(${varName}));`;
+}
+
+function parseMods(text) {
+  const mods = [];
+  const rest = [];
+  for (const raw of String(text ?? '').split(/,|;/)) {
+    const p = raw.trim();
+    if (!p) continue;
+    const m = /^(.+?)\s*([+\-])\s*(\d+(?:\.\d+)?)\s*(%)?$/.exec(p);
+    if (m) mods.push({ stat: m[1].trim(), value: Number(m[3]) * (m[2] === '-' ? -1 : 1), unit: m[4] || '' });
+    else rest.push(p);
+  }
+  return { mods, rest };
+}
+
+function modPillsHtml(text) {
+  const { mods, rest } = parseMods(text);
+  const statKeys = new Set(BUILD_STATS.map(s => norm(s.name)));
+  const pills = mods.map(m => {
+    const matched = statKeys.has(norm(m.stat)) || (m.unit === '%' && statKeys.has(norm(`${m.stat} %`)));
+    const cls = `build-delta tabular-nums${m.value < 0 ? ' down' : ''}${matched ? '' : ' unmatched'}`;
+    const sign = m.value > 0 ? '+' : '';
+    return `<span class="${cls}" title="${matched ? '' : 'Not in build attributes'}">${esc(m.stat)} ${sign}${m.value}${esc(m.unit)}</span>`;
+  });
+  rest.forEach(r => pills.push(`<span class="build-muted">${esc(r)}</span>`));
+  return pills.join('');
+}
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._tm);
+  toast._tm = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ── Top Bar Controls ─────────────────────────────────────────────────────────
+function setView(view) {
+  closePicker(false);
+  ['library', 'pickers', 'import'].forEach(v => {
+    $(`sec-${v}`).classList.toggle('hidden', v !== view);
+    $(`view-${v}`).setAttribute('aria-pressed', String(v === view));
+  });
+  if (view === 'pickers') renderSheet();
+  if (view === 'library') renderLibrary();
+}
+
+function setViewport(vp) {
+  document.body.classList.toggle('sim-phone', vp === 'phone');
+  $('vp-desktop').setAttribute('aria-pressed', String(vp === 'desktop'));
+  $('vp-phone').setAttribute('aria-pressed', String(vp === 'phone'));
+  closePicker(false);
+}
+
+function toggleTheme() {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  $('theme-btn').textContent = next === 'dark' ? 'Light theme' : 'Dark theme';
+}
+
+// ── Library Rendering & Logic ────────────────────────────────────────────────
+function currentList() { return state.libKind === 'skills' ? state.skills : state.items; }
+
+function getGroups(kind) {
+  const list = kind === 'skills' ? state.skills : state.items;
+  const counts = new Map();
+  for (const e of list) counts.set(e.group || '', (counts.get(e.group || '') || 0) + 1);
+  const names = [...counts.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const out = [{ key: '__ALL__', label: kind === 'skills' ? 'All skills' : 'All items', count: list.length }];
+  if (counts.has('')) out.push({ key: '', label: 'Ungrouped', count: counts.get('') });
+  for (const n of names) out.push({ key: n, label: n, count: counts.get(n) });
+  return out;
+}
+
+function filteredLibraryEntries() {
+  const list = currentList();
+  const tokens = norm(state.libQuery).split(' ').filter(Boolean);
+  return list.filter(e => {
+    if (state.libGroup !== '__ALL__' && (e.group || '') !== state.libGroup) return false;
+    if (state.libKind === 'skills' && state.libFilterFill && e.fill !== state.libFilterFill) return false;
+    if (state.libFilterStat) {
+      const { mods } = parseMods(e.modsText);
+      if (!mods.some(m => norm(m.stat) === norm(state.libFilterStat))) return false;
+    }
+    if (tokens.length) {
+      const hay = norm(`${e.name} ${e.group} ${e.fill || ''} ${e.modsText} ${e.notes}`);
+      if (!tokens.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+function setLibKind(kind) {
+  state.libKind = kind;
+  state.libGroup = '__ALL__';
+  state.libFilterFill = '';
+  state.libFilterStat = '';
+  state.libChecked.clear();
+  state.libCreating = false;
+  state.libLimit = 100;
+  const list = currentList();
+  state.libSelectedId = list[0]?.id ?? null;
+  $('tab-skills').setAttribute('aria-pressed', String(kind === 'skills'));
+  $('tab-items').setAttribute('aria-pressed', String(kind === 'items'));
+  $('rail-title').textContent = kind === 'skills' ? 'Skill groups' : 'Slot types';
+  $('new-kind-lbl').textContent = kind === 'skills' ? 'skill' : 'item';
+  renderLibrary();
+}
+
+function renderLibrary() {
+  $('cnt-skills').textContent = state.skills.length;
+  $('cnt-items').textContent = state.items.length;
+
+  const groups = getGroups(state.libKind);
+  const activeSlots = new Set(Object.keys(state.equipped).map(norm));
+
+  // Desktop rail
+  $('rail-list').innerHTML = groups.map(g => {
+    const inBuild = state.libKind === 'items' && g.key !== '__ALL__' && activeSlots.has(norm(g.key));
+    return `<button class="rail-item${state.libGroup === g.key ? ' active' : ''}" onclick="selectLibGroup('${esc(g.key)}')">
+      <span style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+        ${esc(g.label)}${inBuild ? '<span style="width:6px;height:6px;border-radius:50%;background:var(--color-accent);flex-shrink:0;" title="Slot in this build"></span>' : ''}
+      </span>
+      <span class="rail-count tabular-nums">${g.count}</span>
+    </button>`;
+  }).join('');
+
+  // Phone horizontal group pills
+  $('mobile-groups').innerHTML = groups.map(g =>
+    `<button class="chip" aria-pressed="${state.libGroup === g.key}" onclick="selectLibGroup('${esc(g.key)}')">${esc(g.label)} <span class="tabular-nums">${g.count}</span></button>`
+  ).join('');
+
+  // Quick filter chips (stats + top colours for skills)
+  const statChips = BUILD_STATS.slice(0, 6).map(s =>
+    `<button class="chip" aria-pressed="${state.libFilterStat === s.name}" onclick="toggleLibStat('${esc(s.name)}')">${esc(s.name)}</button>`
+  );
+  const fillChips = state.libKind === 'skills' ? ['fire', 'ice', 'lightning', 'dark', 'nature'].map(f =>
+    `<button class="chip" aria-pressed="${state.libFilterFill === f}" onclick="toggleLibFill('${f}')"><span class="dot" style="${fillCss(f)}"></span>${f[0].toUpperCase() + f.slice(1)}</button>`
+  ) : [];
+  $('lib-filter-chips').innerHTML = [...statChips, ...fillChips].join('');
+
+  // Filtered rows (capped for crisp DOM speed)
+  const matches = filteredLibraryEntries();
+  const visible = matches.slice(0, state.libLimit);
+  const inBuildSkills = new Set(state.skillSlots.map(s => norm(s.skill)).filter(Boolean));
+  const inBuildItems = new Set(Object.values(state.equipped).map(norm).filter(Boolean));
+
+  $('lib-result-meta').textContent = `Showing ${visible.length} of ${matches.length} ${state.libKind}`;
+
+  if (!visible.length) {
+    $('lib-rows').innerHTML = `<div style="padding:24px 14px;text-align:center;">
+      <div class="build-muted" style="margin-bottom:8px;">No ${state.libKind} match your filter.</div>
+      ${state.libQuery ? `<button class="btn btn-secondary btn-xs" onclick="startNewEntry('${esc(state.libQuery)}')">+ Create “${esc(state.libQuery)}”</button>` : ''}
+    </div>`;
+  } else {
+    $('lib-rows').innerHTML = visible.map((e, idx) => {
+      const active = !state.libCreating && e.id === state.libSelectedId;
+      const checked = state.libChecked.has(e.id);
+      const used = state.libKind === 'skills' ? inBuildSkills.has(norm(e.name)) : inBuildItems.has(norm(e.name));
+      return `<div class="lib-row${active ? ' active' : ''}" role="option" aria-selected="${active}" data-id="${e.id}" onclick="onRowClick(event,'${e.id}',${idx})">
+        ${state.libSelectMode || state.libChecked.size > 0 ? `<input type="checkbox" class="lib-row-check" ${checked ? 'checked' : ''} onclick="event.stopPropagation(); toggleCheck('${e.id}',${idx},event.shiftKey)" aria-label="Select ${esc(e.name)}">` : ''}
+        <div class="lib-row-main">
+          <div class="lib-row-top">
+            ${e.fill ? `<span class="dot" style="${fillCss(e.fill)}"></span>` : ''}
+            <span class="lib-row-name">${esc(e.name)}</span>
+            ${state.libKind === 'skills' ? `<span class="build-muted tabular-nums">max ${e.max}</span>` : ''}
+            ${used ? `<span class="in-build-pill">In build</span>` : ''}
+            <span class="build-muted" style="margin-left:auto;">${esc(e.group || 'Ungrouped')}</span>
+          </div>
+          <div class="build-mods">${modPillsHtml(e.modsText)}</div>
+        </div>
+      </div>`;
+    }).join('') + (matches.length > visible.length
+      ? `<div style="padding:10px;text-align:center;"><button class="btn btn-secondary btn-xs" onclick="state.libLimit+=150;renderLibrary();">Show more (${matches.length - visible.length} remaining)</button></div>`
+      : '');
+  }
+
+  renderBulkBar(groups);
+  renderEditPane(groups);
+}
+
+function selectLibGroup(g) { state.libGroup = g; state.libLimit = 100; renderLibrary(); }
+function toggleLibStat(s) { state.libFilterStat = state.libFilterStat === s ? '' : s; renderLibrary(); }
+function toggleLibFill(f) { state.libFilterFill = state.libFilterFill === f ? '' : f; renderLibrary(); }
+function toggleSelectMode() {
+  state.libSelectMode = !state.libSelectMode;
+  if (!state.libSelectMode) state.libChecked.clear();
+  $('lib-select-toggle').setAttribute('aria-pressed', String(state.libSelectMode));
+  renderLibrary();
+}
+
+function onRowClick(ev, id, idx) {
+  if (ev.shiftKey || state.libSelectMode) {
+    toggleCheck(id, idx, ev.shiftKey);
+    return;
+  }
+  state.libCreating = false;
+  state.libSelectedId = id;
+  renderLibrary();
+  $('lib-edit-pane').classList.add('mobile-open');
+}
+
+function toggleCheck(id, idx, shift) {
+  const matches = filteredLibraryEntries().slice(0, state.libLimit);
+  if (shift && state.libLastCheckedIdx !== null) {
+    const [a, b] = [Math.min(state.libLastCheckedIdx, idx), Math.max(state.libLastCheckedIdx, idx)];
+    for (let i = a; i <= b; i++) state.libChecked.add(matches[i].id);
+  } else {
+    if (state.libChecked.has(id)) state.libChecked.delete(id);
+    else state.libChecked.add(id);
+  }
+  state.libLastCheckedIdx = idx;
+  renderLibrary();
+}
+
+function clearSelection() {
+  state.libChecked.clear();
+  state.libSelectMode = false;
+  $('lib-select-toggle').setAttribute('aria-pressed', 'false');
+  renderLibrary();
+}
+
+function renderBulkBar(groups) {
+  const n = state.libChecked.size;
+  $('bulk-bar').classList.toggle('hidden', n === 0);
+  if (!n) return;
+  $('bulk-count').textContent = `${n} selected`;
+  const opts = groups.filter(g => g.key !== '__ALL__').map(g => `<option value="${esc(g.key)}">${esc(g.label)}</option>`).join('');
+  $('bulk-move-sel').innerHTML = opts;
+  const isSkills = state.libKind === 'skills';
+  $('bulk-fill-sel').classList.toggle('hidden', !isSkills);
+  $('bulk-fill-btn').classList.toggle('hidden', !isSkills);
+  if (isSkills) {
+    $('bulk-fill-sel').innerHTML = `<option value="">No colour</option>` + ALL_FILLS.map(f => `<option value="${f}">${f[0].toUpperCase() + f.slice(1)}</option>`).join('');
+  }
+}
+
+function bulkMove() {
+  const target = $('bulk-move-sel').value;
+  let moved = 0;
+  for (const e of currentList()) {
+    if (state.libChecked.has(e.id)) { e.group = target; moved++; }
+  }
+  toast(`Moved ${moved} ${state.libKind} to “${target || 'Ungrouped'}”`);
+  clearSelection();
+}
+function bulkSetFill() {
+  const fill = $('bulk-fill-sel').value;
+  let n = 0;
+  for (const e of state.skills) {
+    if (state.libChecked.has(e.id)) { e.fill = fill; n++; }
+  }
+  toast(`Updated colour on ${n} skills`);
+  clearSelection();
+}
+function bulkDelete() {
+  const n = state.libChecked.size;
+  if (state.libKind === 'skills') state.skills = state.skills.filter(e => !state.libChecked.has(e.id));
+  else state.items = state.items.filter(e => !state.libChecked.has(e.id));
+  toast(`Deleted ${n} ${state.libKind} (single note save)`);
+  clearSelection();
+}
+
+function addGroup() {
+  const name = prompt(state.libKind === 'skills' ? 'New skill group name (## heading):' : 'New item slot type (## heading):');
+  if (!name || !name.trim()) return;
+  state.libGroup = name.trim();
+  startNewEntry('', name.trim());
+  toast(`Created group “${name.trim()}” — add its first entry`);
+}
+
+function renderEditPane(groups) {
+  const isSkills = state.libKind === 'skills';
+  const entry = state.libCreating ? null : currentList().find(e => e.id === state.libSelectedId);
+  $('edit-heading').textContent = state.libCreating ? `New ${isSkills ? 'skill' : 'item'}` : `Edit ${isSkills ? 'skill' : 'item'}`;
+  $('ed-group-label').textContent = isSkills ? 'Group (## heading)' : 'Slot type (## heading)';
+  $('ed-mods-label').textContent = isSkills ? 'Modifiers per rank' : 'Modifiers';
+  $('ed-max-wrap').classList.toggle('hidden', !isSkills);
+  $('ed-fill-wrap').classList.toggle('hidden', !isSkills);
+  $('ed-icon-wrap').classList.toggle('hidden', isSkills);
+
+  const gOpts = groups.filter(g => g.key !== '__ALL__');
+  if (state.libGroup !== '__ALL__' && !gOpts.some(g => g.key === state.libGroup)) {
+    gOpts.push({ key: state.libGroup, label: state.libGroup || 'Ungrouped' });
+  }
+  $('ed-group').innerHTML = gOpts.map(g => `<option value="${esc(g.key)}">${esc(g.label)}</option>`).join('');
+
+  $('ed-name').value = entry ? entry.name : (state._draftName || '');
+  $('ed-group').value = entry ? (entry.group || '') : (state._draftGroup ?? (state.libGroup === '__ALL__' ? (isSkills ? '' : 'Weapon') : state.libGroup));
+  $('ed-max').value = entry ? entry.max : 1;
+  $('ed-mods').value = entry ? entry.modsText : '';
+  $('ed-notes').value = entry ? entry.notes : '';
+  $('ed-icon').value = entry ? (entry.icon || '') : '';
+  state._draftFill = entry ? (entry.fill || '') : '';
+
+  renderSwatches();
+  $('stat-insert-bar').innerHTML = BUILD_STATS.map(s =>
+    `<button type="button" class="stat-insert-btn" onclick="insertStat('${esc(s.name)}')">+${esc(s.name)}</button>`
+  ).join('');
+  updateModsPreview();
+
+  const used = entry && (isSkills
+    ? state.skillSlots.some(s => norm(s.skill) === norm(entry.name))
+    : Object.values(state.equipped).some(n => norm(n) === norm(entry.name)));
+  $('ed-usage-hint').textContent = used
+    ? 'Used in this build. Renaming will update this build’s picks automatically.'
+    : 'Not used in the current build (other builds sharing this note may use it).';
+  $('ed-dirty-state').textContent = state.libCreating ? 'New entry' : 'Saved in note';
+}
+
+function renderSwatches() {
+  const f = state._draftFill || '';
+  $('ed-swatches').innerHTML = `<button type="button" class="swatch-btn none" title="No colour" aria-pressed="${!f}" onclick="setDraftFill('')"></button>`
+    + ALL_FILLS.map(c => `<button type="button" class="swatch-btn" title="${c}" style="${fillCss(c)}" aria-pressed="${f === c}" onclick="setDraftFill('${c}')"></button>`).join('');
+}
+function setDraftFill(c) { state._draftFill = c; $('ed-dirty-state').textContent = 'Unsaved changes'; renderSwatches(); }
+function insertStat(stat) {
+  const el = $('ed-mods');
+  const v = el.value.trim();
+  el.value = v ? `${v}, ${stat} +` : `${stat} +`;
+  el.focus();
+  updateModsPreview();
+}
+function updateModsPreview() {
+  $('ed-mods-preview').innerHTML = modPillsHtml($('ed-mods').value);
+}
+$('ed-mods').addEventListener('input', () => { $('ed-dirty-state').textContent = 'Unsaved changes'; updateModsPreview(); });
+$('ed-name').addEventListener('input', () => { $('ed-dirty-state').textContent = 'Unsaved changes'; });
+
+function startNewEntry(prefillName = '', prefillGroup) {
+  state.libCreating = true;
+  state._draftName = prefillName;
+  state._draftGroup = prefillGroup;
+  renderLibrary();
+  $('lib-edit-pane').classList.add('mobile-open');
+  $('ed-name').focus();
+}
+
+function closeMobileEdit() { $('lib-edit-pane').classList.remove('mobile-open'); }
+
+function saveCurrent(andNew) {
+  const name = $('ed-name').value.trim();
+  if (!name) return;
+  const isSkills = state.libKind === 'skills';
+  const payload = {
+    name,
+    group: $('ed-group').value,
+    modsText: $('ed-mods').value.trim(),
+    notes: $('ed-notes').value.trim(),
+    ...(isSkills ? { max: Math.max(1, Number($('ed-max').value) || 1), fill: state._draftFill || '' } : { icon: $('ed-icon').value.trim() }),
+  };
+  if (state.libCreating) {
+    const item = { id: `${isSkills ? 'sk' : 'it'}-${Date.now()}`, ...payload };
+    currentList().unshift(item);
+    state.libSelectedId = item.id;
+    state.libCreating = false;
+    toast(`Added “${name}” to note`);
+  } else {
+    const existing = currentList().find(e => e.id === state.libSelectedId);
+    if (existing) Object.assign(existing, payload);
+    toast(`Saved “${name}” to note`);
+  }
+  state._draftName = '';
+  state._draftGroup = undefined;
+  if (andNew) startNewEntry();
+  else renderLibrary();
+}
+
+function duplicateCurrent() {
+  const existing = currentList().find(e => e.id === state.libSelectedId);
+  if (!existing) return;
+  const copy = { ...existing, id: `dup-${Date.now()}`, name: `${existing.name} (Copy)` };
+  currentList().unshift(copy);
+  state.libSelectedId = copy.id;
+  state.libCreating = false;
+  toast(`Duplicated “${existing.name}”`);
+  renderLibrary();
+}
+
+function deleteCurrent() {
+  const existing = currentList().find(e => e.id === state.libSelectedId);
+  if (!existing) return;
+  if (state.libKind === 'skills') state.skills = state.skills.filter(e => e.id !== existing.id);
+  else state.items = state.items.filter(e => e.id !== existing.id);
+  state.libSelectedId = currentList()[0]?.id ?? null;
+  toast(`Deleted “${existing.name}”`);
+  closeMobileEdit();
+  renderLibrary();
+}
+
+// ── Build Sheet & Searchable Combobox Pickers ────────────────────────────────
+function computeTotals() {
+  const totals = new Map(BUILD_STATS.map(s => [norm(s.name), { ...s, bonus: 0 }]));
+  const apply = (modsText, mult = 1) => {
+    for (const m of parseMods(modsText).mods) {
+      const row = totals.get(norm(m.stat)) || (m.unit === '%' ? totals.get(norm(`${m.stat} %`)) : null);
+      if (row) row.bonus += m.value * mult;
+    }
+  };
+  for (const [slot, name] of Object.entries(state.equipped)) {
+    const it = state.items.find(i => i.group === slot && norm(i.name) === norm(name));
+    if (it) apply(it.modsText, 1);
+  }
+  for (const sl of state.skillSlots) {
+    const sk = state.skills.find(s => norm(s.name) === norm(sl.skill));
+    if (sk && sl.rank > 0) apply(sk.modsText, Math.min(sl.rank, sk.max));
+  }
+  return [...totals.values()];
+}
+
+function renderSheet() {
+  $('sheet-stats').innerHTML = computeTotals().map(s => `
+    <div class="stat-row">
+      <span>${esc(s.name)}</span>
+      <span class="stat-val tabular-nums">
+        ${s.base + s.bonus}${esc(s.suffix)}
+        ${s.bonus ? `<span class="build-delta${s.bonus < 0 ? ' down' : ''}">${s.bonus > 0 ? '+' : ''}${s.bonus}${esc(s.suffix)}</span>` : ''}
+      </span>
+    </div>`).join('');
+
+  $('sheet-equip').innerHTML = Object.entries(state.equipped).map(([slot, name]) => {
+    const it = state.items.find(i => i.group === slot && norm(i.name) === norm(name));
+    const count = state.items.filter(i => i.group === slot).length;
+    return `<button type="button" class="slot-btn${it ? '' : ' empty'}" onclick="openItemPicker(this,'${esc(slot)}')">
+      <span class="slot-type">${esc(slot)} · ${count}</span>
+      <span class="slot-name">${it ? esc(it.name) : '— Choose item —'}</span>
+      ${it ? `<div class="build-mods">${modPillsHtml(it.modsText)}</div>` : ''}
+    </button>`;
+  }).join('');
+
+  $('sheet-skills').innerHTML = state.skillSlots.map(sl => {
+    const sk = state.skills.find(s => norm(s.name) === norm(sl.skill));
+    return `<button type="button" class="skill-node${sk ? (sk.fill ? ' filled' : '') : ' empty'}" style="${sk?.fill ? fillCss(sk.fill) : ''}"
+      onclick="openSkillPicker(this,'${sl.id}')">
+      <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+        <span class="slot-type">${esc(sl.label)}</span>
+        ${sk ? `<span class="build-muted mono">Rank ${Math.min(sl.rank || 1, sk.max)}/${sk.max}</span>` : ''}
+      </div>
+      <span class="slot-name">${sk ? esc(sk.name) : '+ Pick skill from 300…'}</span>
+      ${sk ? `<div class="build-mods">${modPillsHtml(sk.modsText)}</div>` : ''}
+    </button>`;
+  }).join('');
+}
+
+function openItemPicker(btn, slotType) {
+  state.picker = { kind: 'item', targetKey: slotType, slotType, anchorEl: btn, query: '', group: '', fill: '', stat: '', extraOpen: false, hiIdx: 0 };
+  showPicker();
+}
+function openSkillPicker(btn, slotId) {
+  state.picker = { kind: 'skill', targetKey: slotId, anchorEl: btn, query: '', group: '', fill: '', stat: '', extraOpen: false, hiIdx: 0 };
+  showPicker();
+}
+
+function showPicker() {
+  const p = state.picker;
+  $('picker-backdrop').classList.remove('hidden');
+  const pop = $('picker-pop');
+  pop.classList.remove('hidden');
+  $('picker-input').value = '';
+  $('picker-input').placeholder = p.kind === 'item' ? `Search ${p.slotType} items or stats…` : 'Search 300 skills, groups, colours, stats…';
+  $('picker-filter-btn').classList.toggle('hidden', p.kind === 'item');
+  $('picker-extra-chips').classList.add('hidden');
+  $('picker-filter-btn').setAttribute('aria-pressed', 'false');
+
+  // Position near anchor on desktop
+  if (!document.body.classList.contains('sim-phone') && window.innerWidth > 640) {
+    const r = p.anchorEl.getBoundingClientRect();
+    const top = Math.min(window.innerHeight - 450, r.bottom + 6);
+    const left = Math.min(window.innerWidth - 350, Math.max(8, r.left));
+    pop.style.top = `${Math.max(8, top)}px`;
+    pop.style.left = `${left}px`;
+  }
+  renderPicker();
+  setTimeout(() => $('picker-input').focus(), 10);
+}
+
+function closePicker(returnFocus) {
+  const anchor = state.picker?.anchorEl;
+  state.picker = null;
+  $('picker-backdrop').classList.add('hidden');
+  $('picker-pop').classList.add('hidden');
+  if (returnFocus && anchor) anchor.focus();
+}
+
+function togglePickerExtraFilters() {
+  if (!state.picker) return;
+  state.picker.extraOpen = !state.picker.extraOpen;
+  $('picker-filter-btn').setAttribute('aria-pressed', String(state.picker.extraOpen));
+  $('picker-extra-chips').classList.toggle('hidden', !state.picker.extraOpen);
+}
+
+function pickerChoices() {
+  const p = state.picker;
+  const pool = p.kind === 'item' ? state.items.filter(i => i.group === p.slotType) : state.skills;
+  const tokens = norm(p.query).split(' ').filter(Boolean);
+  return pool.filter(e => {
+    if (p.group && (e.group || '') !== p.group) return false;
+    if (p.fill && e.fill !== p.fill) return false;
+    if (p.stat) {
+      const { mods } = parseMods(e.modsText);
+      if (!mods.some(m => norm(m.stat) === norm(p.stat))) return false;
+    }
+    if (tokens.length) {
+      const hay = norm(`${e.name} ${e.group} ${e.fill || ''} ${e.modsText} ${e.notes}`);
+      if (!tokens.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+function renderPicker() {
+  const p = state.picker;
+  if (!p) return;
+
+  // Quick chips: for items -> build stats; for skills -> skill groups
+  if (p.kind === 'item') {
+    $('picker-chips').innerHTML = BUILD_STATS.map(s =>
+      `<button type="button" class="chip" aria-pressed="${p.stat === s.name}" onclick="state.picker.stat=state.picker.stat==='${esc(s.name)}'?'':'${esc(s.name)}';state.picker.hiIdx=0;renderPicker();">${esc(s.name)}</button>`
+    ).join('');
+  } else {
+    const groups = [...new Set(state.skills.map(s => s.group).filter(Boolean))].sort();
+    $('picker-chips').innerHTML = `<button type="button" class="chip" aria-pressed="${!p.group}" onclick="state.picker.group='';state.picker.hiIdx=0;renderPicker();">All</button>`
+      + groups.map(g => `<button type="button" class="chip" aria-pressed="${p.group === g}" onclick="state.picker.group=state.picker.group==='${esc(g)}'?'':'${esc(g)}';state.picker.hiIdx=0;renderPicker();">${esc(g)}</button>`).join('');
+    $('picker-extra-chips').innerHTML = ['fire', 'ice', 'lightning', 'dark', 'nature', 'light'].map(f =>
+      `<button type="button" class="chip" aria-pressed="${p.fill === f}" onclick="state.picker.fill=state.picker.fill==='${f}'?'':'${f}';state.picker.hiIdx=0;renderPicker();"><span class="dot" style="${fillCss(f)}"></span>${f}</button>`
+    ).join('') + BUILD_STATS.slice(0, 5).map(s =>
+      `<button type="button" class="chip" aria-pressed="${p.stat === s.name}" onclick="state.picker.stat=state.picker.stat==='${esc(s.name)}'?'':'${esc(s.name)}';state.picker.hiIdx=0;renderPicker();">${esc(s.name)}</button>`
+    ).join('');
+  }
+
+  const currentVal = p.kind === 'item' ? state.equipped[p.targetKey] : state.skillSlots.find(s => s.id === p.targetKey)?.skill;
+  const matches = pickerChoices();
+  const isUnfiltered = !p.query && !p.group && !p.fill && !p.stat;
+  const recents = isUnfiltered ? (p.kind === 'item' ? (state.recentItems[p.slotType] || []) : state.recentSkills) : [];
+  const recentObjs = recents.map(n => matches.find(m => norm(m.name) === norm(n))).filter(Boolean);
+  const recentNames = new Set(recentObjs.map(o => norm(o.name)));
+  const rest = matches.filter(m => !recentNames.has(norm(m.name))).slice(0, 80);
+
+  const flat = [...recentObjs, ...rest];
+  p._flat = flat;
+  if (p.hiIdx >= flat.length) p.hiIdx = Math.max(0, flat.length - 1);
+
+  const inBuildSkills = new Set(state.skillSlots.map(s => norm(s.skill)).filter(Boolean));
+  const rowHtml = (e, flatIdx) => {
+    const sel = norm(currentVal) === norm(e.name);
+    const hi = flatIdx === p.hiIdx;
+    const used = p.kind === 'skill' && inBuildSkills.has(norm(e.name)) && !sel;
+    return `<button type="button" id="po-${flatIdx}" role="option" aria-selected="${sel}"
+      class="picker-opt${sel ? ' selected' : ''}${hi ? ' highlighted' : ''}"
+      onmouseenter="state.picker.hiIdx=${flatIdx}" onclick="pickValue('${esc(e.name)}')">
+      <div class="picker-opt-top">
+        ${e.fill ? `<span class="dot" style="${fillCss(e.fill)}"></span>` : ''}
+        <span class="picker-opt-name">${esc(e.name)}</span>
+        ${p.kind === 'skill' ? `<span class="build-muted tabular-nums">max ${e.max}</span>` : ''}
+        ${used ? `<span class="in-build-pill">In build</span>` : ''}
+      </div>
+      <div class="build-mods">${modPillsHtml(e.modsText)}</div>
+    </button>`;
+  };
+
+  let html = '';
+  let idx = 0;
+  if (recentObjs.length) {
+    html += `<div class="picker-section-label">Recent</div>`;
+    for (const e of recentObjs) html += rowHtml(e, idx++);
+  }
+  if (rest.length) {
+    html += `<div class="picker-section-label">${isUnfiltered ? `All (${matches.length})` : `Matches (${matches.length})`}</div>`;
+    for (const e of rest) html += rowHtml(e, idx++);
+  }
+  if (!flat.length) {
+    html = `<div style="padding:18px 10px;text-align:center;">
+      <div class="build-muted" style="margin-bottom:8px;">No matching ${p.kind === 'item' ? p.slotType : 'skills'}.</div>
+      ${p.query ? `<button type="button" class="btn btn-secondary btn-xs" onclick="openLibraryFromPicker('${esc(p.query)}')">+ Create “${esc(p.query)}” in Library</button>` : ''}
+    </div>`;
+  }
+  $('picker-list').innerHTML = html;
+  $('picker-input').setAttribute('aria-activedescendant', flat.length ? `po-${p.hiIdx}` : '');
+  $('picker-clear-btn').disabled = !currentVal;
+}
+
+function pickValue(name) {
+  const p = state.picker;
+  if (!p) return;
+  if (p.kind === 'item') {
+    state.equipped[p.targetKey] = name;
+    if (name) {
+      const list = (state.recentItems[p.slotType] || []).filter(x => norm(x) !== norm(name));
+      state.recentItems[p.slotType] = [name, ...list].slice(0, 5);
+    }
+  } else {
+    const sl = state.skillSlots.find(s => s.id === p.targetKey);
+    if (sl) { sl.skill = name; if (name && !sl.rank) sl.rank = 1; }
+    if (name) state.recentSkills = [name, ...state.recentSkills.filter(x => norm(x) !== norm(name))].slice(0, 5);
+  }
+  closePicker(true);
+  renderSheet();
+}
+
+function openLibraryFromPicker(prefill = '') {
+  const p = state.picker;
+  const kind = p?.kind === 'item' ? 'items' : 'skills';
+  const group = p?.kind === 'item' ? p.slotType : '__ALL__';
+  closePicker(false);
+  setView('library');
+  setLibKind(kind);
+  state.libGroup = group;
+  if (prefill) startNewEntry(prefill, group === '__ALL__' ? '' : group);
+  else renderLibrary();
+}
+
+// ── AI Paste-Import Preview ──────────────────────────────────────────────────
+function loadSamplePaste() {
+  const existingSkill = state.skills[0];
+  const unchangedSkill = state.skills[1];
+  const existingItem = state.items.find(i => i.group === 'Ring');
+  $('import-text').value = `# Skills
+## Cryomancy
+- Glacial Comet (max 5, Ice): Cold dmg % +8, Crit % +2
+  Calls down a shard of permafrost.
+- ${existingSkill.name} (max ${existingSkill.max + 1}, ${existingSkill.fill || 'Fire'}): ${existingSkill.modsText}, Haste % +2
+  Updated rank cap and added haste bonus.
+- ${unchangedSkill.name} (max ${unchangedSkill.max}${unchangedSkill.fill ? ', ' + unchangedSkill.fill : ''}): ${unchangedSkill.modsText}
+  ${unchangedSkill.notes}
+
+# Items
+## Ring
+- Starlight Signet: Focus +9, Crit % +4
+  Dropped by the Astral Archivist.
+- ${existingItem.name}: ${existingItem.modsText}, Vitality +25
+  Upgraded at the forge.`;
+  parseImportPreview();
+}
+
+function parseImportPreview() {
+  const lines = $('import-text').value.split('\n');
+  let part = 'skills', group = '';
+  const parsed = [];
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (/^#\s+skills/i.test(line)) { part = 'skills'; group = ''; continue; }
+    if (/^#\s+items/i.test(line)) { part = 'items'; group = ''; continue; }
+    const h2 = /^##\s+(.+)$/.exec(line);
+    if (h2) { group = h2[1].trim(); continue; }
+    const b = /^-\s+(.+)$/.exec(line);
+    if (b) {
+      const [head, ...rest] = b[1].split(':');
+      const modsText = rest.join(':').trim();
+      let name = head.trim(), max = 1, fill = '';
+      if (part === 'skills') {
+        const tm = /\(([^)]+)\)$/.exec(name);
+        if (tm) {
+          name = name.slice(0, tm.index).trim();
+          for (const tok of tm[1].split(',').map(s => s.trim())) {
+            const mm = /^max\s+(\d+)$/i.exec(tok);
+            if (mm) max = Number(mm[1]);
+            else if (ALL_FILLS.includes(tok.toLowerCase())) fill = tok.toLowerCase();
+          }
+        }
+      }
+      parsed.push({ kind: part, group, name, max, fill, modsText, notes: '' });
+    } else if (/^\s{2,}/.test(line) && parsed.length) {
+      parsed[parsed.length - 1].notes += (parsed[parsed.length - 1].notes ? '\n' : '') + line.trim();
+    }
+  }
+
+  const diff = parsed.map((p, idx) => {
+    const pool = p.kind === 'skills' ? state.skills : state.items;
+    const old = pool.find(e => norm(e.name) === norm(p.name) && (p.kind === 'skills' || norm(e.group) === norm(p.group)));
+    let status = 'new';
+    if (old) {
+      const same = old.modsText === p.modsText && (p.kind === 'items' || (old.max === p.max && (old.fill || '') === (p.fill || '')));
+      status = same ? 'same' : 'changed';
+    }
+    return { idx, ...p, old, status, checked: status !== 'same' };
+  });
+  state.importDiff = diff;
+  renderImportPreview();
+}
+
+function renderImportPreview() {
+  const diff = state.importDiff;
+  const nNew = diff.filter(d => d.status === 'new').length;
+  const nChg = diff.filter(d => d.status === 'changed').length;
+  const nSame = diff.filter(d => d.status === 'same').length;
+  $('import-summary').textContent = diff.length ? `${nNew} new · ${nChg} changed · ${nSame} unchanged` : 'Nothing parsed';
+  $('import-apply-btn').disabled = !diff.some(d => d.checked);
+
+  $('import-preview').innerHTML = diff.map(d => `
+    <label style="display:flex;align-items:flex-start;gap:8px;padding:8px;border:1px solid var(--color-border-subtle);border-radius:var(--radius-sm);opacity:${d.status === 'same' ? 0.6 : 1};">
+      <input type="checkbox" style="margin-top:3px;accent-color:var(--color-accent);" ${d.checked ? 'checked' : ''} ${d.status === 'same' ? 'disabled' : ''}
+        onchange="state.importDiff[${d.idx}].checked=this.checked;renderImportPreview();">
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="diff-badge ${d.status === 'new' ? 'diff-new' : d.status === 'changed' ? 'diff-chg' : 'diff-same'}">${d.status.toUpperCase()}</span>
+          <strong>${esc(d.name)}</strong>
+          <span class="build-muted">${d.kind === 'skills' ? 'Skill' : 'Item'} · ${esc(d.group || 'Ungrouped')}</span>
+        </div>
+        ${d.status === 'changed' ? `<div class="build-muted">Was: ${esc(d.old.modsText)} ${d.kind === 'skills' ? `(max ${d.old.max})` : ''}</div>` : ''}
+        <div class="build-mods">${modPillsHtml(d.modsText)}</div>
+      </div>
+    </label>`).join('') || '<p class="build-muted">Paste markdown on the left to preview changes.</p>';
+}
+
+function applyImport() {
+  let added = 0, updated = 0;
+  for (const d of state.importDiff) {
+    if (!d.checked) continue;
+    const pool = d.kind === 'skills' ? state.skills : state.items;
+    if (d.status === 'new') {
+      pool.unshift({ id: `imp-${Date.now()}-${d.idx}`, name: d.name, group: d.group, max: d.max, fill: d.fill, modsText: d.modsText, notes: d.notes });
+      added++;
+    } else if (d.status === 'changed' && d.old) {
+      Object.assign(d.old, { group: d.group || d.old.group, max: d.max, fill: d.fill, modsText: d.modsText, notes: d.notes || d.old.notes });
+      updated++;
+    }
+  }
+  toast(`Imported: ${added} added, ${updated} updated (single note save)`);
+  setView('library');
+}
+
+function copyAiPrompt() {
+  toast('Copied Grimoire AI data-note prompt (with ## Group support)');
+}
+
+// ── Keyboard & Input Wiring ──────────────────────────────────────────────────
+$('lib-search').addEventListener('input', (e) => { state.libQuery = e.target.value; state.libLimit = 100; renderLibrary(); });
+$('import-text').addEventListener('input', parseImportPreview);
+
+$('picker-input').addEventListener('input', (e) => {
+  if (!state.picker) return;
+  state.picker.query = e.target.value;
+  state.picker.hiIdx = 0;
+  renderPicker();
+});
+$('picker-input').addEventListener('keydown', (e) => {
+  const p = state.picker;
+  if (!p) return;
+  const len = p._flat?.length || 0;
+  if (e.key === 'ArrowDown' && len) { e.preventDefault(); p.hiIdx = (p.hiIdx + 1) % len; renderPicker(); document.getElementById(`po-${p.hiIdx}`)?.scrollIntoView({ block: 'nearest' }); }
+  else if (e.key === 'ArrowUp' && len) { e.preventDefault(); p.hiIdx = (p.hiIdx - 1 + len) % len; renderPicker(); document.getElementById(`po-${p.hiIdx}`)?.scrollIntoView({ block: 'nearest' }); }
+  else if (e.key === 'Enter' && len) { e.preventDefault(); pickValue(p._flat[p.hiIdx].name); }
+  else if (e.key === 'Escape') {
+    e.preventDefault();
+    if (p.query) { p.query = ''; $('picker-input').value = ''; p.hiIdx = 0; renderPicker(); }
+    else closePicker(true);
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (e.key === '/' && !inField && !$('sec-library').classList.contains('hidden')) {
+    e.preventDefault(); $('lib-search').focus();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !$('sec-library').classList.contains('hidden')) {
+    e.preventDefault(); saveCurrent(false);
+  }
+  if (e.key === 'Escape' && state.libChecked.size > 0 && !state.picker) {
+    clearSelection();
+  }
+});
+
+$('lib-rows').addEventListener('keydown', (e) => {
+  const matches = filteredLibraryEntries().slice(0, state.libLimit);
+  if (!matches.length) return;
+  const curIdx = matches.findIndex(x => x.id === state.libSelectedId);
+  if (e.key === 'ArrowDown' || e.key === 'j') {
+    e.preventDefault();
+    const next = matches[Math.min(matches.length - 1, curIdx + 1)];
+    if (next) { state.libSelectedId = next.id; state.libCreating = false; renderLibrary(); }
+  } else if (e.key === 'ArrowUp' || e.key === 'k') {
+    e.preventDefault();
+    const prev = matches[Math.max(0, curIdx - 1)];
+    if (prev) { state.libSelectedId = prev.id; state.libCreating = false; renderLibrary(); }
+  } else if (e.key === 'Enter') {
+    e.preventDefault(); $('ed-name').focus();
+  }
+});
+
+// Initial render
+renderLibrary();
+renderSheet();
+</script>
+</body>
+</html>

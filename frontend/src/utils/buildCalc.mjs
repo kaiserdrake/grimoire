@@ -5,7 +5,7 @@
 // when there is nothing to do.
 
 import {
-  DEFAULT_COLUMNS, MAX_LINKS, MAX_ROWS, NODE_FILLS, NO_FILL, formatModifier, nameKey, sectionsOfType,
+  DEFAULT_COLUMNS, MAX_LINKS, MAX_ROWS, NODE_FILLS, NO_FILL, NOTE_LIMITS, formatModifier, nameKey, sectionsOfType,
 } from './buildShared.mjs';
 
 export * from './buildShared.mjs';
@@ -13,11 +13,11 @@ export * from './buildShared.mjs';
 export const LIMITS = {
   name: 80, subtitle: 120,
   sections: 20, title: 60,
-  stats: 100, statName: 60, suffix: 8,
-  slots: 100, slotType: 40, itemName: 120, columns: 12, rows: MAX_ROWS,
-  nodes: 200, nodeName: 60, mods: 20, links: MAX_LINKS, maxRank: 99,
+  stats: 100, statName: NOTE_LIMITS.statName, suffix: NOTE_LIMITS.suffix,
+  slots: 100, slotType: NOTE_LIMITS.slotType, itemName: NOTE_LIMITS.itemName, columns: 12, rows: MAX_ROWS,
+  nodes: 200, nodeName: NOTE_LIMITS.skillName, mods: 20, links: MAX_LINKS, maxRank: NOTE_LIMITS.maxRank,
   position: 4000, pointCap: 10000,
-  value: 1e9,
+  value: NOTE_LIMITS.value,
 };
 
 export const NODE_SIZE = { w: 140, h: 76 };
@@ -395,11 +395,53 @@ export const renameSkillPicks = (data, from, to) => sectionsOfType(data, 'skills
   (next, s) => mapNodes(next, s.id, (nodes) => (nodes.some(picks(from))
     ? nodes.map((n) => (picks(from)(n) && n.name !== to ? { ...n, name: to } : n)) : nodes)), data);
 
-export const moveNode = (data, sectionId, nodeId, x, y) => mapNodes(data, sectionId, (nodes) => {
-  const node = nodes.find((n) => n.id === nodeId);
-  if (!node || (node.x === snap(x) && node.y === snap(y))) return nodes;
-  return patchById(nodes, nodeId, { x: snap(x), y: snap(y) });
+const holds = (type, name) => (slot) => nameKey(slot.type) === nameKey(type) && nameKey(slot.item) === nameKey(name);
+
+/** The equipment sections with a slot of this type holding the item: [{ title, slots }]. */
+export const itemUses = (data, type, name) => sectionsOfType(data, 'equipment').flatMap((s) => {
+  const slots = s.slots.filter(holds(type, name)).length;
+  return slots ? [{ title: s.title || SECTION_LABELS.equipment, slots }] : [];
 });
+
+/** After the note renamed an item: the slots holding it take the new name. */
+export const renameItemPicks = (data, type, from, to) => sectionsOfType(data, 'equipment').reduce(
+  (next, section) => section.slots.filter(holds(type, from)).reduce(
+    (d, slot) => (slot.item === to ? d : equipItem(d, section.id, slot.id, to)), next), data);
+
+/**
+ * Where a node may be dragged: on the grid, and left of or above the canvas's
+ * corner too, as long as the tree stays within the position limit once every node
+ * has shifted to make it non-negative again.
+ */
+export function dragSpot(nodes, nodeId, x, y) {
+  const axis = (value, key) => {
+    const furthest = Math.max(0, ...nodes.filter((n) => n.id !== nodeId).map((n) => n[key]));
+    const lowest = Math.ceil((furthest - LIMITS.position) / GRID) * GRID;
+    return clamp(Math.round(value / GRID) * GRID, lowest, LIMITS.position) || 0; // never -0
+  };
+  return { x: axis(x, 'x'), y: axis(y, 'y') };
+}
+
+/**
+ * Move a node. Past the left or top edge the canvas grows: every node of the tree
+ * shifts right or down by `shift`, so no stored position is negative.
+ * → { data, shift: { x, y } }
+ */
+export function placeNode(data, sectionId, nodeId, x, y) {
+  let shift = { x: 0, y: 0 };
+  const next = mapNodes(data, sectionId, (nodes) => {
+    const node = nodes.find((n) => n.id === nodeId);
+    if (!node) return nodes;
+    const at = dragSpot(nodes, nodeId, x, y);
+    if (at.x === node.x && at.y === node.y) return nodes;
+    shift = { x: Math.max(0, -at.x), y: Math.max(0, -at.y) };
+    return nodes.map((n) => {
+      const spot = n.id === nodeId ? at : n;
+      return n.id === nodeId || shift.x || shift.y ? { ...n, x: spot.x + shift.x, y: spot.y + shift.y } : n;
+    });
+  });
+  return { data: next, shift };
+}
 
 /**
  * Ranks stay within 0 and `max` (from the node or its note). A rank already
