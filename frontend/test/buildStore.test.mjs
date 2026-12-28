@@ -255,3 +255,29 @@ test('if the overtaken save is answered last, the newer values are sent again', 
   assert.deepEqual(api.saves[2].patch, { name: 'C' });
   assert.equal(store.get(1, 7).build.name, 'C');
 });
+
+test('saves are counted once everything edited has reached the server', async () => {
+  const gates = [];
+  const api = {
+    get: async () => ({ id: 7, name: 'A', data: {} }),
+    update: (g, id, patch) => new Promise((done, fail) => gates.push({ ok: () => done({ id, name: 'A', data: {}, ...patch }), fail })),
+  };
+  const store = createBuildStore({ api, delay: 0 });
+  await store.load(1, 7);
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  assert.equal(store.get(1, 7).saves, undefined);
+  store.update(1, 7, { name: 'B' });
+  await tick();
+  store.update(1, 7, { name: 'C' }); // typed while the first save is under way
+  gates[0].ok();
+  await tick();
+  assert.equal(store.get(1, 7).saves, 0);
+  gates[1].ok();
+  await tick();
+  assert.equal(store.get(1, 7).saves, 1);
+  store.update(1, 7, { name: 'D' });
+  await tick();
+  gates[2].fail(new Error('offline'));
+  await tick();
+  assert.equal(store.get(1, 7).saves, 1);
+});

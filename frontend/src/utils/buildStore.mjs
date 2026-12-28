@@ -4,7 +4,8 @@
 // can't land after a newer one. No React; the API is passed in.
 //
 // An entry is { status: 'loading' | 'ok' | 'missing' | 'error', build, dirty,
-// saving, saved, saveError } and is replaced, never mutated.
+// saving, saved, saveError, saves } and is replaced, never mutated. `saves` counts
+// the times everything edited has reached the server.
 
 const IDLE = Object.freeze({ status: 'loading', build: null });
 
@@ -81,7 +82,10 @@ export function createBuildStore({ api, delay = 600 }) {
         r.inFlight = null;
         r.done = turn;
         // Edits made while saving stay on top of the server's row.
-        set(r, { build: { ...build, ...r.pending }, saving: false, dirty: !!r.pending, saved: !r.pending });
+        set(r, {
+          build: { ...build, ...r.pending }, saving: false, dirty: !!r.pending, saved: !r.pending,
+          saves: (r.entry.saves ?? 0) + (r.pending ? 0 : 1),
+        });
       }, (err) => {
         if (!live(r) || turn !== r.turn) return; // a newer request carries these fields
         r.inFlight = null;

@@ -6,6 +6,7 @@
 //   canDefine  sections and their contents can be added, changed and removed
 //   onChange   (fn) => void, fn(data) returns the new data
 //   note       the cache entry of the build's data note
+//   saves      how often the build has finished saving: skill trees re-center then
 //   notesApi   { open(noteId, ptId), created(ptId, file), ptId? () } for data notes
 //   noteSlot   where the data note's controls go (with canDefine)
 // The Build Library is hosted here: the sections and the note bar open it with
@@ -14,10 +15,10 @@
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogOverlay,
   Button, IconButton, Tooltip,
 } from '@chakra-ui/react';
-import { FiAlertTriangle, FiArrowDown, FiArrowUp, FiColumns, FiGrid, FiList, FiShare2, FiSquare, FiTrash2 } from 'react-icons/fi';
+import { FiAlertTriangle, FiArrowDown, FiArrowUp, FiColumns, FiGrid, FiList, FiShare2, FiSquare } from 'react-icons/fi';
+import HoldToDelete from '@/components/HoldToDelete';
 import BuildField, { anyText } from '@/components/builds/BuildField';
 import BuildNoteBar, { giveFocusBack } from '@/components/builds/BuildNoteBar';
 import AttributesSection from '@/components/builds/AttributesSection';
@@ -32,7 +33,7 @@ const BuildLibrary = dynamic(() => import('@/components/builds/BuildLibrary'), {
 const BODIES = { attributes: AttributesSection, equipment: EquipmentSection, skills: SkillTreeSection };
 const ICONS = { attributes: FiList, equipment: FiGrid, skills: FiShare2 };
 
-function SectionHeader({ section, index, count, canDefine, onChange, onRemove }) {
+function SectionHeader({ section, index, count, canDefine, onChange }) {
   const Icon = ICONS[section.type];
   const title = section.title || SECTION_LABELS[section.type];
   if (!canDefine) {
@@ -68,42 +69,16 @@ function SectionHeader({ section, index, count, canDefine, onChange, onRemove })
           aria-label={`Move ${title} down`} title={`Move ${title} down`}
           isDisabled={index === count - 1} onClick={() => onChange((d) => moveSection(d, section.id, 1))} />
       </Tooltip>
-      <Tooltip label={`Remove ${title}`} hasArrow placement="top" openDelay={300}>
-        <IconButton size="xs" variant="ghost" icon={<FiTrash2 size={12} />}
-          aria-label={`Remove ${title}`} title={`Remove ${title}`}
-          _hover={{ color: 'var(--color-danger)', bg: 'var(--color-bg-hover)' }}
-          onClick={() => onRemove(section)} />
-      </Tooltip>
+      <HoldToDelete ariaLabel={`Hold to remove ${title}`} onDelete={() => onChange((d) => removeSection(d, section.id))} />
     </div>
   );
 }
 
-function ConfirmRemove({ section, onConfirm, onCancel }) {
-  const cancelRef = useRef(null);
-  return (
-    <AlertDialog isOpen onClose={onCancel} leastDestructiveRef={cancelRef} isCentered>
-      <AlertDialogOverlay />
-      <AlertDialogContent mx={3}>
-        <AlertDialogHeader fontSize="sm">Remove {section.title || SECTION_LABELS[section.type]}?</AlertDialogHeader>
-        <AlertDialogBody fontSize="sm">
-          Everything in this section goes with it. The build data note is not touched.
-        </AlertDialogBody>
-        <AlertDialogFooter gap={2}>
-          <Button size="sm" variant="ghost" ref={cancelRef} onClick={onCancel}>Cancel</Button>
-          <Button size="sm" variant="danger" onClick={onConfirm}>Remove section</Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
 export default function BuildSheet({
-  gameId, ptId, data, note, totals, canPlay, canDefine, onChange, notesApi, emptyAction, noteSlot,
+  gameId, ptId, data, note, totals, saves, canPlay, canDefine, onChange, notesApi, emptyAction, noteSlot,
 }) {
-  const [removing, setRemoving] = useState(null);
   const [library, setLibrary] = useState(null); // where it starts, or null while closed
   const libraryOpener = useRef(null);
-  useEffect(() => { if (!canDefine) setRemoving(null); }, [canDefine]);
   // A locked build writes nothing, the note included.
   useEffect(() => { if (!canPlay) setLibrary(null); }, [canPlay]);
   const openLibrary = (start, opener) => {
@@ -140,8 +115,8 @@ export default function BuildSheet({
             <section key={section.id} className={`build-section${section.width === 'half' ? ' half' : ''}`}
               aria-label={section.title || SECTION_LABELS[section.type]}>
               <SectionHeader section={section} index={i} count={data.sections.length} canDefine={canDefine}
-                onChange={onChange} onRemove={setRemoving} />
-              <Body gameId={gameId} ptId={ptId} section={section} data={data} note={note} totals={totals}
+                onChange={onChange} />
+              <Body gameId={gameId} ptId={ptId} section={section} data={data} note={note} totals={totals} saves={saves}
                 canPlay={canPlay} canDefine={canDefine} onChange={onChange} notesApi={notesApi} openLibrary={openLibrary} />
             </section>
           );
@@ -169,10 +144,6 @@ export default function BuildSheet({
           onClose={() => { setLibrary(null); giveFocusBack(libraryOpener); }}
           onOpenNote={notesApi && note?.status === 'ok'
             ? () => { setLibrary(null); notesApi.open(noteId, note.ptId); } : undefined} />
-      )}
-      {removing && canDefine && (
-        <ConfirmRemove section={removing} onCancel={() => setRemoving(null)}
-          onConfirm={() => { onChange((d) => removeSection(d, removing.id)); setRemoving(null); }} />
       )}
     </div>
   );

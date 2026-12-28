@@ -13,7 +13,7 @@
 //   canPlay    ranks and slot picks can be changed and nodes dragged (on touch, after "Move")
 //   canDefine  nodes and links can be added, changed and removed
 
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import dynamic from 'next/dynamic';
 import {
@@ -106,7 +106,7 @@ function ConfirmSlot({ node, listed, onConfirm, onCancel }) {
 }
 
 export default function SkillTreeSection({
-  gameId, ptId, section, data, note, totals, canPlay, canDefine, onChange, notesApi, openLibrary,
+  gameId, ptId, section, data, note, totals, saves = 0, canPlay, canDefine, onChange, notesApi, openLibrary,
 }) {
   const [selectedId, setSelectedId] = useState(null);
   const [linkId, setLinkId] = useState(null); // the selected link
@@ -134,6 +134,12 @@ export default function SkillTreeSection({
   const arrowId = `arrow-${useId().replace(/:/g, '')}`;
   const stop = useRef(null);
   useEffect(() => () => stop.current?.(), []);
+  // The tree re-centers when it first has a width and after each save, never
+  // while a pointer holds it. `fitDue` is one still to be done.
+  const fitDue = useRef(false);
+  const fitSaves = useRef(null); // the `saves` last seen
+  const pointerDown = useRef(false);
+  const [, setRefit] = useState(0); // renders again for a due one
   // Nothing half done survives a lock.
   useEffect(() => {
     if (!canPlay || !canDefine) {
@@ -191,13 +197,18 @@ export default function SkillTreeSection({
     counted.current = length;
   }, [section.nodes.length]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sideways wheel and trackpad moves; the up and down wheel stays with the page.
+  // A tree that was hidden is centered once it shows.
   const hasNodes = section.nodes.length > 0;
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return undefined;
     const wheel = (e) => onWheel.current(e);
     frame.addEventListener('wheel', wheel, { passive: false });
-    return () => frame.removeEventListener('wheel', wheel);
+    const shown = new ResizeObserver(() => {
+      if (fitDue.current && frame.clientWidth) setRefit((n) => n + 1);
+    });
+    shown.observe(frame);
+    return () => { frame.removeEventListener('wheel', wheel); shown.disconnect(); };
   }, [hasNodes]);
 
   const { noteId } = data;
@@ -251,22 +262,35 @@ export default function SkillTreeSection({
       y: within(y, b.y0, b.y1, (height + padTop) * z + view.grow, padTop),
     };
   };
-  // The whole tree, centred: zoomed out as far as that takes.
-  const recenter = () => {
+  // The view of the whole tree, centred: zoomed out as far as that takes.
+  const fitted = () => {
     const b = bounds();
     const w = b.x1 - b.x0;
     const h = b.y1 - b.y0;
     const frameWidth = frameRef.current.clientWidth;
     const next = Math.min(DEFAULT_ZOOM, frameWidth / w, Math.max(200, window.innerHeight * 0.7) / scaleOf(frameRef.current) / h);
-    setPicking(null);
-    setView({
+    return {
       ...HOME,
       zoom: next,
       x: (frameWidth - w * next) / 2 - (b.x0 + PAD) * next,
       y: Math.max(0, ((height + padTop) - h) * next / 2) - (b.y0 + padTop) * next,
-    });
+    };
+  };
+  const recenter = () => {
+    setPicking(null);
+    setView(fitted());
     requestAnimationFrame(() => frameRef.current?.scrollIntoView({ block: 'nearest' }));
   };
+  // Unlike the button, this leaves the page, the focus and what is open alone.
+  useLayoutEffect(() => {
+    if (fitSaves.current !== saves) {
+      fitSaves.current = saves;
+      fitDue.current = true;
+    }
+    if (!fitDue.current || pointerDown.current || !frameRef.current?.clientWidth) return;
+    fitDue.current = false;
+    setView(fitted());
+  });
   onWheel.current = (e) => {
     const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
     if (!dx || (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(dx))) return;
@@ -362,7 +386,10 @@ export default function SkillTreeSection({
       stop.current?.();
       onEnd(null);
     };
+    pointerDown.current = true;
     stop.current = () => {
+      pointerDown.current = false;
+      if (fitDue.current) setRefit((n) => n + 1);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);

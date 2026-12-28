@@ -110,7 +110,7 @@ export default function BuildEditor({ gameId, ptId, buildId, locked = false, onT
               </Flex>
             )}
             <div className="build-card">
-              <BuildSheet gameId={gameId} ptId={ptId} data={data} note={note} totals={totals}
+              <BuildSheet gameId={gameId} ptId={ptId} data={data} note={note} totals={totals} saves={entry.saves}
                 canPlay={!locked} canDefine={!locked} onChange={onChange} notesApi={notesApi} noteSlot={noteSlot} />
             </div>
           </div>

@@ -80,7 +80,7 @@ export function useHoldToConfirm(onConfirm) {
   } };
 }
 
-export default function HoldToDelete({ onDelete, label = '', size = 'xs', icon, pin, bulletin, hasCover }) {
+export default function HoldToDelete({ onDelete, label = '', ariaLabel, size = 'xs', icon, pin, bulletin, hasCover }) {
   const { progress, hint, handlers } = useHoldToConfirm(onDelete);
   const holding = progress > 0;
   const color = bulletin && hasCover ? '#fca5a5' : 'var(--color-danger)';
@@ -100,7 +100,7 @@ export default function HoldToDelete({ onDelete, label = '', size = 'xs', icon, 
         </Button>
       ) : (
         <Box as="button" type="button" {...handlers} userSelect="none"
-          aria-label={label || (bulletin ? 'Hold to delete bulletin post' : 'Hold to delete')}
+          aria-label={ariaLabel || label || (bulletin ? 'Hold to delete bulletin post' : 'Hold to delete')}
           className={bulletin ? 'recent-drawer-action-btn' : undefined}
           display="inline-flex" alignItems="center" gap="6px" p="2px" borderRadius="md"
           border={!bulletin ? 'none' : overlay ? '1px solid rgba(220,38,38,0.5)'
