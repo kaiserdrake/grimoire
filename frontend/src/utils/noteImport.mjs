@@ -10,9 +10,29 @@ import { entryProblem, readCatalog } from './noteCatalog.mjs';
 const BULLET = /^ ?(?:[-*+]|\d{1,9}[.)])\s+\S/;
 const FENCE = /^\s*(`{3,}|~{3,})/;
 
+const closes = (line, fence) => {
+  const mark = FENCE.exec(line)?.[1];
+  return mark?.[0] === fence[0] && mark.length >= fence.length && line.trim() === mark;
+};
+
+// Without the format examples of a new note (seedBuildNote): copied along with the
+// note, they are not entries.
+function dropExamples(lines) {
+  let fence = null;
+  return lines.filter((line) => {
+    if (fence) {
+      if (closes(line, fence)) fence = null;
+      return false;
+    }
+    const mark = FENCE.exec(line)?.[1];
+    if (mark && line.trim().slice(mark.length).trim() === 'example') fence = mark;
+    return !fence;
+  });
+}
+
 /** The text inside a chat answer's code blocks, or all of it when they list nothing. */
 export function unfence(text) {
-  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const lines = dropExamples(String(text ?? '').replace(/\r\n?/g, '\n').split('\n'));
   const inside = [];
   let fence = null;
   for (const line of lines) {
@@ -20,7 +40,7 @@ export function unfence(text) {
     if (!fence && mark) {
       fence = mark;
       inside.push('');
-    } else if (fence && mark?.[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = null;
+    } else if (fence && closes(line, fence)) fence = null;
     else if (fence) inside.push(line);
   }
   // Half a copied block leaves a lone fence.

@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyChanges, entryProblem, readCatalog } from '../src/utils/noteCatalog.mjs';
 import { parseBuildNote } from '../src/utils/buildShared.mjs';
+import { emptyBuildData, seedBuildNote } from '../src/utils/buildCalc.mjs';
+import { diffPaste } from '../src/utils/noteImport.mjs';
 
 // One change at a time; bulk ones are further down.
 const listNoteSkills = (content) => readCatalog(content).skills;
@@ -326,4 +328,73 @@ test('several hundred entries change at once', () => {
   assert.equal(listNoteSkills(moved.content).filter((s) => s.group === 'Odd').length, 150);
   const left = readCatalog(moved.content).skills;
   assert.equal(applyChanges(moved.content, left.map((ref) => ({ ref, remove: true }))).content.includes('- S'), false);
+});
+
+// ── A new note (seedBuildNote): format examples in code blocks ──────────────
+const blocks = (text) => text.match(/```example\n[^]*?\n```/g) ?? [];
+const listed = (text) => {
+  const c = parseBuildNote(text);
+  return {
+    attributes: [...c.attributes.values()].map((a) => a.name),
+    types: [...c.types.values()].map((t) => `${t.name}: ${t.items.map((i) => i.name)}`),
+    skills: [...c.skills.values()].map((s) => (s.group ? `${s.group}/${s.name}` : s.name)),
+    groups: [...c.groups.values()],
+  };
+};
+
+test('a new note shows the format without listing anything', () => {
+  const text = seedBuildNote(emptyBuildData());
+  assert.deepEqual(listed(text), { attributes: [], types: [], skills: [], groups: [] });
+  // One under each heading, with a slot type and a group among them.
+  assert.deepEqual(text.split(/^(?=# )/m).slice(1).map((part) => blocks(part).length), [1, 1, 1]);
+  assert.match(blocks(text)[1], /^## /m);
+  assert.match(blocks(text)[2], /^## /m);
+  // The examples themselves read as entries once out of their block.
+  const bare = parseBuildNote(`# Attributes\n${blocks(text)[0]}\n# Items\n${blocks(text)[1]}\n# Skills\n${blocks(text)[2]}`
+    .replace(/^```.*$/gm, ''));
+  assert.ok(bare.attributes.size && bare.types.size && bare.skills.size && bare.groups.size);
+});
+
+test('the Library adds to a new note, below its examples', () => {
+  const empty = seedBuildNote(emptyBuildData());
+  const add = (kind, fields) => ({ kind, add: fields });
+  const { content, error } = applyChanges(empty, [
+    add('attribute', { name: 'Might', modsText: '10' }),
+    add('item', { name: 'Blade', group: 'Weapon', modsText: 'Might +1' }),
+    add('skill', { name: 'Loose', modsText: 'Might +1' }),
+    add('skill', { name: 'Ember', group: 'Flame', max: 3, modsText: 'Might +2' }),
+  ]);
+  assert.equal(error, undefined);
+  assert.deepEqual(blocks(content), blocks(empty));
+  assert.deepEqual(listed(content), {
+    attributes: ['Might'], types: ['Weapon: Blade'], skills: ['Loose', 'Flame/Ember'], groups: ['Flame'],
+  });
+  for (const part of content.split(/^(?=# )/m).slice(1)) {
+    assert.ok(part.indexOf('```example') < part.search(/^- (?!Example)/m));
+  }
+  // And to a slot type the new note already has.
+  const typed = `${empty}`.replace('\n# Skills', '\n## Ring\n\n# Skills');
+  const ring = applyChanges(typed, [add('item', { name: 'Band', group: 'Ring' })]);
+  assert.match(ring.content, /## Ring\n- Band\n/);
+  assert.deepEqual(listed(ring.content).types, ['Ring: Band']);
+});
+
+test('pasted imports go into a new note, and its examples are never imported', () => {
+  const empty = seedBuildNote(emptyBuildData());
+  const paste = '# Attributes\n- Might: 10\n# Items\n## Weapon\n- Blade: Might +1\n# Skills\n## Flame\n- Ember (max 3): Might +2\n';
+  const { rows, warnings } = diffPaste(empty, paste);
+  assert.deepEqual(rows.map((r) => [r.status, r.ticked]), [['new', true], ['new', true], ['new', true]]);
+  assert.deepEqual(warnings, []);
+  const { content } = applyChanges(empty, rows.map((r) => r.change));
+  assert.deepEqual(blocks(content), blocks(empty));
+  assert.deepEqual(listed(content), {
+    attributes: ['Might'], types: ['Weapon: Blade'], skills: ['Flame/Ember'], groups: ['Flame'],
+  });
+  // The whole note copied, examples and all, alone or inside a chat's code block.
+  for (const copied of [content, `\`\`\`\`markdown\n${content}\`\`\`\``, `\`\`\`md\n${content}\`\`\``]) {
+    const read = diffPaste(empty, copied);
+    assert.deepEqual(read.rows.map((r) => r.name), ['Might', 'Blade', 'Ember']);
+    assert.deepEqual(read.warnings, []);
+  }
+  assert.deepEqual(diffPaste(content, empty).rows, []);
 });

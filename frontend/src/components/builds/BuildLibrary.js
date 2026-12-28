@@ -4,7 +4,7 @@
 // organise and import. It writes the note itself, only the entries touched
 // (noteCatalog.mjs), never over newer text (noteWrite.mjs), and once per action
 // however many entries that changes. The one place a build writes to an existing
-// note.
+// note. The note itself can be renamed by the title.
 //   initial        { kind: 'skills' | 'items', group?, name?, select? }: where to
 //                  start; `name` starts a new entry, `select` opens one
 //   onChange       edits the build: a rename carries its picks along
@@ -16,7 +16,7 @@ import {
   AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogOverlay,
   Button, IconButton, Input, Modal, ModalCloseButton, ModalContent, ModalHeader, ModalOverlay, Select, Spinner, Tooltip,
 } from '@chakra-ui/react';
-import { FiAlertTriangle, FiClipboard, FiExternalLink, FiPlus } from 'react-icons/fi';
+import { FiAlertTriangle, FiCheck, FiClipboard, FiEdit2, FiExternalLink, FiPlus, FiX } from 'react-icons/fi';
 import FilterChips from '@/components/builds/FilterChips';
 import LibraryEditor from '@/components/builds/LibraryEditor';
 import LibraryImport from '@/components/builds/LibraryImport';
@@ -132,6 +132,9 @@ export default function BuildLibrary({ gameId, noteId, data, stats, initial, onC
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
+  const [naming, setNaming] = useState(null); // the note's name being typed, or null
+  const [nameError, setNameError] = useState('');
+  const renameRef = useRef(null);
   const running = useRef(false);
   const rangeFrom = useRef(null); // where a Shift-click selects from
   const nameWanted = useRef(false);
@@ -466,13 +469,60 @@ export default function BuildLibrary({ gameId, noteId, data, stats, initial, onC
     }
   };
 
+  const endRename = () => {
+    setNaming(null);
+    setNameError('');
+    setTimeout(() => renameRef.current?.focus({ preventScroll: true }));
+  };
+  const rename = async () => {
+    if (running.current || naming === null) return;
+    const title = naming.trim();
+    if (!title) {
+      setNameError('Give the note a name.');
+      return;
+    }
+    if (title === note.title) {
+      endRename();
+      return;
+    }
+    if (isNoteLocked(noteId)) {
+      setNameError(NOTE_LOCKED);
+      return;
+    }
+    running.current = true;
+    setSaving(true);
+    setNameError('');
+    try {
+      // The title alone, so the text stays as it is, here or unsaved in the Notes
+      // tab. The save is announced: the note list and the Notes tab follow it.
+      const out = await api.noteFiles.save(noteId, { title });
+      setNote((n) => ({ ...n, title: out.title }));
+      endRename();
+    } catch (err) {
+      setNameError(err?.status === 404 ? 'The note was deleted, so it can’t be renamed.' : `Could not rename: ${err.message}`);
+    } finally {
+      running.current = false;
+      setSaving(false);
+    }
+  };
+  const onNameKey = (e) => {
+    if (e.nativeEvent.isComposing) return;
+    const command = e.ctrlKey || e.metaKey;
+    if (e.key !== 'Enter' && e.key !== 'Escape' && !(command && e.key.toLowerCase() === 's')) return;
+    // Not the dialog's Escape, nor the entry's save.
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') { if (!running.current) endRename(); } else rename();
+  };
+
   const close = () => { if (!running.current && discard()) onClose(); };
   const back = () => { if (discard()) show(null); };
   const openImport = () => { if (discard()) { show(null); setImporting(true); } };
   const openNew = () => { setImporting(false); startNew(); };
   const escape = () => {
     if (running.current) return;
-    if (importing) {
+    if (naming !== null) endRename();
+    else if (importing) {
       setImporting(false);
       setError('');
     } else if (phone && view) back();
@@ -611,17 +661,39 @@ export default function BuildLibrary({ gameId, noteId, data, stats, initial, onC
 
   return (
     <>
-      <Modal isOpen onClose={close} closeOnEsc={false} onEsc={escape} closeOnOverlayClick={!view && !pasted}
+      <Modal isOpen onClose={close} closeOnEsc={false} onEsc={escape} closeOnOverlayClick={!view && !pasted && naming === null}
         size={phone ? 'full' : 'md'} finalFocusRef={finalFocusRef}>
         <ModalOverlay />
         <ModalContent ref={dialogRef} className="build-library" onKeyDown={onKeyDown}
           // The panes scroll, never the dialog.
           {...(phone ? { h: '100dvh', minH: 0, maxH: '100dvh', my: 0 } : { w: '94vw', maxW: '1320px', h: '90vh', my: '5vh' })}>
-          <ModalHeader fontSize="sm" py={2.5} pr={12}>
-            Build Library
-            {note.status === 'ok' && <span className="build-muted"> · {note.title}</span>}
-          </ModalHeader>
+          <div className="build-library-head">
+            <ModalHeader fontSize="sm" px={0} py={2.5}>
+              Build Library
+              {note.status === 'ok' && naming === null && <span className="build-muted"> · {note.title}</span>}
+            </ModalHeader>
+            {note.status === 'ok' && (naming === null ? (
+              <IconButton ref={renameRef} size="xs" variant="ghost" icon={<FiEdit2 size={12} />} isDisabled={locked || saving}
+                aria-label="Rename data note" title={locked ? NOTE_LOCKED : 'Rename data note'}
+                onClick={() => { setNameError(''); setNaming(note.title); }} />
+            ) : (
+              <>
+                <Input size="sm" className="build-field" autoFocus value={naming} maxLength={200} aria-label="Data note name"
+                  aria-invalid={Boolean(nameError)} isReadOnly={saving} autoComplete="off" onKeyDown={onNameKey}
+                  onFocus={(e) => e.target.select()} onChange={(e) => { setNaming(e.target.value); setNameError(''); }} />
+                <IconButton size="sm" variant="secondary" icon={<FiCheck size={14} />} isLoading={saving}
+                  aria-label="Save name" title="Save name" onClick={rename} />
+                <IconButton size="sm" variant="ghost" icon={<FiX size={14} />} isDisabled={saving}
+                  aria-label="Cancel renaming" title="Cancel renaming" onClick={endRename} />
+              </>
+            ))}
+          </div>
           <ModalCloseButton isDisabled={saving} />
+          {nameError && (
+            <div className="build-warning build-library-banner" role="alert">
+              <FiAlertTriangle size={12} aria-hidden="true" />{nameError}
+            </div>
+          )}
           {note.status === 'ok' && (
             <div className="build-library-bar">
               <div className="build-row" role="group" aria-label="Catalog">

@@ -828,6 +828,19 @@ export default function NotesPage({ params }) {
   }), []);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
 
+  // A note can be renamed from a build on this page (the Build Library).
+  useEffect(() => {
+    const follow = ({ detail }) => setFilesByPt((prev) => {
+      const stale = (f) => f.id === detail?.id && detail.title && f.title !== detail.title;
+      if (!Object.values(prev).some((files) => files.some(stale))) return prev;
+      return Object.fromEntries(Object.entries(prev).map(([ptId, files]) => [
+        ptId, files.map((f) => (stale(f) ? { ...f, title: detail.title, updated_at: detail.updated_at } : f)),
+      ]));
+    });
+    window.addEventListener('grimoire:note-saved', follow);
+    return () => window.removeEventListener('grimoire:note-saved', follow);
+  }, []);
+
   const openRequest = useRef(0);
   const saveTimer        = useRef(null);
   const textareaRef      = useRef(null);

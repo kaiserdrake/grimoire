@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Box, Button, Tooltip } from '@chakra-ui/react';
 import { FiTrash2 } from 'react-icons/fi';
 
-const HOLD_DURATION = 1800;
+const HOLD_DURATION = 1000;
 
 const HINT_DURATION = 1600;
 

@@ -501,28 +501,43 @@ const unique = (list) => {
   return [...seen.values()];
 };
 
+// A new note shows the format under each heading. In a code block, so nothing in
+// it is read; its "example" tag also keeps it out of a pasted import (noteImport.mjs).
+const example = (...lines) => ['', '```example', 'Format example, not read. Write your entries outside this block.', ...lines, '```'];
+const spaced = (lines) => (lines.length ? ['', ...lines] : []);
+
 /** The text of a new build data note, listing what the build already has. */
 export function seedBuildNote(data) {
   const all = (type, key) => sectionsOfType(data, type).flatMap((s) => s[key]);
   const types = unique(sectionsOfType(data, 'equipment').flatMap(slotTypes).map((name) => ({ name })));
+  // Definitions first; then whatever a slot picked that nothing here defines.
+  const skills = unique([
+    ...all('skills', 'nodes').filter((n) => !n.slot),
+    ...all('skills', 'nodes').filter((n) => n.slot && n.name),
+  ]);
   return [
-    'Data for character builds; several builds can use this note. One line each for an attribute (`- Int: 45`),',
-    'an item under a `## slot type` heading (`- Sapphire Band: Int +5`) and a skill (`- Frost Bolt (max 5, Ice): Cold damage +5%`,',
-    'where the colour is optional).',
-    'Indented lines describe the item or skill above them, and an image is an item’s icon.',
+    'Data for character builds; several builds can use this note.',
     '',
     '# Attributes',
-    ...unique(all('attributes', 'stats')).map(statLine),
+    ...example('- Example Stat: 10', '- Example Stat %: 5%'),
+    ...spaced(unique(all('attributes', 'stats')).map(statLine)),
     '',
     '# Items',
+    ...example(
+      '## Slot type, such as Weapon',
+      '- Example item: Example Stat +5, Example Stat % +2',
+      '  A note on the item, indented by two spaces.',
+      '  ![](image address)',
+    ),
     ...types.flatMap((t) => ['', `## ${t.name}`]),
     '',
     '# Skills',
-    // Definitions first; then whatever a slot picked that nothing here defines.
-    ...unique([
-      ...all('skills', 'nodes').filter((n) => !n.slot),
-      ...all('skills', 'nodes').filter((n) => n.slot && n.name),
-    ]).map(skillLine),
+    ...example(
+      '## Group name, optional',
+      '- Example skill (max 5, Fire): Example Stat +2',
+      '  A description, indented by two spaces.',
+    ),
+    ...spaced(skills.map(skillLine)),
     '',
   ].join('\n');
 }

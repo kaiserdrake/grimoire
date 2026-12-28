@@ -29,6 +29,9 @@ export const giveFocusBack = (ref) => setTimeout(() => {
 
 const loadNotes = (gameId) => loadGameFiles(api, gameId, null, api.noteFiles.list);
 
+// Games with a note being made: the note bar and the skill picker ask separately.
+const creating = new Set();
+
 /**
  * Make a new data note from what the build has, and choose it. `ptId` is where it
  * goes, else the game's first playthrough. No existing note is written to.
@@ -36,12 +39,12 @@ const loadNotes = (gameId) => loadGameFiles(api, gameId, null, api.noteFiles.lis
 export function useCreateBuildNote({ gameId, ptId, data, onChange, notesApi }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const running = useRef(false);
 
   const create = async () => {
-    if (running.current) return;
-    running.current = true;
+    if (creating.has(gameId)) return;
+    creating.add(gameId);
     setBusy(true);
+    const from = data.noteId;
     try {
       const fresh = await loadNotes(gameId);
       const pt = fresh.pts.find((p) => String(p.id) === String(ptId)) ?? fresh.pts[0];
@@ -51,15 +54,19 @@ export function useCreateBuildNote({ gameId, ptId, data, onChange, notesApi }) {
       for (let n = 2; taken.has(nameKey(title)); n += 1) title = `Build data ${n}`;
       const file = await api.noteFiles.create(pt.id, { title });
       const content = seedBuildNote(data);
-      const saved = await api.noteFiles.save(file.id, { content });
+      const saved = await api.noteFiles.save(file.id, { content }).catch(async (err) => {
+        await api.noteFiles.delete(file.id).catch(() => {}); // made a moment ago, still empty
+        throw err;
+      });
       const catalog = parseBuildNote(content);
-      onChange((d) => linkToNote(setNote(d, file.id), catalog));
+      // Unless another note was chosen meanwhile.
+      onChange((d) => (d.noteId === from ? linkToNote(setNote(d, file.id), catalog) : d));
       notesApi?.created(pt.id, { ...file, updated_at: saved.updated_at });
       toast({ title: `Created the note “${title}”`, status: 'success', duration: 3000 });
     } catch (err) {
       toast({ title: 'Could not create the build data note', description: err.message, status: 'error', duration: 5000 });
     } finally {
-      running.current = false;
+      creating.delete(gameId);
       setBusy(false);
     }
   };
@@ -73,12 +80,12 @@ export default function BuildNoteBar({ gameId, ptId, data, note, onChange, notes
   const { create, busy } = useCreateBuildNote({ gameId, ptId, data, onChange, notesApi });
   const load = useCallback(() => loadNotes(gameId), [gameId]);
   const { noteId } = data;
-  // Again when the note changes: it may have just been created.
+  // Again when the note changes: it may have just been created, or renamed.
   useEffect(() => {
     let alive = true;
     load().then((res) => { if (alive) setFiles(res); }, () => {});
     return () => { alive = false; };
-  }, [load, noteId]);
+  }, [load, noteId, note?.title]);
 
   const all = files ? Object.values(files.byPt).flat() : [];
   const lacking = note?.status === 'ok'
@@ -93,16 +100,24 @@ export default function BuildNoteBar({ gameId, ptId, data, note, onChange, notes
       <span className="build-muted build-note-label" aria-hidden="true">Data note</span>
       <Select size="xs" className="build-field build-note-select"
         aria-label="Build data note" title="Build data note"
-        value={noteId ?? ''}
-        onChange={(e) => onChange((d) => setNote(d, Number(e.target.value) || null))}>
+        value={busy ? 'new' : noteId ?? ''} aria-busy={busy}
+        onChange={(e) => {
+          if (busy) return;
+          if (e.target.value === 'new') create();
+          else onChange((d) => setNote(d, Number(e.target.value) || null));
+        }}>
         <option value="">None</option>
-        {noteId && files && !all.some((f) => f.id === noteId) && <option value={noteId}>Missing note</option>}
+        {noteId && files && !all.some((f) => f.id === noteId) && (
+          // A note just made is chosen before the list has it.
+          <option value={noteId}>{note?.status === 'missing' ? 'Missing note' : note?.title ?? '…'}</option>
+        )}
         {noteId && !files && <option value={noteId}>{note?.title ?? '…'}</option>}
         {(files?.pts ?? []).map((pt) => (
           <optgroup key={pt.id} label={ptSidebarLabel(pt, files.pts)}>
             {(files.byPt[pt.id] ?? []).map((f) => <option key={f.id} value={f.id}>{f.title}</option>)}
           </optgroup>
         ))}
+        <option value="new">{busy ? 'Creating…' : '+ New file'}</option>
       </Select>
       {note?.status === 'ok' && notesApi && (
         <Tooltip label="Open data note" hasArrow placement="bottom" openDelay={300}>

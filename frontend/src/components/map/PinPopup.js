@@ -22,7 +22,7 @@
 //                       checkable item in the "…" menu, only when not `isLocked`.
 //   onCopyLink          (pin) => void.
 //   onEdit              (pin) => void. Opens the full pin editor.
-//   onDelete            (pin) => void. Fired after a 1.8 s hold on the delete button.
+//   onDelete            (pin) => void. Fired after a 1 s hold on the delete button.
 //
 // <PinSheet> props: all of the above, plus
 //   isOpen              bool.

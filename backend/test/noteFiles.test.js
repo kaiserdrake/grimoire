@@ -10,7 +10,8 @@ function table(content) {
     assert.match(sql, /\$5::text IS NULL OR content = \$5::text/);
     const [title, next, id, userId, guard] = params;
     if (id !== row.id || userId !== row.user_id || (guard !== null && guard !== row.content)) return { rows: [] };
-    Object.assign(row, { title, content: next });
+    assert.match(sql, /title=COALESCE\(\$1, title\), content=COALESCE\(\$2, content\)/);
+    Object.assign(row, { title: title ?? row.title, content: next ?? row.content });
     return { rows: [{ ...row }] };
   };
   return { row, query };
@@ -31,6 +32,19 @@ test('a write expecting older text is refused', async () => {
   assert.equal((await update(t, { content: 'mine', expected: 'newer' })).status, 200);
   assert.equal(t.row.content, 'mine');
   assert.equal((await update(t, { content: '', expected: '' })).status, 409);
+});
+
+test('a rename writes no text, whatever was saved meanwhile', async () => {
+  const t = table('old');
+  const { query } = t;
+  // Text saved between the existence check and the write.
+  t.query = async (sql, params) => {
+    const out = await query(sql, params);
+    if (sql.startsWith('SELECT')) t.row.content = 'newer';
+    return out;
+  };
+  assert.equal((await update(t, { title: 'Renamed' })).status, 200);
+  assert.deepEqual([t.row.title, t.row.content], ['Renamed', 'newer']);
 });
 
 test('another user’s note is not found', async () => {
