@@ -4,7 +4,7 @@
 // the totals are in buildShared.js.
 
 import {
-  MAX_LINKS, MISSING, NODE_FILLS, NO_FILL, SECTION_TYPES, computeStats, emptyBuildData, formatModifier, formatNumber, formatSigned, nameKey,
+  MAX_LINKS, MISSING, NODE_FILLS, NO_FILL, SECTION_TYPES, STAT_COLUMNS, computeStats, emptyBuildData, formatModifier, formatNumber, formatSigned, nameKey,
   normalizeData, resolveNode, resolveSlot, resolveStat, skillName, spentPoints,
 } from './buildShared.js';
 
@@ -31,7 +31,7 @@ export const LIMITS = {
   builds: 200, // per user and game
   name: 80, subtitle: 120,
   sections: 20, title: 60,
-  stats: 100, statName: 60, suffix: 8,
+  stats: 100, statName: 60, suffix: 8, statColumns: STAT_COLUMNS,
   slots: 100, slotType: 40, itemName: 120, columns: 12, rows: 50,
   nodes: 200, nodeName: 60, mods: 20, unit: 4, links: MAX_LINKS, maxRank: 99,
   position: 4000, pointCap: 10000,
@@ -90,14 +90,19 @@ function entries(v, what, max, shape) {
   });
 }
 
-const attributes = (s) => ({
-  stats: entries(s.stats, 'stat', LIMITS.stats, (x, id) => ({
-    id,
-    name: text(x.name, 'Stat name', LIMITS.statName, { required: true }),
-    base: x.base === null ? null : number(x.base, 'Stat base value'), // null: from the build data note
-    suffix: text(x.suffix, 'Stat suffix', LIMITS.suffix),
-  })),
-});
+function attributes(s) {
+  // Optional: one column is the default and is not stored.
+  const columns = s.columns == null ? 1 : integer(s.columns, 'Stat columns', 1, LIMITS.statColumns);
+  return {
+    ...(columns > 1 ? { columns } : {}),
+    stats: entries(s.stats, 'stat', LIMITS.stats, (x, id) => ({
+      id,
+      name: text(x.name, 'Stat name', LIMITS.statName, { required: true }),
+      base: x.base === null ? null : number(x.base, 'Stat base value'), // null: from the build data note
+      suffix: text(x.suffix, 'Stat suffix', LIMITS.suffix),
+    })),
+  };
+}
 
 function equipment(s) {
   const columns = integer(s.columns, 'Columns', 1, LIMITS.columns);

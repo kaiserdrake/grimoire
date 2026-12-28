@@ -2782,6 +2782,15 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
   cursor: auto;
 }
 .notes-preview-line-active .build-card { border-color: var(--color-accent); }
+.build-embed {
+  /* A build in a note is drawn small: this is the one value to tune. */
+  --build-embed-scale: 0.85;
+  --build-cell-max: 1fr; /* equipment cells then take the width there is */
+  zoom: var(--build-embed-scale);
+}
+/* What opens from it, the pickers and the selected skill's or slot's panel, stays full size. */
+.build-embed :is(.build-catalog, .build-node-panel, .build-slot-panel) { zoom: calc(1 / var(--build-embed-scale)); }
+.build-embed :is(.build-node-panel, .build-slot-panel) .build-catalog { zoom: 1; } /* already full size */
 /* Plain buttons (Chakra's CSS reset is off). */
 .build-stat-row, .build-list-main, .build-slot, .build-cell, .build-chip, .build-node-name, .build-node-step {
   border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
@@ -2848,6 +2857,22 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 .build-source > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .build-stat-edit { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem; }
 
+/* Stats in up to --stat-columns columns: as many of them as stay 12rem wide. */
+.build-stats {
+  --gap: 0.9rem;
+  display: grid; align-items: start; gap: 0.45rem var(--gap);
+  grid-template-columns: repeat(auto-fill, minmax(
+    min(100%, max(12rem, calc((100% - (var(--stat-columns) - 1) * var(--gap)) / var(--stat-columns)))), 1fr));
+}
+.build-stats > .build-stat, .build-stats > .build-stat:last-of-type {
+  min-width: 0; border-bottom: 1px dashed var(--color-border-subtle);
+}
+/* A long value drops under the name rather than squeezing it, and an open stat's
+   fields wrap within its column. */
+.build-stats .build-stat-row, .build-stats .build-stat-edit .build-row { flex-wrap: wrap; }
+.build-stats .build-stat-name { flex-basis: 5rem; }
+.build-stats .build-stat-total { margin-left: auto; overflow-wrap: anywhere; }
+.build-stats .build-stat-edit .build-row > .build-field { flex: 1 1 6rem; width: auto; }
 .build-note-bar {
   display: flex; flex-direction: column; gap: 0.35rem; padding: 0.45rem 0.7rem;
   background: var(--color-bg-subtle); border-bottom: 1px solid var(--color-border-subtle);
@@ -2957,12 +2982,15 @@ button.map-legend-cat:hover { color: var(--color-text-primary); background: var(
 /* A window onto the tree. It is moved by dragging and never scrolled, so nothing
    can leave it half scrolled; vertical swipes go to the page. */
 .build-tree {
+  --tree-bg: var(--color-bg-subtle); /* what is behind the nodes, for their rings and halos */
   position: relative; overflow: hidden; overflow: clip; touch-action: pan-y; cursor: grab;
-  background-color: var(--color-bg-subtle);
+  background-color: var(--tree-bg);
   background-image: radial-gradient(circle, var(--color-border) 1.5px, transparent 2px);
   border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm);
 }
 .build-tree.moving { touch-action: none; }
+/* In a note the tree sits on the card itself, without the dotted grid. */
+.build-embed .build-tree { --tree-bg: var(--color-bg-surface); background-color: transparent; background-image: none; }
 .build-tree-canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 .build-tree-canvas > svg { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 .build-link { stroke: var(--color-text-muted); stroke-width: 1.5; }
@@ -3310,7 +3338,7 @@ button.build-swatch:not(.none) { border: 2px solid var(--node-edge); }
     color-mix(in srgb, var(--orb) 65%, black));
 }
 .build-orb-node.on .build-orb {
-  box-shadow: 0 0 0 3px var(--color-bg-subtle), 0 0 0 5px var(--color-text-primary);
+  box-shadow: 0 0 0 3px var(--tree-bg), 0 0 0 5px var(--color-text-primary);
 }
 .build-orb-node.on .build-orb:not(.filled) { border: 5px solid var(--color-text-primary); }
 .build-orb-node.on .build-orb.filled { --orb: var(--node-fill); }
@@ -3340,7 +3368,7 @@ button.build-swatch:not(.none) { border: 2px solid var(--node-edge); }
 .build-orb-label {
   display: flex; flex-direction: column; align-items: center; max-width: 100%; margin-top: 7px; text-align: center;
   font-size: 0.72rem; line-height: 1.15; color: var(--color-text-primary);
-  text-shadow: 0 0 3px var(--color-bg-subtle), 0 0 3px var(--color-bg-subtle), 0 0 2px var(--color-bg-subtle);
+  text-shadow: 0 0 3px var(--tree-bg), 0 0 3px var(--tree-bg), 0 0 2px var(--tree-bg);
 }
 .build-orb-name {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
@@ -3349,7 +3377,7 @@ button.build-swatch:not(.none) { border: 2px solid var(--node-edge); }
 .build-orb-node.selected .build-orb-name { text-decoration: underline; }
 .build-orb-rank { font-family: var(--font-mono); }
 /* Hides a link line where it would strike through the text. */
-.build-orb-label > span { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--color-bg-subtle) 85%, transparent); }
+.build-orb-label > span { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--tree-bg) 85%, transparent); }
 
 .build-editor { display: flex; flex-direction: column; gap: 0.65rem; width: 100%; max-width: 960px; margin: 0 auto; }
 .build-title-input { font-family: var(--font-display); font-weight: 600; }

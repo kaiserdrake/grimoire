@@ -5,7 +5,7 @@
 //
 //   data = { version: 3, noteId, sections: [section] }   sections in display order
 //   section = { id, type, title, width: 'full' | 'half' } plus, by type:
-//     attributes  stats: [{ id, name, base, suffix }]
+//     attributes  columns? (2 to STAT_COLUMNS; absent = one), stats: [{ id, name, base, suffix }]
 //     equipment   columns, rows? (absent = as many as needed), slots: [{ id, type, col, row, item }], oldNoteId?
 //     skills      pointCap, nodes: [{ id, name, x, y, rank, max, mods, fill?, slot? }],
 //                 links: [{ id, from, to, kind: 'arrow' | 'line' }],
@@ -28,6 +28,7 @@
 
 export const SECTION_TYPES = ['attributes', 'equipment', 'skills'];
 export const DEFAULT_COLUMNS = 6;
+export const STAT_COLUMNS = 4; // the most an attributes section can show
 export const MAX_ROWS = 50;
 export const MAX_LINKS = 400; // per skill tree
 // The optional fill of a skill node: a map pin colour or an element.
@@ -100,7 +101,11 @@ function normalizeLinks(section) {
 function normalizeSection(s, noteId) {
   const base = { id: s.id, type: s.type, title: typeof s.title === 'string' ? s.title : '', width: s.width === 'half' ? 'half' : 'full' };
   if (s.type === 'attributes') {
-    return { ...base, stats: objects(s.stats).map((x) => ({ ...x, base: x.base === null ? null : num(x.base) })) };
+    const columns = Number.isInteger(s.columns) ? Math.min(STAT_COLUMNS, s.columns) : 1;
+    return {
+      ...base, ...(columns > 1 ? { columns } : {}),
+      stats: objects(s.stats).map((x) => ({ ...x, base: x.base === null ? null : num(x.base) })),
+    };
   }
   if (s.type === 'equipment') {
     const old = noteNumber(s.noteId) ?? noteNumber(s.oldNoteId);

@@ -69,7 +69,7 @@ export default function BuildEmbed({ raw, gameId, noteLocked, onPickBuild, onEdi
   const { build } = entry;
   const openEditor = !noteLocked && onOpenEditor ? () => onOpenEditor(buildId) : null;
   return (
-    <div className="build-card">
+    <div className="build-card build-embed">
       <div className="build-bar">
         <FiSliders size={13} style={{ color: 'var(--color-accent)', flexShrink: 0 }} aria-hidden="true" />
         <span className="build-title build-ellipsis">{build?.name ?? `Build #${buildId}`}</span>

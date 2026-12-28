@@ -317,3 +317,11 @@ test('a large item note and a note full of build blocks expand quickly', () => {
     fast('fence scan', () => embeddedBuildIds(line));
   }
 });
+
+test('stat columns are optional, up to four, and one is not stored', () => {
+  const columns = (value) => changed((d, attributes) => { attributes.columns = value; });
+  for (const ok of [2, 3, 4]) assert.equal(columns(ok).value.data.sections[0].columns, ok);
+  for (const none of [undefined, null, 1]) assert.equal('columns' in columns(none).value.data.sections[0], false);
+  for (const bad of [0, 5, -1, 2.5, '2', [2], {}]) assert.equal(columns(bad).ok, false, JSON.stringify(bad));
+  assert.equal(normalizeData(columns(3).value.data).sections[0].columns, 3);
+});

@@ -8,7 +8,7 @@ import {
   COLOR_FILLS, ELEMENT_FILLS, NODE_FILLS, renameNode, resolveNode, resolveSlot, resolveStat, saveNode, seedBuildNote, setColumns, setNodeFill,
   setNote, setSlotType, slotTypes, spentPoints, unmetRequirements, updateLink, updateSection, updateStat,
   addSkillSlot, noteListsAs, setSlot, setSlotSkill, skillChoices, NO_FILL, nodeFill,
-  firstFreeCell, setRows, slotKind, itemUses, renameItemPicks, dragSpot, placeNode,
+  firstFreeCell, setRows, slotKind, itemUses, renameItemPicks, dragSpot, placeNode, setStatColumns,
 } from '../src/utils/buildCalc.mjs';
 import { PIN_COLORS } from '../src/utils/mapCategories.mjs';
 
@@ -698,4 +698,19 @@ test('no shift takes a node past the position limit', () => {
   assert.deepEqual(spots(placeNode(data, 'k', 'n1', 9999, 9999).data)[0], [4000, 4000]);
   // Alone, a node can go anywhere within the limit, either way.
   assert.deepEqual(placeNode(treeAt([50, 50]), 'k', 'n1', -9999, 0), { data: treeAt([0, 0]), shift: { x: 4000, y: 0 } });
+});
+
+test('stat columns: one by default and not stored, up to four', () => {
+  let d = addSection(emptyBuildData(), 'attributes');
+  const id = d.sections[0].id;
+  assert.equal('columns' in d.sections[0], false);
+  assert.equal(setStatColumns(d, id, 1), d);
+  d = setStatColumns(d, id, 3);
+  assert.equal(d.sections[0].columns, 3);
+  assert.equal(setStatColumns(d, id, 9).sections[0].columns, 4);
+  assert.equal('columns' in setStatColumns(d, id, 1).sections[0], false);
+  assert.equal(normalizeData(d).sections[0].columns, 3);
+  const stored = (columns) => normalizeData({ ...d, sections: [{ ...d.sections[0], columns }] }).sections[0];
+  assert.equal(stored(9).columns, 4);
+  for (const columns of [undefined, null, 1, 0, -2, 2.5, '3']) assert.equal('columns' in stored(columns), false);
 });

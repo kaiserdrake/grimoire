@@ -408,7 +408,7 @@ export default function EquipmentSection({
       {rows > 0 && (
         <div ref={gridRef} className={`build-grid${section.columns === 1 ? ' list' : ''}`}
           style={{ gridTemplateColumns: section.columns === 1 ? 'minmax(0, 1fr)'
-            : `repeat(${columns.length}, minmax(46px, ${canDefine ? '1fr' : '120px'}))` }}>
+            : `repeat(${columns.length}, minmax(46px, ${canDefine ? '1fr' : 'var(--build-cell-max, 120px)'}))` }}>
           {cells}
         </div>
       )}

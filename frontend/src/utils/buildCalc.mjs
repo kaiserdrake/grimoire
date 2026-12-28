@@ -5,7 +5,8 @@
 // when there is nothing to do.
 
 import {
-  DEFAULT_COLUMNS, MAX_LINKS, MAX_ROWS, NODE_FILLS, NO_FILL, NOTE_LIMITS, formatModifier, nameKey, sectionsOfType,
+  DEFAULT_COLUMNS, MAX_LINKS, MAX_ROWS, NODE_FILLS, NO_FILL, NOTE_LIMITS, STAT_COLUMNS, formatModifier, nameKey,
+  sectionsOfType,
 } from './buildShared.mjs';
 
 export * from './buildShared.mjs';
@@ -13,7 +14,7 @@ export * from './buildShared.mjs';
 export const LIMITS = {
   name: 80, subtitle: 120,
   sections: 20, title: 60,
-  stats: 100, statName: NOTE_LIMITS.statName, suffix: NOTE_LIMITS.suffix,
+  stats: 100, statName: NOTE_LIMITS.statName, suffix: NOTE_LIMITS.suffix, statColumns: STAT_COLUMNS,
   slots: 100, slotType: NOTE_LIMITS.slotType, itemName: NOTE_LIMITS.itemName, columns: 12, rows: MAX_ROWS,
   nodes: 200, nodeName: NOTE_LIMITS.skillName, mods: 20, links: MAX_LINKS, maxRank: NOTE_LIMITS.maxRank,
   position: 4000, pointCap: 10000,
@@ -134,6 +135,14 @@ export function updateStat(data, sectionId, statId, patch) {
 export const removeStat = (data, sectionId, statId) => mapSection(data, sectionId, (s) => ({
   ...s, stats: s.stats.filter((x) => x.id !== statId),
 }));
+
+/** How many columns an attributes section shows its stats in, where there is room. */
+export const setStatColumns = (data, sectionId, columns) => mapSection(data, sectionId, (s) => {
+  const width = clamp(Math.round(columns), 1, LIMITS.statColumns);
+  if (width === (s.columns ?? 1)) return s;
+  const { columns: before, ...rest } = s;
+  return width > 1 ? { ...rest, columns: width } : rest;
+});
 
 export const moveStat = (data, sectionId, statId, delta) => mapSection(data, sectionId, (s) => {
   const stats = moveById(s.stats, statId, delta);

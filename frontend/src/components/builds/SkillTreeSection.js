@@ -60,6 +60,11 @@ const parseCap = (text) => {
   return Number.isInteger(n) && n >= 0 && n <= LIMITS.pointCap ? n : null;
 };
 
+// How much the page shrinks the element (an embed is drawn small with CSS zoom).
+// Pointer positions and getBoundingClientRect are in screen pixels; the view, and
+// sizes read from the element, are in its own.
+const scaleOf = (el) => (el?.offsetWidth ? Math.round((el.getBoundingClientRect().width / el.offsetWidth) * 100) / 100 : 1);
+
 // The window's frame, and what of the page can be seen around it.
 function inView(frame) {
   let scroller = frame.parentElement;
@@ -152,8 +157,9 @@ export default function SkillTreeSection({
     const f = frame.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     const shift = (start, end, min, max) => (start < min ? min - start : end > max ? Math.max(max - end, min - start) : 0);
-    const dx = shift(r.left, r.right, f.left + 8, f.right - 8);
-    const dy = shift(r.top, r.bottom, f.top + 8, f.bottom - 8);
+    const s = scaleOf(frame);
+    const dx = shift(r.left, r.right, f.left + 8, f.right - 8) / s;
+    const dy = shift(r.top, r.bottom, f.top + 8, f.bottom - 8) / s;
     if (dx || dy) setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy, grow: grow && dy > 0 ? v.grow + dy : v.grow }));
   };
   // Bring the selected skill into the window, and scroll the page towards its
@@ -251,7 +257,7 @@ export default function SkillTreeSection({
     const w = b.x1 - b.x0;
     const h = b.y1 - b.y0;
     const frameWidth = frameRef.current.clientWidth;
-    const next = Math.min(DEFAULT_ZOOM, frameWidth / w, Math.max(200, window.innerHeight * 0.7) / h);
+    const next = Math.min(DEFAULT_ZOOM, frameWidth / w, Math.max(200, window.innerHeight * 0.7) / scaleOf(frameRef.current) / h);
     setPicking(null);
     setView({
       ...HOME,
@@ -264,7 +270,7 @@ export default function SkillTreeSection({
   onWheel.current = (e) => {
     const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
     if (!dx || (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(dx))) return;
-    const { x } = limit(view.x - dx, view.y, zoom);
+    const { x } = limit(view.x - dx / scaleOf(frameRef.current), view.y, zoom);
     if (x === view.x) return;
     e.preventDefault();
     setPicking(null);
@@ -389,9 +395,10 @@ export default function SkillTreeSection({
     const start = { x: e.clientX, y: e.clientY };
     const low = dragSpot(section.nodes, node.id, -Infinity, -Infinity);
     // A point of the window, on the canvas.
+    const scale = scaleOf(frame);
     const onCanvas = (p) => {
       const box = frame.getBoundingClientRect();
-      return { x: (p.x - box.left - v.x) / zoom - PAD, y: (p.y - box.top - v.y) / zoom - padTop };
+      return { x: ((p.x - box.left) / scale - v.x) / zoom - PAD, y: ((p.y - box.top) / scale - v.y) / zoom - padTop };
     };
     const grabbed = onCanvas(start);
     const grab = { x: grabbed.x - node.x, y: grabbed.y - node.y };
@@ -468,9 +475,10 @@ export default function SkillTreeSection({
   const startLink = (node) => (e) => {
     if (!canDefine || !e.isPrimary || e.button > 0) return;
     e.preventDefault();
+    const shown = zoom * scaleOf(frameRef.current);
     const point = (ev) => {
       const box = canvasRef.current.getBoundingClientRect();
-      return { x: (ev.clientX - box.left) / zoom, y: (ev.clientY - box.top) / zoom };
+      return { x: (ev.clientX - box.left) / shown, y: (ev.clientY - box.top) / shown };
     };
     track(e, (ev) => setDraft({ from: node.id, ...point(ev) }), (ev) => {
       setDraft(null);
@@ -490,9 +498,10 @@ export default function SkillTreeSection({
     if (mouse && !e.target.closest('[data-node], .build-link-hit')) e.preventDefault(); // no text selection
     const sideways = !mouse && !moving;
     const { x, y } = view;
+    const scale = scaleOf(frameRef.current);
     track(e, (ev, dx, dy) => {
       setPicking(null);
-      const next = limit(x + dx, sideways ? y : y + dy, zoom);
+      const next = limit(x + dx / scale, sideways ? y : y + dy / scale, zoom);
       setView((v) => ({ ...v, ...next }));
     }, () => {});
   };

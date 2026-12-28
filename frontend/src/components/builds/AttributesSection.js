@@ -2,10 +2,10 @@
 
 // Stats of one attributes section, each showing the total over the whole build.
 // A value comes from the data note unless it is set here. Tap a stat for where
-// the total comes from.
+// the total comes from. The stats can be set out in columns, fewer where narrow.
 
 import { useState } from 'react';
-import { IconButton, Tooltip } from '@chakra-ui/react';
+import { IconButton, Select, Tooltip } from '@chakra-ui/react';
 import { FiAlertTriangle, FiArrowDown, FiArrowUp, FiChevronDown, FiChevronRight, FiRotateCcw } from 'react-icons/fi';
 import HoldToDelete from '@/components/HoldToDelete';
 import BuildField, { anyText } from '@/components/builds/BuildField';
@@ -14,7 +14,7 @@ import NotePicker from '@/components/builds/NotePicker';
 import { problemText } from '@/components/builds/problemText';
 import {
   LIMITS, MISSING, addNoteStats, addStat, formatNumber, formatSigned, moveStat, nameKey, parseValue, removeStat,
-  resolveStat, sectionsOfType, updateStat,
+  resolveStat, sectionsOfType, setStatColumns, updateStat,
 } from '@/utils/buildCalc.mjs';
 
 function StatRow({ stat, resolved, total, sectionId, index, count, canDefine, open, onToggle, onChange }) {
@@ -110,15 +110,26 @@ export default function AttributesSection({ section, data, note, totals, canDefi
   const listed = note?.catalog?.attributes;
   const used = new Set(sectionsOfType(data, 'attributes').flatMap((s) => s.stats).map((x) => nameKey(x.name)));
   const spare = [...listed?.values() ?? []].map((a) => a.name).filter((name) => !used.has(nameKey(name)));
+  const columns = section.columns ?? 1;
+  const rows = section.stats.map((stat, i) => (
+    <StatRow key={stat.id} stat={stat} resolved={resolveStat(data.noteId, stat, note)}
+      total={totals.stats.get(nameKey(stat.name))} sectionId={section.id}
+      index={i} count={section.stats.length} canDefine={canDefine} open={openId === stat.id}
+      onToggle={() => setOpenId(openId === stat.id ? null : stat.id)} onChange={onChange} />
+  ));
   return (
     <div className="build-pane">
+      {canDefine && (
+        <label className="build-columns">
+          <span className="build-muted">Columns</span>
+          <Select size="xs" w="auto" className="build-field build-picker" value={columns}
+            onChange={(e) => onChange((d) => setStatColumns(d, section.id, Number(e.target.value)))}>
+            {Array.from({ length: LIMITS.statColumns }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+          </Select>
+        </label>
+      )}
       {section.stats.length === 0 && <div className="build-empty">No stats yet.</div>}
-      {section.stats.map((stat, i) => (
-        <StatRow key={stat.id} stat={stat} resolved={resolveStat(data.noteId, stat, note)}
-          total={totals.stats.get(nameKey(stat.name))} sectionId={section.id}
-          index={i} count={section.stats.length} canDefine={canDefine} open={openId === stat.id}
-          onToggle={() => setOpenId(openId === stat.id ? null : stat.id)} onChange={onChange} />
-      ))}
+      {columns > 1 ? <div className="build-stats" style={{ '--stat-columns': columns }}>{rows}</div> : rows}
       {canDefine && (
         <>
           <NotePicker what="Attributes" names={spare}
